@@ -5,6 +5,8 @@ const { verifyToken } = require('./auth');
 const { deductItemsStock } = require('../utils/inventory-helper');
 const { calculateOrderCombos } = require('../utils/combo-calculator');
 
+const STAFF_ORDER_ROOMS = ['admin', 'cajero', 'supervisor', 'chef', 'cocinero', 'mesero', 'waiter'];
+
 module.exports = (io) => {
     // POST /orders/:id/items - Add items to existing order
     router.post('/orders/:id/items', verifyToken, (req, res) => {
@@ -109,37 +111,39 @@ module.exports = (io) => {
                     deductItemsStock(id, items, req.user?.name || 'Mesero', io);
                 }
 
-                // Fetch updated order to emit
+                // Fetch updated order to emit with normalized fields across all relevant rooms
+                const normalizedTs = order.timestamp && !order.timestamp.endsWith('Z') ? order.timestamp + 'Z' : order.timestamp;
                 const updatedOrder = {
                     ...order,
                     items: newItems,
                     total: newTotal,
+                    discount,
+                    discount_reason,
                     status: newStatus,
-                    itemsAdded: items // Optional: flag what was added for localized toast?
+                    table: order.tableNum,
+                    timestamp: normalizedTs,
+                    displayDate: order.displayDate || new Date(normalizedTs || Date.now()).toLocaleString('es-CO', { timeZone: 'America/Bogota' }),
+                    source: order.type === 'Local' ? 'Local' : 'General',
+                    itemsAdded: items
                 };
 
-                // Broadcast immediately to ALL connected clients so kitchen, waiters and cashier update in real time
-                io.emit('order_updated', updatedOrder);
-                if (statusChanged) {
-                    io.emit('order_status_update', updatedOrder);
+                const targetRooms = [...STAFF_ORDER_ROOMS];
+                if (order.type === 'Domicilio') {
+                    targetRooms.push('delivery', 'repartidor');
                 }
-
-                // Emit events to specific rooms
-                io.to('admin').emit('order_updated', updatedOrder);
-                io.to('cajero').emit('order_updated', updatedOrder);
-                io.to('supervisor').emit('order_updated', updatedOrder);
-                io.to('chef').emit('order_updated', updatedOrder);
-                io.to('tracker').emit('order_updated', updatedOrder);
-                io.to('mesero').emit('order_updated', updatedOrder);
-                io.to('waiter').emit('order_updated', updatedOrder);
-
                 if (order.waiterId) {
-                    io.to(`user_${order.waiterId}`).emit('order_updated', updatedOrder);
+                    targetRooms.push(`user_${order.waiterId}`);
                 }
 
-                // If status changed, strictly emit status update too?
-                // 'order_updated' usually replaces the whole object in frontend state (see `order-service.js` logic).
-                // So `order_updated` is sufficient.
+                io.to(targetRooms).emit('order_updated', updatedOrder);
+                if (statusChanged) {
+                    io.to(targetRooms).emit('order_status_update', updatedOrder);
+                }
+                io.to('tracker').emit('order_updated', {
+                    id: updatedOrder.id,
+                    status: updatedOrder.status,
+                    type: updatedOrder.type
+                });
 
                 res.json(updatedOrder);
             });

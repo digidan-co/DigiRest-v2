@@ -1,13 +1,21 @@
+import { io as socketIoClient } from 'socket.io-client';
 import { ApiClient } from './api-client.js';
 import { OfflineDB } from './offline-db.js';
 import { state } from '../core/state.js';
 
-// Shared authenticated socket singleton & room synchronizer
-export function authenticateSocket() {
-    const sock = window.socket || (typeof io === 'function' ? io() : null);
-    if (!sock) return;
+function resolveIo() {
+    if (typeof socketIoClient === 'function') return socketIoClient;
+    if (typeof window !== 'undefined' && typeof window.io === 'function') return window.io;
+    return null;
+}
 
-    const token = (typeof localStorage !== 'undefined' ? localStorage.getItem('pos_token') : null) || (window.ApiClient && ApiClient.getToken ? ApiClient.getToken() : null);
+function getStoredAuthToken() {
+    return (typeof localStorage !== 'undefined' ? localStorage.getItem('pos_token') : null) ||
+        (typeof window !== 'undefined' && window.ApiClient && ApiClient.getToken ? ApiClient.getToken() : null) ||
+        null;
+}
+
+function getStoredUser() {
     let user = state.user;
     if (!user && typeof localStorage !== 'undefined') {
         try {
@@ -15,35 +23,21 @@ export function authenticateSocket() {
             if (raw) user = JSON.parse(raw);
         } catch (_) {}
     }
-
-    if (user && user.role) {
-        sock.emit('authenticate', {
-            token: token,
-            role: user.role,
-            userId: user.id
-        });
-        // Explicitly join role room and bidirectional aliases
-        sock.emit('join_room', user.role);
-        if (user.role === 'chef') sock.emit('join_room', 'cocinero');
-        if (user.role === 'cocinero') sock.emit('join_room', 'chef');
-        if (user.role === 'waiter') sock.emit('join_room', 'mesero');
-        if (user.role === 'mesero') sock.emit('join_room', 'waiter');
-        if (user.role === 'delivery') sock.emit('join_room', 'repartidor');
-        if (user.role === 'repartidor') sock.emit('join_room', 'delivery');
-        if (user.role === 'cajero' || user.role === 'supervisor') sock.emit('join_room', 'admin');
-        if (user.role === 'admin' || user.role === 'supervisor') sock.emit('join_room', 'cajero');
-        if (user.role === 'admin' || user.role === 'cajero') sock.emit('join_room', 'supervisor');
-        if (user.id) sock.emit('join_room', `user_${user.id}`);
-    }
-
-    // Tracker room is publicly accessible
-    sock.emit('join_room', 'tracker');
+    return user;
 }
-window.authenticateSocket = authenticateSocket;
 
-const getSocket = () => {
-    if (!window.socket && typeof io === 'function') {
-        window.socket = io({
+// Shared authenticated socket singleton & room synchronizer
+export function getSocket() {
+    if (typeof window === 'undefined') return null;
+
+    if (!window.socket) {
+        const ioFn = resolveIo();
+        if (!ioFn) return null;
+
+        window.socket = ioFn({
+            auth: (cb) => {
+                cb({ token: getStoredAuthToken() });
+            },
             transports: ['websocket', 'polling'],
             reconnection: true,
             reconnectionDelay: 1000,
@@ -53,18 +47,66 @@ const getSocket = () => {
             forceNew: false,
             upgrade: true
         });
+    }
+
+    if (window.socket && !window.socket._authListenersAttached) {
+        window.socket._authListenersAttached = true;
         window.socket.on('connect', () => {
-            authenticateSocket();
+            authenticateSocket(window.socket);
         });
         window.socket.on('reconnect', () => {
-            authenticateSocket();
+            authenticateSocket(window.socket);
+        });
+        window.socket.on('authenticated', () => {
+            window.socket.authenticated = true;
         });
     }
-    if (window.socket && window.socket.connected) {
-        authenticateSocket();
+
+    return window.socket;
+}
+
+export function authenticateSocket(targetSocket = null) {
+    const sock = targetSocket || getSocket();
+    if (!sock) return;
+
+    const token = getStoredAuthToken();
+    const user = getStoredUser();
+
+    sock.auth = { token };
+
+    if (user && user.role && token) {
+        sock.emit('authenticate', {
+            token,
+            role: user.role,
+            userId: user.id
+        });
     }
-    return window.socket || (typeof io === 'function' ? io() : null);
-};
+
+    // Tracker room is publicly accessible
+    sock.emit('join_room', 'tracker');
+}
+window.authenticateSocket = authenticateSocket;
+
+function normalizeOrderPayload(order) {
+    if (!order || typeof order !== 'object') return order;
+    const normalized = { ...order };
+    if (order.items !== undefined) {
+        if (typeof order.items === 'string') {
+            try {
+                const parsed = JSON.parse(order.items);
+                normalized.items = Array.isArray(parsed) ? parsed : [];
+            } catch (_) {
+                normalized.items = [];
+            }
+        } else {
+            normalized.items = Array.isArray(order.items) ? order.items : [];
+        }
+    }
+    if (order.table === undefined && order.tableNum !== undefined) {
+        normalized.table = order.tableNum;
+    }
+    return normalized;
+}
 
 // Counter for generating temporary offline order IDs
 let _offlineIdCounter = 0;
@@ -327,6 +369,8 @@ export async function deleteOrder(id) {
  */
 export function listenToOrders(viewMode, callback) {
     let currentOrders = [];
+    let syncSeq = 0;
+    let syncTimer = null;
 
     // Helper to filter by type based on viewMode
     const applyTypeFilter = (orders) => {
@@ -340,23 +384,31 @@ export function listenToOrders(viewMode, callback) {
         callback(filterOrders(applyTypeFilter(currentOrders), viewMode));
     };
 
-    // Helper for background validation while preserving offline orders
-    const backgroundSync = () => {
+    const runBackgroundSync = () => {
+        if (syncTimer) {
+            clearTimeout(syncTimer);
+            syncTimer = null;
+        }
+        const mySeq = ++syncSeq;
         const fetchEndpoint = viewMode === 'admin' ? '/orders?all=true' : '/orders';
         Promise.all([
             ApiClient.get(fetchEndpoint, true).catch(e => {
                 console.warn('Background sync warning:', e);
-                return currentOrders;
+                return null;
             }),
             getOfflineOrders()
         ]).then(([serverOrders, offlineOrders]) => {
-            const raw = Array.isArray(serverOrders) ? serverOrders : (serverOrders?.orders || []);
+            if (mySeq !== syncSeq) return;
+            const raw = serverOrders === null
+                ? currentOrders
+                : (Array.isArray(serverOrders) ? serverOrders : (serverOrders?.orders || []));
             const seen = new Set();
             const merged = [];
             for (const o of [...(offlineOrders || []), ...raw]) {
-                if (!seen.has(o.id)) {
-                    seen.add(o.id);
-                    merged.push(o);
+                const normalized = normalizeOrderPayload(o);
+                if (normalized && !seen.has(normalized.id)) {
+                    seen.add(normalized.id);
+                    merged.push(normalized);
                 }
             }
             currentOrders = merged;
@@ -364,11 +416,25 @@ export function listenToOrders(viewMode, callback) {
         });
     };
 
-    // 1. Load initial data
-    backgroundSync();
+    const scheduleBackgroundSync = (immediate = false) => {
+        if (immediate) {
+            runBackgroundSync();
+            return;
+        }
+        syncSeq++;
+        if (syncTimer) clearTimeout(syncTimer);
+        syncTimer = setTimeout(() => {
+            syncTimer = null;
+            runBackgroundSync();
+        }, 250);
+    };
 
-    // 2. Socket.io listeners with instant in-memory sync + background HTTP validation
-    const onNewOrder = (order) => {
+    // 1. Load initial data
+    scheduleBackgroundSync(true);
+
+    // 2. Socket.io listeners with instant in-memory sync + debounced HTTP reconciliation
+    const onNewOrder = (rawOrder) => {
+        const order = normalizeOrderPayload(rawOrder);
         if (!order || !order.id) return;
         const isLocal = String(order.type || '').toLowerCase() === 'local';
         if (viewMode === 'tracker' || viewMode === 'admin' || !isLocal) {
@@ -377,102 +443,100 @@ export function listenToOrders(viewMode, callback) {
                 currentOrders.unshift(order);
                 pushUpdate();
             }
-            backgroundSync();
+            scheduleBackgroundSync(false);
         }
     };
 
-    const onUpdate = (updateData) => {
+    const onUpdate = (rawUpdateData) => {
+        const updateData = normalizeOrderPayload(rawUpdateData);
         if (!updateData || !updateData.id) return;
         const idx = currentOrders.findIndex(o => o.id == updateData.id);
+        const isLocal = String(updateData.type || '').toLowerCase() === 'local';
         if (idx !== -1) {
             currentOrders[idx] = { ...currentOrders[idx], ...updateData };
             pushUpdate();
+        } else if (viewMode === 'tracker' || viewMode === 'admin' || (updateData.type && !isLocal)) {
+            currentOrders.unshift(updateData);
+            pushUpdate();
         }
-        backgroundSync();
+        scheduleBackgroundSync(false);
     };
 
-    const onOrderUpdated = (updatedOrder) => {
+    const onOrderUpdated = (rawUpdatedOrder) => {
+        const updatedOrder = normalizeOrderPayload(rawUpdatedOrder);
         if (!updatedOrder || !updatedOrder.id) return;
         const idx = currentOrders.findIndex(o => o.id == updatedOrder.id);
         const isLocal = String(updatedOrder.type || '').toLowerCase() === 'local';
         if (idx !== -1) {
             currentOrders[idx] = { ...currentOrders[idx], ...updatedOrder };
-        } else if (viewMode === 'tracker' || viewMode === 'admin' || !isLocal) {
+            pushUpdate();
+        } else if (viewMode === 'tracker' || viewMode === 'admin' || (updatedOrder.type && !isLocal)) {
             currentOrders.unshift(updatedOrder);
+            pushUpdate();
         }
-        pushUpdate();
-        backgroundSync();
+        scheduleBackgroundSync(false);
     };
 
-    const onOrderDeleted = ({ id }) => {
+    const onOrderDeleted = ({ id } = {}) => {
         if (id) {
             currentOrders = currentOrders.filter(o => o.id != id);
             pushUpdate();
         }
-        const fetchEndpoint = viewMode === 'admin' ? '/orders?all=true' : '/orders';
-        ApiClient.get(fetchEndpoint, true).then(orders => {
-            currentOrders = Array.isArray(orders) ? orders : (orders?.orders || []);
-            pushUpdate();
-        }).catch(e => console.warn('Background sync warning:', e));
+        scheduleBackgroundSync(false);
+    };
+
+    const onNoteEvent = () => {
+        scheduleBackgroundSync(false);
+    };
+
+    const onAuthOrRefresh = () => {
+        scheduleBackgroundSync(true);
     };
 
     const sock = getSocket();
-    sock.on('new_order', onNewOrder);
-    sock.on('order_status_update', onUpdate);
-    sock.on('order_updated', onOrderUpdated);
-    sock.on('order_item_toggled', onOrderUpdated);
-    sock.on('order_deleted', onOrderDeleted);
-    sock.on('orders_cleaned', onOrderDeleted);
-
-    // Note events (trigger refresh to update counts)
-    const onNoteEvent = () => {
-        const fetchEndpoint = viewMode === 'admin' ? '/orders?all=true' : '/orders';
-        ApiClient.get(fetchEndpoint, true).then(orders => {
-            currentOrders = Array.isArray(orders) ? orders : (orders?.orders || []);
-            pushUpdate();
-        }).catch(e => console.warn('Background note sync warning:', e));
-    };
-
-    sock.on('new_order_note', onNoteEvent);
-    sock.on('order_note_updated', onNoteEvent);
-    sock.on('order_note_deleted', onNoteEvent);
+    if (sock) {
+        sock.on('new_order', onNewOrder);
+        sock.on('order_status_update', onUpdate);
+        sock.on('order_updated', onOrderUpdated);
+        sock.on('order_item_toggled', onOrderUpdated);
+        sock.on('order_deleted', onOrderDeleted);
+        sock.on('orders_cleaned', onOrderDeleted);
+        sock.on('new_order_note', onNoteEvent);
+        sock.on('order_note_updated', onNoteEvent);
+        sock.on('order_note_deleted', onNoteEvent);
+        sock.on('authenticated', onAuthOrRefresh);
+        sock.on('connect', onAuthOrRefresh);
+    }
 
     const onSyncComplete = () => {
-        const fetchEndpoint = viewMode === 'admin' ? '/orders?all=true' : '/orders';
-        Promise.all([
-            ApiClient.get(fetchEndpoint, true).catch(err => {
-                console.error("Error fetching orders on sync:", err);
-                return (state.orders || []).filter(o => !o._offline);
-            }),
-            getOfflineOrders()
-        ]).then(([serverOrders, offlineOrders]) => {
-            const rawServer = Array.isArray(serverOrders) ? serverOrders : (serverOrders?.orders || []);
-            let merged = [...(offlineOrders || []), ...rawServer];
-            const seen = new Set();
-            merged = merged.filter(order => {
-                if (seen.has(order.id)) return false;
-                seen.add(order.id);
-                return true;
-            });
-            currentOrders = merged;
-            pushUpdate();
-        });
+        scheduleBackgroundSync(true);
     };
     window.addEventListener('offline_sync_complete', onSyncComplete);
+    window.addEventListener('staff-orders-refresh', onAuthOrRefresh);
 
     // Return unsubscribe function
     return () => {
-        const sock = getSocket();
-        sock.off('new_order', onNewOrder);
-        sock.off('order_status_update', onUpdate);
-        sock.off('order_updated', onOrderUpdated);
-        sock.off('order_item_toggled', onOrderUpdated);
-        sock.off('order_deleted', onOrderDeleted);
-        sock.off('orders_cleaned', onOrderDeleted);
-        sock.off('new_order_note', onNoteEvent);
-        sock.off('order_note_updated', onNoteEvent);
-        sock.off('order_note_deleted', onNoteEvent);
+        if (syncTimer) {
+            clearTimeout(syncTimer);
+            syncTimer = null;
+        }
+        syncSeq++;
+        const s = getSocket();
+        if (s) {
+            s.off('new_order', onNewOrder);
+            s.off('order_status_update', onUpdate);
+            s.off('order_updated', onOrderUpdated);
+            s.off('order_item_toggled', onOrderUpdated);
+            s.off('order_deleted', onOrderDeleted);
+            s.off('orders_cleaned', onOrderDeleted);
+            s.off('new_order_note', onNoteEvent);
+            s.off('order_note_updated', onNoteEvent);
+            s.off('order_note_deleted', onNoteEvent);
+            s.off('authenticated', onAuthOrRefresh);
+            s.off('connect', onAuthOrRefresh);
+        }
         window.removeEventListener('offline_sync_complete', onSyncComplete);
+        window.removeEventListener('staff-orders-refresh', onAuthOrRefresh);
     };
 }
 
@@ -497,57 +561,40 @@ function filterOrders(orders, viewMode) {
 // Listen to Waiter Orders (Local type only)
 export function listenToWaiterOrders(viewMode, callback) {
     let currentWaiterOrders = [];
+    let syncSeq = 0;
+    let syncTimer = null;
 
     const pushUpdate = () => {
-        callback(filterOrders(currentWaiterOrders.filter(o => o.type === 'Local'), viewMode));
+        callback(filterOrders(currentWaiterOrders.filter(o => String(o.type || '').toLowerCase() === 'local'), viewMode));
     };
 
-    // 1. Load initial data - only Local orders (including offline orders)
-    const endpoint = viewMode === 'admin' ? '/orders?all=true' : '/orders';
-    const forceNetwork = viewMode === 'admin';
-    Promise.all([
-        ApiClient.get(endpoint, forceNetwork).catch(err => {
-            console.error("Error loading waiter orders from server:", err);
-            const prevOrders = (state.waiterOrders || state.orders || []);
-            return prevOrders.filter(o => !o._offline);
-        }),
-        getOfflineOrders()
-    ]).then(([serverOrders, offlineOrders]) => {
-        const rawServer = Array.isArray(serverOrders) ? serverOrders : (serverOrders?.orders || []);
-        const localServerOrders = rawServer.filter(o => o.type === 'Local');
-        const localOfflineOrders = (offlineOrders || []).filter(o => o.type === 'Local');
-        const seen = new Set();
-        const merged = [];
-        // Server orders first (authoritative), followed by any pending offline orders
-        for (const order of [...localServerOrders, ...localOfflineOrders]) {
-            if (!seen.has(order.id)) {
-                seen.add(order.id);
-                merged.push(order);
-            }
+    const runBackgroundWaiterSync = () => {
+        if (syncTimer) {
+            clearTimeout(syncTimer);
+            syncTimer = null;
         }
-        currentWaiterOrders = merged;
-        pushUpdate();
-    }).catch(err => console.error("Error loading waiter orders:", err));
-
-    // Helper for background validation while preserving offline waiter orders
-    const backgroundWaiterSync = () => {
+        const mySeq = ++syncSeq;
         const fetchEndpoint = viewMode === 'admin' ? '/orders?all=true' : '/orders';
         Promise.all([
             ApiClient.get(fetchEndpoint, true).catch(err => {
                 console.warn("Background waiter sync warning:", err);
-                return currentWaiterOrders;
+                return null;
             }),
             getOfflineOrders()
         ]).then(([serverOrders, offlineOrders]) => {
-            const raw = Array.isArray(serverOrders) ? serverOrders : (serverOrders?.orders || []);
+            if (mySeq !== syncSeq) return;
+            const raw = serverOrders === null
+                ? currentWaiterOrders
+                : (Array.isArray(serverOrders) ? serverOrders : (serverOrders?.orders || []));
             const localServer = raw.filter(o => String(o.type || '').toLowerCase() === 'local');
             const localOffline = (offlineOrders || []).filter(o => String(o.type || '').toLowerCase() === 'local');
             const seen = new Set();
             const merged = [];
             for (const o of [...localOffline, ...localServer]) {
-                if (!seen.has(o.id)) {
-                    seen.add(o.id);
-                    merged.push(o);
+                const normalized = normalizeOrderPayload(o);
+                if (normalized && !seen.has(normalized.id)) {
+                    seen.add(normalized.id);
+                    merged.push(normalized);
                 }
             }
             currentWaiterOrders = merged;
@@ -555,8 +602,25 @@ export function listenToWaiterOrders(viewMode, callback) {
         });
     };
 
-    // 2. Listen for Socket.io events with instant in-memory sync + background HTTP validation
-    const onNewOrder = (order) => {
+    const scheduleBackgroundWaiterSync = (immediate = false) => {
+        if (immediate) {
+            runBackgroundWaiterSync();
+            return;
+        }
+        syncSeq++;
+        if (syncTimer) clearTimeout(syncTimer);
+        syncTimer = setTimeout(() => {
+            syncTimer = null;
+            runBackgroundWaiterSync();
+        }, 250);
+    };
+
+    // 1. Load initial data - only Local orders (including offline orders)
+    scheduleBackgroundWaiterSync(true);
+
+    // 2. Listen for Socket.io events with instant in-memory sync + debounced HTTP reconciliation
+    const onNewOrder = (rawOrder) => {
+        const order = normalizeOrderPayload(rawOrder);
         if (!order || !order.id) return;
         const isLocal = String(order.type || '').toLowerCase() === 'local';
         if (isLocal) {
@@ -565,21 +629,27 @@ export function listenToWaiterOrders(viewMode, callback) {
                 currentWaiterOrders.unshift(order);
                 pushUpdate();
             }
-            backgroundWaiterSync();
+            scheduleBackgroundWaiterSync(false);
         }
     };
 
-    const onUpdate = (updateData) => {
+    const onUpdate = (rawUpdateData) => {
+        const updateData = normalizeOrderPayload(rawUpdateData);
         if (!updateData || !updateData.id) return;
         const idx = currentWaiterOrders.findIndex(o => o.id == updateData.id);
+        const isLocal = String(updateData.type || '').toLowerCase() === 'local';
         if (idx !== -1) {
             currentWaiterOrders[idx] = { ...currentWaiterOrders[idx], ...updateData };
             pushUpdate();
+        } else if (isLocal) {
+            currentWaiterOrders.unshift(updateData);
+            pushUpdate();
         }
-        backgroundWaiterSync();
+        scheduleBackgroundWaiterSync(false);
     };
 
-    const onOrderUpdated = (updatedOrder) => {
+    const onOrderUpdated = (rawUpdatedOrder) => {
+        const updatedOrder = normalizeOrderPayload(rawUpdatedOrder);
         if (!updatedOrder || !updatedOrder.id) return;
         const idx = currentWaiterOrders.findIndex(o => o.id == updatedOrder.id);
         const isLocal = String(updatedOrder.type || '').toLowerCase() === 'local';
@@ -590,78 +660,69 @@ export function listenToWaiterOrders(viewMode, callback) {
             currentWaiterOrders.unshift(updatedOrder);
             pushUpdate();
         }
-        backgroundWaiterSync();
+        scheduleBackgroundWaiterSync(false);
     };
 
-    const onOrderDeleted = ({ id }) => {
+    const onOrderDeleted = ({ id } = {}) => {
         if (id) {
             currentWaiterOrders = currentWaiterOrders.filter(o => o.id != id);
             pushUpdate();
         }
-        backgroundWaiterSync();
+        scheduleBackgroundWaiterSync(false);
+    };
+
+    const onNoteEvent = () => {
+        scheduleBackgroundWaiterSync(false);
+    };
+
+    const onAuthOrRefresh = () => {
+        scheduleBackgroundWaiterSync(true);
     };
 
     const sock = getSocket();
-    sock.on('new_order', onNewOrder);
-    sock.on('order_status_update', onUpdate);
-    sock.on('order_updated', onOrderUpdated);
-    sock.on('order_item_toggled', onOrderUpdated);
-    sock.on('order_deleted', onOrderDeleted);
-    sock.on('orders_cleaned', onOrderDeleted);
-
-    // Note events for waiter orders
-    const onNoteEvent = () => {
-        const fetchEndpoint = viewMode === 'admin' ? '/orders?all=true' : '/orders';
-        ApiClient.get(fetchEndpoint, true).then(orders => {
-            const raw = Array.isArray(orders) ? orders : (orders?.orders || []);
-            currentWaiterOrders = raw.filter(o => o.type === 'Local');
-            pushUpdate();
-        }).catch(e => console.warn('Background sync warning:', e));
-    };
-
-    sock.on('new_order_note', onNoteEvent);
-    sock.on('order_note_updated', onNoteEvent);
-    sock.on('order_note_deleted', onNoteEvent);
+    if (sock) {
+        sock.on('new_order', onNewOrder);
+        sock.on('order_status_update', onUpdate);
+        sock.on('order_updated', onOrderUpdated);
+        sock.on('order_item_toggled', onOrderUpdated);
+        sock.on('order_deleted', onOrderDeleted);
+        sock.on('orders_cleaned', onOrderDeleted);
+        sock.on('new_order_note', onNoteEvent);
+        sock.on('order_note_updated', onNoteEvent);
+        sock.on('order_note_deleted', onNoteEvent);
+        sock.on('authenticated', onAuthOrRefresh);
+        sock.on('connect', onAuthOrRefresh);
+    }
 
     const onSyncComplete = () => {
-        const fetchEndpoint = viewMode === 'admin' ? '/orders?all=true' : '/orders';
-        Promise.all([
-            ApiClient.get(fetchEndpoint, true).catch(err => {
-                console.error("Error fetching waiter orders on sync:", err);
-                return (state.waiterOrders || state.orders || []).filter(o => !o._offline);
-            }),
-            getOfflineOrders()
-        ]).then(([serverOrders, offlineOrders]) => {
-            const rawServer = Array.isArray(serverOrders) ? serverOrders : (serverOrders?.orders || []);
-            const localServerOrders = rawServer.filter(o => o.type === 'Local');
-            const localOfflineOrders = (offlineOrders || []).filter(o => o.type === 'Local');
-            const seen = new Set();
-            const merged = [];
-            for (const order of [...localServerOrders, ...localOfflineOrders]) {
-                if (!seen.has(order.id)) {
-                    seen.add(order.id);
-                    merged.push(order);
-                }
-            }
-            currentWaiterOrders = merged;
-            pushUpdate();
-        });
+        scheduleBackgroundWaiterSync(true);
     };
     window.addEventListener('offline_sync_complete', onSyncComplete);
+    window.addEventListener('staff-orders-refresh', onAuthOrRefresh);
 
     // Return unsubscribe function
     return () => {
-        const sock = getSocket();
-        sock.off('new_order', onNewOrder);
-        sock.off('order_status_update', onUpdate);
-        sock.off('order_updated', onOrderUpdated);
-        sock.off('order_item_toggled', onOrderUpdated);
-        sock.off('order_deleted', onOrderDeleted);
-        sock.off('orders_cleaned', onOrderDeleted);
-        sock.off('new_order_note', onNoteEvent);
-        sock.off('order_note_updated', onNoteEvent);
-        sock.off('order_note_deleted', onNoteEvent);
+        if (syncTimer) {
+            clearTimeout(syncTimer);
+            syncTimer = null;
+        }
+        syncSeq++;
+        const s = getSocket();
+        if (s) {
+            s.off('new_order', onNewOrder);
+            s.off('order_status_update', onUpdate);
+            s.off('order_updated', onOrderUpdated);
+            s.off('order_item_toggled', onOrderUpdated);
+            s.off('order_deleted', onOrderDeleted);
+            s.off('orders_cleaned', onOrderDeleted);
+            s.off('new_order_note', onNoteEvent);
+            s.off('order_note_updated', onNoteEvent);
+            s.off('order_note_deleted', onNoteEvent);
+            s.off('authenticated', onAuthOrRefresh);
+            s.off('connect', onAuthOrRefresh);
+        }
         window.removeEventListener('offline_sync_complete', onSyncComplete);
+        window.removeEventListener('staff-orders-refresh', onAuthOrRefresh);
     };
 }
 

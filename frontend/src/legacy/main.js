@@ -61,7 +61,7 @@ const DEFAULT_WA_TEMPLATES = {
 };
 
 // Services
-import { listenToOrders, listenToWaiterOrders, getOrder } from './services/order-service.js';
+import { listenToOrders, listenToWaiterOrders, getOrder, getSocket, authenticateSocket } from './services/order-service.js';
 import { loginUser, logoutUser, confirmLogin, saveUser, deleteUser as serviceDeleteUser, getUsers } from './services/auth-service.js';
 import { saveProduct, deleteProduct, saveCategory, deleteCategory, getProducts, getCategories, listenToProducts } from './services/product-service.js';
 import { getActiveDiscounts } from './services/coupons-service.js';
@@ -822,70 +822,45 @@ async function init() {
     try {
 
         // ====================================================================
-        // INITIALIZE SOCKET.IO (Global)
-        // Must be done BEFORE loading views/listeners
-        // Prioritize WebSocket for single persistent connection (avoids HTTP 400 session ID unknown)
+        // INITIALIZE SOCKET.IO (Shared Singleton)
+        // Reuse the same window.socket created/used by order-service.js so Vue
+        // view subscriptions stay authenticated in all staff rooms.
         // ====================================================================
-        const socket = io({
-            transports: ['websocket', 'polling'],
-            reconnection: true,
-            reconnectionDelay: 1000,
-            reconnectionDelayMax: 5000,
-            reconnectionAttempts: Infinity,
-            timeout: 20000,
-            forceNew: false,
-            upgrade: true
-        });
-        window.socket = socket; // Expose globally immediately
+        const socket = getSocket();
 
-        // Authenticate socket to join role-specific rooms
-        socket.on('connect', () => {
-            authenticateSocket();
-            initAuthorizationsHandler(socket);
-        });
-
-        // Confirm authentication
-        socket.on('authenticated', () => {
-            socket.authenticated = true;
-        });
-
-        // Listen for session_replaced event (displaced by another login)
-        socket.on('session_replaced', (data) => {
-            // When the user is confirming their own login via confirm-login,
-            // the server emits session_replaced to ALL sockets in user_{id},
-            // including THIS socket. Ignore the event in that case.
-            if (_isSelfConfirming) {
-                console.log('[SESSION] Ignoring self-initiated session_replaced event');
-                return;
+        if (socket) {
+            authenticateSocket(socket);
+            if (socket.connected) {
+                initAuthorizationsHandler(socket);
             }
-            const msg = (data && data.message) || 'Has iniciado sesión en otro dispositivo, serás redirigido al inicio';
-            showModalAlert('Sesión Reemplazada', msg, 'warning');
-            // Force logout: clear local session
-            ApiClient.setToken(null);
-            localStorage.removeItem('pos_token');
-            localStorage.removeItem('pos_user');
-            state.user = null;
-            // Redirect to client view after a brief delay
-            setTimeout(() => {
-                window.location.reload();
-            }, 3000);
-        });
 
-        // Function to authenticate socket (Also called after login)
-        window.authenticateSocket = function () {
-            const token = localStorage.getItem('pos_token') || (window.ApiClient && ApiClient.getToken ? ApiClient.getToken() : null);
-            if (state.user && state.user.role) {
-                socket.emit('authenticate', {
-                    token: token,
-                    role: state.user.role,
-                    userId: state.user.id
-                });
-            }
-            if (!$('status-view').classList.contains('hidden') || !$('client-view').classList.contains('hidden')) {
-                // Anyone viewing tracker needs the tracker room updates.
-                socket.emit('join_room', 'tracker');
-            }
-        };
+            // Re-run authorization handler binding on (re)connect
+            socket.on('connect', () => {
+                initAuthorizationsHandler(socket);
+            });
+
+            // Listen for session_replaced event (displaced by another login)
+            socket.on('session_replaced', (data) => {
+                // When the user is confirming their own login via confirm-login,
+                // the server emits session_replaced to ALL sockets in user_{id},
+                // including THIS socket. Ignore the event in that case.
+                if (_isSelfConfirming) {
+                    console.log('[SESSION] Ignoring self-initiated session_replaced event');
+                    return;
+                }
+                const msg = (data && data.message) || 'Has iniciado sesión en otro dispositivo, serás redirigido al inicio';
+                showModalAlert('Sesión Reemplazada', msg, 'warning');
+                // Force logout: clear local session
+                ApiClient.setToken(null);
+                localStorage.removeItem('pos_token');
+                localStorage.removeItem('pos_user');
+                state.user = null;
+                // Redirect to client view after a brief delay
+                setTimeout(() => {
+                    window.location.reload();
+                }, 3000);
+            });
+        }
 
         // Try to authenticate immediately if user session exists (handled later in init but good to have ready)
         // We will call authenticateSocket() again after verifying session below if needed.
@@ -1598,10 +1573,16 @@ window.switchView = (viewName) => {
         }
     } else if (viewName === 'chef') {
         $('chef-view').classList.remove('hidden');
+        authenticateSocket();
+        window.dispatchEvent(new CustomEvent('staff-orders-refresh'));
     } else if (viewName === 'delivery') {
         $('delivery-view').classList.remove('hidden');
+        authenticateSocket();
+        window.dispatchEvent(new CustomEvent('staff-orders-refresh'));
     } else if (viewName === 'waiter') {
         $('waiter-view').classList.remove('hidden');
+        authenticateSocket();
+        window.dispatchEvent(new CustomEvent('staff-orders-refresh'));
     } else if (viewName === 'status' || viewName === 'tracker') {
         $('status-view').classList.remove('hidden');
 
@@ -2125,7 +2106,8 @@ function proceedAfterLogin(userData) {
         updateOnlineIndicator();
 
         // Authenticate socket with user role and switch to role-based view
-        if (window.authenticateSocket) window.authenticateSocket();
+        authenticateSocket();
+        window.dispatchEvent(new CustomEvent('staff-orders-refresh'));
         const defaultView = getDefaultViewForRole(userData.role);
         window.switchView(defaultView);
 
@@ -2150,7 +2132,8 @@ function proceedAfterLogin(userData) {
         updateOnlineIndicator();
 
         // Authenticate socket with user role and switch to role-based view
-        if (window.authenticateSocket) window.authenticateSocket();
+        authenticateSocket();
+        window.dispatchEvent(new CustomEvent('staff-orders-refresh'));
         const defaultView = getDefaultViewForRole(userData.role);
         window.switchView(defaultView);
     }

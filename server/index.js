@@ -508,6 +508,17 @@ io.use((socket, next) => {
 });
 
 io.on('connection', (socket) => {
+    // Auto-join allowed staff rooms when handshake JWT already verified socket.user
+    if (socket.user) {
+        const allowedRooms = getAllowedRoomsForUser(socket.user);
+        for (const roomName of allowedRooms) {
+            if (!PUBLIC_ROOMS.has(roomName)) {
+                socket.join(roomName);
+            }
+        }
+        socket.emit('authenticated');
+    }
+
     // Join rooms with strict authorization check
     socket.on('join_room', (room) => {
         if (!room || typeof room !== 'string' || room.length > 64) return;
@@ -530,6 +541,11 @@ io.on('connection', (socket) => {
 
         verifySocketJwt(token, (decoded) => {
             if (!decoded) return;
+            for (const r of socket.rooms) {
+                if (r !== socket.id && !PUBLIC_ROOMS.has(r)) {
+                    socket.leave(r);
+                }
+            }
             socket.user = decoded;
             const allowedRooms = getAllowedRoomsForUser(decoded);
             for (const roomName of allowedRooms) {

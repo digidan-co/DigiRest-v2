@@ -123,8 +123,7 @@ onUnmounted(() => {
 
 <template>
     <!-- FILA 1 & 2: Encabezado con Nombre y Botón Historial Hoy -->
-    <div class="sticky z-30 bg-gray-50/95 backdrop-blur-sm -mx-4 px-4 py-3 border-b border-gray-200/50 transition-all mb-4"
-        style="top: calc(4rem + env(safe-area-inset-top, 0px));">
+    <div class="relative bg-gray-50/95 -mx-4 px-4 py-3 border-b border-gray-200/50 transition-all mb-4">
         <div class="flex justify-between items-center max-w-5xl mx-auto">
             <div>
                 <h2 class="text-xl sm:text-2xl font-black text-gray-900 tracking-tight leading-tight">Panel del Mesero</h2>

@@ -931,20 +931,60 @@ module.exports = (io) => {
                     proof: req.body.proof
                 };
 
-                // Emisión deduplicada a salas autenticadas de personal
+                // Emisión deduplicada a salas autenticadas de personal con objeto completo del pedido
                 const statusRooms = [...STAFF_ORDER_ROOMS];
                 if (status === 'Terminado' || status === 'En ruta' || status === 'En Reparto' || status === 'Entregado' || req.body.deliveryDriverId !== undefined) {
                     statusRooms.push('delivery', 'repartidor');
                 }
-                io.to(statusRooms).emit('order_status_update', updateData);
-                io.to(statusRooms).emit('order_updated', updateData);
 
-                // Al turnero público solo se envía ID y estado
-                io.to('tracker').emit('order_status_update', { id, status });
+                const fullOrderSql = `SELECT o.*,
+                    (SELECT COUNT(*) FROM order_notes n WHERE n.id_order = o.id) as notes_count,
+                    (SELECT COUNT(*) FROM order_notes n WHERE n.id_order = o.id AND n.solved = 0) as unsolved_notes_count
+                    FROM orders o WHERE o.id = ?`;
 
-                if (status === 'Cobrado') {
-                    io.to(['admin', 'cajero', 'supervisor']).emit('cashflow_updated', { type: 'order_collected', orderId: id });
-                }
+                db.get(fullOrderSql, [id], (fullErr, fullOrder) => {
+                    let payload = updateData;
+                    if (!fullErr && fullOrder) {
+                        let parsedItems = [];
+                        try {
+                            parsedItems = typeof fullOrder.items === 'string'
+                                ? JSON.parse(fullOrder.items || '[]')
+                                : (fullOrder.items || []);
+                        } catch (_) {}
+                        const normalizedTs = fullOrder.timestamp && !fullOrder.timestamp.endsWith('Z')
+                            ? fullOrder.timestamp + 'Z'
+                            : fullOrder.timestamp;
+                        payload = {
+                            ...fullOrder,
+                            ...updateData,
+                            table: fullOrder.tableNum,
+                            items: Array.isArray(parsedItems) ? parsedItems : [],
+                            timestamp: normalizedTs,
+                            displayDate: fullOrder.displayDate || new Date(normalizedTs || Date.now()).toLocaleString('es-CO', { timeZone: 'America/Bogota' }),
+                            source: fullOrder.type === 'Local' ? 'Local' : 'General',
+                            hasNotes: fullOrder.notes_count > 0,
+                            hasUnsolvedNotes: fullOrder.unsolved_notes_count > 0
+                        };
+                        if (fullOrder.waiterId) {
+                            statusRooms.push(`user_${fullOrder.waiterId}`);
+                        }
+                        if (fullOrder.type === 'Domicilio' && !statusRooms.includes('delivery')) {
+                            statusRooms.push('delivery', 'repartidor');
+                        }
+                    }
+
+                    io.to(statusRooms).emit('order_status_update', payload);
+                    io.to(statusRooms).emit('order_updated', payload);
+
+                    // Al turnero público solo se envía ID y estado
+                    io.to('tracker').emit('order_status_update', { id, status });
+
+                    if (status === 'Cobrado') {
+                        io.to(['admin', 'cajero', 'supervisor']).emit('cashflow_updated', { type: 'order_collected', orderId: id });
+                    }
+
+                    res.json(payload);
+                });
 
                 // INVENTARIO AUTOMÁTICO: Descuento al pasar a cocina / Reintegro al anular
                 if (status === 'Recibido' || status === 'En Preparación' || status === 'En Cocina') {
@@ -968,8 +1008,6 @@ module.exports = (io) => {
                         });
                     });
                 }
-
-                res.json(updateData);
             });
         }
     });

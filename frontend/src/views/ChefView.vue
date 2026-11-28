@@ -160,8 +160,7 @@ watch([generalOrders, waiterOrders], async () => {
 </script>
 
 <template>
-    <div class="flex justify-between items-center mb-6 sticky z-30 bg-gray-50/95 backdrop-blur-sm -mx-4 px-4 py-3 border-b border-gray-200/50 transition-all"
-        style="top: calc(4rem + env(safe-area-inset-top, 0px));">
+    <div class="flex justify-between items-center mb-6 relative bg-gray-50/95 -mx-4 px-4 py-3 border-b border-gray-200/50 transition-all">
         <div>
             <h2 class="text-2xl font-bold text-gray-800 tracking-tight">Cocina en Vivo</h2>
             <p class="text-xs text-green-600 font-bold"><i class="fas fa-bolt"></i> Conexión Activa<span>- {{ userName }}</span></p>
