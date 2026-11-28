@@ -68,6 +68,20 @@ function orderProgress(o) {
     return total > 0 ? Math.round((checked / total) * 100) : 0;
 }
 
+function progressBarStyle(o, variant = 'local') {
+    const pct = Math.max(0, Math.min(100, orderProgress(o)));
+    let background = 'linear-gradient(90deg, #3b82f6, #10b981)';
+    if (pct >= 100) {
+        background = 'linear-gradient(90deg, #10b981, #22c55e)';
+    } else if (variant === 'general') {
+        background = 'linear-gradient(90deg, #f97316, #f59e0b)';
+    }
+    return {
+        width: pct + '%',
+        background
+    };
+}
+
 function itemStyle(i) {
     return itemCheckedQty(i) >= (i.qty || 1) ? 'text-gray-400 line-through' : 'text-gray-700';
 }
@@ -214,10 +228,9 @@ onUnmounted(() => {
                     <!-- Progreso en cocina -->
                     <div class="mb-2">
                         <div class="flex items-center gap-2 mb-0.5">
-                            <div class="flex-1 bg-gray-200 rounded-full h-1.5 overflow-hidden">
-                                <div class="h-full rounded-full transition-all duration-500 ease-out"
-                                    :class="orderProgress(o) >= 100 ? 'bg-gradient-to-r from-emerald-500 to-green-500' : 'bg-gradient-to-r from-blue-500 to-emerald-500'"
-                                    :style="{ width: orderProgress(o) + '%' }"></div>
+                            <div class="flex-1 bg-gray-200 rounded-full h-2 overflow-hidden">
+                                <div class="h-full rounded-full transition-all duration-300 ease-out"
+                                    :style="progressBarStyle(o, 'local')"></div>
                             </div>
                             <span class="text-[11px] font-bold text-gray-600 min-w-[32px] text-right">{{ orderProgress(o) }}%</span>
                         </div>
@@ -333,10 +346,9 @@ onUnmounted(() => {
                     <!-- Progreso en cocina -->
                     <div class="mb-2">
                         <div class="flex items-center gap-2 mb-0.5">
-                            <div class="flex-1 bg-gray-200 rounded-full h-1.5 overflow-hidden">
-                                <div class="h-full rounded-full transition-all duration-500 ease-out"
-                                    :class="orderProgress(o) >= 100 ? 'bg-gradient-to-r from-emerald-500 to-green-500' : 'bg-gradient-to-r from-orange-500 to-amber-500'"
-                                    :style="{ width: orderProgress(o) + '%' }"></div>
+                            <div class="flex-1 bg-gray-200 rounded-full h-2 overflow-hidden">
+                                <div class="h-full rounded-full transition-all duration-300 ease-out"
+                                    :style="progressBarStyle(o, 'general')"></div>
                             </div>
                             <span class="text-[11px] font-bold text-gray-600 min-w-[32px] text-right">{{ orderProgress(o) }}%</span>
                         </div>

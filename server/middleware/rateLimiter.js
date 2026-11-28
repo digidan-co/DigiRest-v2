@@ -1,4 +1,5 @@
 const net = require('net');
+const jwt = require('jsonwebtoken');
 const rateLimit = require('express-rate-limit');
 
 function normalizeClientIp(raw) {
@@ -118,11 +119,29 @@ function checkBlocked(credential) {
     return { blocked: false };
 }
 
+function getStaffUserIdFromReq(req) {
+    const authHeader = req.headers?.authorization;
+    const token = typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+        ? authHeader.slice(7).trim()
+        : null;
+    const secret = process.env.JWT_SECRET;
+    if (!token || !secret) return null;
+    try {
+        const decoded = jwt.verify(token, secret);
+        return decoded && decoded.id ? decoded.id : null;
+    } catch (_) {
+        return null;
+    }
+}
+
 // Rate limiter for API endpoints (enforced on all requests except health/webhook)
 const apiLimiter = rateLimit({
     windowMs: 1 * 60 * 1000, // 1 minute
-    max: 600, // 600 requests per minute per IP
-    keyGenerator: safeKeyGenerator,
+    max: (req) => (getStaffUserIdFromReq(req) ? 3000 : 600), // 3,000 req/min per authenticated staff user; 600 per IP otherwise
+    keyGenerator: (req) => {
+        const staffId = getStaffUserIdFromReq(req);
+        return staffId ? `staff:${staffId}` : safeKeyGenerator(req);
+    },
     skip: (req) => req.path === '/health' || req.path === '/saas/webhook',
     message: {
         error: 'Demasiadas solicitudes. Por favor, espera un momento.'

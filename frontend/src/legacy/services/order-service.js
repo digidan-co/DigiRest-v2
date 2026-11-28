@@ -108,6 +108,63 @@ function normalizeOrderPayload(order) {
     return normalized;
 }
 
+function isAdminLikeRole() {
+    const token = getStoredAuthToken();
+    const user = getStoredUser();
+    const role = String(user?.role || '').toLowerCase();
+    return Boolean(token && ['admin', 'cajero', 'supervisor'].includes(role));
+}
+
+function isCompleteOrderPayload(order) {
+    return Boolean(order && order.id && order.status && order.type && Array.isArray(order.items));
+}
+
+const _ordersFetchCache = new Map(); // endpoint -> { promise, data, timestamp }
+const ORDERS_FETCH_COALESCE_MS = 500;
+
+function clearOrdersFetchCache(endpoint = null) {
+    if (endpoint) {
+        _ordersFetchCache.delete(endpoint);
+    } else {
+        _ordersFetchCache.clear();
+    }
+}
+
+function fetchOrdersCoalesced(fetchEndpoint, bypassCache = false) {
+    const now = Date.now();
+    const cached = _ordersFetchCache.get(fetchEndpoint);
+
+    if (!bypassCache && cached) {
+        if (cached.promise) {
+            return cached.promise;
+        }
+        if (cached.data !== undefined && (now - cached.timestamp) < ORDERS_FETCH_COALESCE_MS) {
+            return Promise.resolve(cached.data);
+        }
+    }
+
+    const promise = ApiClient.get(fetchEndpoint, true)
+        .then((res) => {
+            _ordersFetchCache.set(fetchEndpoint, {
+                promise: null,
+                data: res,
+                timestamp: Date.now()
+            });
+            return res;
+        })
+        .catch((err) => {
+            console.warn('Background sync warning:', err);
+            const cur = _ordersFetchCache.get(fetchEndpoint);
+            if (cur && cur.promise === promise) {
+                _ordersFetchCache.delete(fetchEndpoint);
+            }
+            return null;
+        });
+
+    _ordersFetchCache.set(fetchEndpoint, { promise, data: undefined, timestamp: now });
+    return promise;
+}
+
 // Counter for generating temporary offline order IDs
 let _offlineIdCounter = 0;
 
@@ -384,18 +441,18 @@ export function listenToOrders(viewMode, callback) {
         callback(filterOrders(applyTypeFilter(currentOrders), viewMode));
     };
 
-    const runBackgroundSync = () => {
+    const runBackgroundSync = (bypassCache = false) => {
         if (syncTimer) {
             clearTimeout(syncTimer);
             syncTimer = null;
         }
+        if (viewMode === 'admin' && !isAdminLikeRole()) {
+            return;
+        }
         const mySeq = ++syncSeq;
         const fetchEndpoint = viewMode === 'admin' ? '/orders?all=true' : '/orders';
         Promise.all([
-            ApiClient.get(fetchEndpoint, true).catch(e => {
-                console.warn('Background sync warning:', e);
-                return null;
-            }),
+            fetchOrdersCoalesced(fetchEndpoint, bypassCache),
             getOfflineOrders()
         ]).then(([serverOrders, offlineOrders]) => {
             if (mySeq !== syncSeq) return;
@@ -416,34 +473,37 @@ export function listenToOrders(viewMode, callback) {
         });
     };
 
-    const scheduleBackgroundSync = (immediate = false) => {
+    const scheduleBackgroundSync = (immediate = false, bypassCache = false) => {
         if (immediate) {
-            runBackgroundSync();
+            runBackgroundSync(bypassCache);
             return;
         }
         syncSeq++;
         if (syncTimer) clearTimeout(syncTimer);
         syncTimer = setTimeout(() => {
             syncTimer = null;
-            runBackgroundSync();
+            runBackgroundSync(bypassCache);
         }, 250);
     };
 
     // 1. Load initial data
-    scheduleBackgroundSync(true);
+    scheduleBackgroundSync(true, false);
 
-    // 2. Socket.io listeners with instant in-memory sync + debounced HTTP reconciliation
+    // 2. Socket.io listeners with instant in-memory sync + debounced HTTP reconciliation only when payload is partial
     const onNewOrder = (rawOrder) => {
         const order = normalizeOrderPayload(rawOrder);
         if (!order || !order.id) return;
         const isLocal = String(order.type || '').toLowerCase() === 'local';
         if (viewMode === 'tracker' || viewMode === 'admin' || !isLocal) {
+            syncSeq++;
             const exists = currentOrders.some(o => o.id == order.id);
             if (!exists) {
                 currentOrders.unshift(order);
                 pushUpdate();
             }
-            scheduleBackgroundSync(false);
+            if (!isCompleteOrderPayload(order)) {
+                scheduleBackgroundSync(false, true);
+            }
         }
     };
 
@@ -452,14 +512,22 @@ export function listenToOrders(viewMode, callback) {
         if (!updateData || !updateData.id) return;
         const idx = currentOrders.findIndex(o => o.id == updateData.id);
         const isLocal = String(updateData.type || '').toLowerCase() === 'local';
+        let updatedInMemory = false;
         if (idx !== -1) {
             currentOrders[idx] = { ...currentOrders[idx], ...updateData };
-            pushUpdate();
+            updatedInMemory = true;
         } else if (viewMode === 'tracker' || viewMode === 'admin' || (updateData.type && !isLocal)) {
             currentOrders.unshift(updateData);
+            updatedInMemory = true;
+        }
+        if (updatedInMemory) {
+            syncSeq++;
             pushUpdate();
         }
-        scheduleBackgroundSync(false);
+        const mergedTarget = idx !== -1 ? currentOrders[idx] : updateData;
+        if (!isCompleteOrderPayload(mergedTarget)) {
+            scheduleBackgroundSync(false, true);
+        }
     };
 
     const onOrderUpdated = (rawUpdatedOrder) => {
@@ -467,30 +535,42 @@ export function listenToOrders(viewMode, callback) {
         if (!updatedOrder || !updatedOrder.id) return;
         const idx = currentOrders.findIndex(o => o.id == updatedOrder.id);
         const isLocal = String(updatedOrder.type || '').toLowerCase() === 'local';
+        let updatedInMemory = false;
         if (idx !== -1) {
             currentOrders[idx] = { ...currentOrders[idx], ...updatedOrder };
-            pushUpdate();
+            updatedInMemory = true;
         } else if (viewMode === 'tracker' || viewMode === 'admin' || (updatedOrder.type && !isLocal)) {
             currentOrders.unshift(updatedOrder);
+            updatedInMemory = true;
+        }
+        if (updatedInMemory) {
+            syncSeq++;
             pushUpdate();
         }
-        scheduleBackgroundSync(false);
+        const mergedTarget = idx !== -1 ? currentOrders[idx] : updatedOrder;
+        if (!isCompleteOrderPayload(mergedTarget)) {
+            scheduleBackgroundSync(false, true);
+        }
     };
 
     const onOrderDeleted = ({ id } = {}) => {
         if (id) {
+            syncSeq++;
             currentOrders = currentOrders.filter(o => o.id != id);
             pushUpdate();
         }
-        scheduleBackgroundSync(false);
+        clearOrdersFetchCache();
+        scheduleBackgroundSync(false, true);
     };
 
     const onNoteEvent = () => {
-        scheduleBackgroundSync(false);
+        clearOrdersFetchCache();
+        scheduleBackgroundSync(false, true);
     };
 
     const onAuthOrRefresh = () => {
-        scheduleBackgroundSync(true);
+        clearOrdersFetchCache();
+        scheduleBackgroundSync(true, false);
     };
 
     const sock = getSocket();
@@ -568,18 +648,18 @@ export function listenToWaiterOrders(viewMode, callback) {
         callback(filterOrders(currentWaiterOrders.filter(o => String(o.type || '').toLowerCase() === 'local'), viewMode));
     };
 
-    const runBackgroundWaiterSync = () => {
+    const runBackgroundWaiterSync = (bypassCache = false) => {
         if (syncTimer) {
             clearTimeout(syncTimer);
             syncTimer = null;
         }
+        if (viewMode === 'admin' && !isAdminLikeRole()) {
+            return;
+        }
         const mySeq = ++syncSeq;
         const fetchEndpoint = viewMode === 'admin' ? '/orders?all=true' : '/orders';
         Promise.all([
-            ApiClient.get(fetchEndpoint, true).catch(err => {
-                console.warn("Background waiter sync warning:", err);
-                return null;
-            }),
+            fetchOrdersCoalesced(fetchEndpoint, bypassCache),
             getOfflineOrders()
         ]).then(([serverOrders, offlineOrders]) => {
             if (mySeq !== syncSeq) return;
@@ -602,34 +682,37 @@ export function listenToWaiterOrders(viewMode, callback) {
         });
     };
 
-    const scheduleBackgroundWaiterSync = (immediate = false) => {
+    const scheduleBackgroundWaiterSync = (immediate = false, bypassCache = false) => {
         if (immediate) {
-            runBackgroundWaiterSync();
+            runBackgroundWaiterSync(bypassCache);
             return;
         }
         syncSeq++;
         if (syncTimer) clearTimeout(syncTimer);
         syncTimer = setTimeout(() => {
             syncTimer = null;
-            runBackgroundWaiterSync();
+            runBackgroundWaiterSync(bypassCache);
         }, 250);
     };
 
     // 1. Load initial data - only Local orders (including offline orders)
-    scheduleBackgroundWaiterSync(true);
+    scheduleBackgroundWaiterSync(true, false);
 
-    // 2. Listen for Socket.io events with instant in-memory sync + debounced HTTP reconciliation
+    // 2. Listen for Socket.io events with instant in-memory sync + debounced HTTP reconciliation only when payload is partial
     const onNewOrder = (rawOrder) => {
         const order = normalizeOrderPayload(rawOrder);
         if (!order || !order.id) return;
         const isLocal = String(order.type || '').toLowerCase() === 'local';
         if (isLocal) {
+            syncSeq++;
             const exists = currentWaiterOrders.some(o => o.id == order.id);
             if (!exists) {
                 currentWaiterOrders.unshift(order);
                 pushUpdate();
             }
-            scheduleBackgroundWaiterSync(false);
+            if (!isCompleteOrderPayload(order)) {
+                scheduleBackgroundWaiterSync(false, true);
+            }
         }
     };
 
@@ -638,14 +721,22 @@ export function listenToWaiterOrders(viewMode, callback) {
         if (!updateData || !updateData.id) return;
         const idx = currentWaiterOrders.findIndex(o => o.id == updateData.id);
         const isLocal = String(updateData.type || '').toLowerCase() === 'local';
+        let updatedInMemory = false;
         if (idx !== -1) {
             currentWaiterOrders[idx] = { ...currentWaiterOrders[idx], ...updateData };
-            pushUpdate();
+            updatedInMemory = true;
         } else if (isLocal) {
             currentWaiterOrders.unshift(updateData);
+            updatedInMemory = true;
+        }
+        if (updatedInMemory) {
+            syncSeq++;
             pushUpdate();
         }
-        scheduleBackgroundWaiterSync(false);
+        const mergedTarget = idx !== -1 ? currentWaiterOrders[idx] : updateData;
+        if (updatedInMemory && !isCompleteOrderPayload(mergedTarget)) {
+            scheduleBackgroundWaiterSync(false, true);
+        }
     };
 
     const onOrderUpdated = (rawUpdatedOrder) => {
@@ -653,30 +744,42 @@ export function listenToWaiterOrders(viewMode, callback) {
         if (!updatedOrder || !updatedOrder.id) return;
         const idx = currentWaiterOrders.findIndex(o => o.id == updatedOrder.id);
         const isLocal = String(updatedOrder.type || '').toLowerCase() === 'local';
+        let updatedInMemory = false;
         if (idx !== -1) {
             currentWaiterOrders[idx] = { ...currentWaiterOrders[idx], ...updatedOrder };
-            pushUpdate();
+            updatedInMemory = true;
         } else if (isLocal) {
             currentWaiterOrders.unshift(updatedOrder);
+            updatedInMemory = true;
+        }
+        if (updatedInMemory) {
+            syncSeq++;
             pushUpdate();
         }
-        scheduleBackgroundWaiterSync(false);
+        const mergedTarget = idx !== -1 ? currentWaiterOrders[idx] : updatedOrder;
+        if (updatedInMemory && !isCompleteOrderPayload(mergedTarget)) {
+            scheduleBackgroundWaiterSync(false, true);
+        }
     };
 
     const onOrderDeleted = ({ id } = {}) => {
         if (id) {
+            syncSeq++;
             currentWaiterOrders = currentWaiterOrders.filter(o => o.id != id);
             pushUpdate();
         }
-        scheduleBackgroundWaiterSync(false);
+        clearOrdersFetchCache();
+        scheduleBackgroundWaiterSync(false, true);
     };
 
     const onNoteEvent = () => {
-        scheduleBackgroundWaiterSync(false);
+        clearOrdersFetchCache();
+        scheduleBackgroundWaiterSync(false, true);
     };
 
     const onAuthOrRefresh = () => {
-        scheduleBackgroundWaiterSync(true);
+        clearOrdersFetchCache();
+        scheduleBackgroundWaiterSync(true, false);
     };
 
     const sock = getSocket();

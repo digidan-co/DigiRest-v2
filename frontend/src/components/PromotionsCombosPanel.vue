@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { state } from '@/legacy/core/state.js';
 import { formatMoney } from '@/legacy/utils/helpers.js';
 import { toast, showConfirmModal } from '@/legacy/components/ui.js';
@@ -173,13 +173,31 @@ const filteredCombos = computed(() => {
     return list;
 });
 
+function canAccessPromotionsAdmin() {
+    let user = state.user;
+    if (!user && typeof localStorage !== 'undefined') {
+        try {
+            const raw = localStorage.getItem('pos_user');
+            if (raw) user = JSON.parse(raw);
+        } catch (_) {}
+    }
+    const role = String(user?.role || '').toLowerCase();
+    const hasToken = Boolean(typeof localStorage !== 'undefined' && localStorage.getItem('pos_token'));
+    return hasToken && ['admin', 'cajero', 'supervisor'].includes(role);
+}
+
 async function loadCombos() {
+    if (!canAccessPromotionsAdmin()) return;
     loading.value = true;
     try {
         combos.value = await getPromotionsCombos();
     } catch (e) {
         console.error('Error cargando combos:', e);
-        toast('Error al cargar promociones y combos', 'error');
+        const adminVisible = typeof document !== 'undefined' &&
+            !document.getElementById('admin-view')?.classList.contains('hidden');
+        if (adminVisible) {
+            toast('Error al cargar promociones y combos', 'error');
+        }
     } finally {
         loading.value = false;
     }
@@ -441,13 +459,22 @@ function handleAppEscape(e) {
 }
 
 onMounted(() => {
-    loadCombos();
+    if (canAccessPromotionsAdmin()) {
+        loadCombos();
+    }
     listenToPromotionsCombos((updatedList) => {
+        if (!canAccessPromotionsAdmin()) return;
         combos.value = updatedList;
     });
 
     window.addEventListener('keydown', handleEscapeKey);
     window.addEventListener('app:escape', handleAppEscape);
+});
+
+watch(() => state.user, () => {
+    if (canAccessPromotionsAdmin()) {
+        loadCombos();
+    }
 });
 
 onUnmounted(() => {
