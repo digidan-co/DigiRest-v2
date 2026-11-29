@@ -497,8 +497,8 @@ onUnmounted(() => {
                 </div>
 
                 <div class="display-modal-body custom-scroll">
-                    <p class="text-sm text-gray-600 leading-relaxed mb-4">
-                        {{ detailModalProduct.desc || 'Delicioso plato preparado con los mejores ingredientes de la casa.' }}
+                    <p v-if="detailModalProduct.desc && detailModalProduct.desc.trim()" class="text-sm text-gray-600 leading-relaxed mb-4">
+                        {{ detailModalProduct.desc }}
                     </p>
 
                     <!-- Variantes / Tamaños -->

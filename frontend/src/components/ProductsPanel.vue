@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { state } from '@/legacy/core/state.js';
 import { formatMoney } from '@/legacy/utils/helpers.js';
 import { importProductsCSV, importCategoriesCSV, exportProductsCSV, exportCategoriesCSV } from '@/legacy/services/product-service.js';
@@ -9,15 +9,29 @@ import { toast } from '@/legacy/components/ui.js';
 
 const activeSubtab = ref('dishes');
 const prodSearch = ref('');
+const selectedCategory = ref('');
 const productsPage = ref(1);
 const categoriesPage = ref(1);
 const PER_PAGE = 14;
 const importingProducts = ref(false);
 const importingCategories = ref(false);
 
+watch([prodSearch, selectedCategory], () => {
+    productsPage.value = 1;
+});
+
 const filteredProducts = computed(() => {
+    let list = state.products || [];
+    if (selectedCategory.value) {
+        const selectedCatObj = (state.categories || []).find(
+            c => String(c.id) === String(selectedCategory.value)
+        );
+        list = list.filter(p =>
+            String(p.category) === String(selectedCategory.value) ||
+            (selectedCatObj && String(p.category) === String(selectedCatObj.name))
+        );
+    }
     const s = prodSearch.value.toLowerCase().trim();
-    const list = state.products || [];
     if (!s) return list;
     return list.filter(p => (p.name || '').toLowerCase().includes(s));
 });
@@ -68,7 +82,12 @@ function newProduct() {
     if ($('p-desc')) $('p-desc').value = '';
     if ($('p-price')) $('p-price').value = '';
     const sel = $('p-cat');
-    if (sel) sel.innerHTML = (state.categories || []).map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+    if (sel) {
+        sel.innerHTML = (state.categories || []).map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+        if (selectedCategory.value) {
+            sel.value = selectedCategory.value;
+        }
+    }
     const toggle = $('p-available');
     if (toggle) toggle.checked = true;
     if ($('p-delete-img')) $('p-delete-img').value = '';
@@ -149,10 +168,17 @@ async function onImportCategories(e) {
     <!-- Dishes -->
     <div v-show="activeSubtab === 'dishes'" class="space-y-4">
         <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-4 gap-4">
-            <div class="relative w-full sm:w-64">
-                <i class="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"></i>
-                <input v-model="prodSearch" type="text" placeholder="Buscar plato..."
-                    class="w-full pl-10 pr-4 py-2 border border-gray-200 rounded-xl outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all text-sm">
+            <div class="products-filters-row">
+                <div class="products-search-wrap relative">
+                    <i class="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"></i>
+                    <input v-model="prodSearch" type="text" placeholder="Buscar plato..."
+                        class="w-full pl-10 pr-3 py-2 border border-gray-200 rounded-xl outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all text-sm">
+                </div>
+                <select v-model="selectedCategory" aria-label="Filtrar por categoría"
+                    class="products-category-select py-2 px-3 border border-gray-200 rounded-xl bg-white text-gray-700 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all text-sm font-medium cursor-pointer">
+                    <option value="">Todas las categorías</option>
+                    <option v-for="c in filteredCategories" :key="c.id" :value="c.id">{{ c.name }}</option>
+                </select>
             </div>
             <div class="flex gap-2 w-full sm:w-auto">
                 <button type="button" @click="exportProducts" class="btn-import-export px-4 py-2.5 rounded-xl shadow-xs flex items-center gap-2 transition-transform hover:scale-105 justify-center text-xs cursor-pointer font-bold"><i class="fas fa-file-export"></i> Exportar</button>
@@ -167,8 +193,8 @@ async function onImportCategories(e) {
             <table class="w-full text-left text-sm">
                 <thead class="bg-gray-50 text-gray-500 uppercase text-[10px] font-bold tracking-wider">
                     <tr>
-                        <th class="p-4">Plato y Categoría</th>
-                        <th class="p-4">Precio</th>
+                        <th class="p-4 products-col-name">Plato y Categoría</th>
+                        <th class="p-4 whitespace-nowrap">Precio</th>
                         <th class="p-4 text-center">Toppings / Variantes</th>
                         <th class="p-4 text-center">Recomendado</th>
                         <th class="p-4 text-center">Promoción</th>
@@ -181,14 +207,16 @@ async function onImportCategories(e) {
                         <td colspan="7" class="p-4 text-center text-gray-400">No hay platos.</td>
                     </tr>
                     <tr v-for="p in productPageItems" :key="p.id" class="border-b border-gray-50">
-                        <td class="p-2 flex items-center gap-3">
-                            <img :src="p.img || '/img/icon.png'" :alt="'Miniatura de ' + p.name" loading="lazy" class="w-9 h-9 rounded-lg bg-gray-100 object-cover shrink-0">
-                            <div class="min-w-0">
-                                <div class="font-bold text-gray-800 text-xs sm:text-sm truncate">{{ p.name }}</div>
-                                <div class="text-[11px] text-gray-500 flex items-center gap-1 font-medium mt-0.5"><i class="fas fa-tag text-[9px] text-gray-400"></i> {{ catName(p) }}</div>
+                        <td class="p-2 products-col-name">
+                            <div class="flex items-center gap-3 min-w-0">
+                                <img :src="p.img || '/img/icon.png'" :alt="'Miniatura de ' + p.name" loading="lazy" class="w-9 h-9 rounded-lg bg-gray-100 object-cover shrink-0">
+                                <div class="min-w-0 flex-1">
+                                    <div class="font-bold text-gray-800 text-xs sm:text-sm truncate">{{ p.name }}</div>
+                                    <div class="text-[11px] text-gray-500 flex items-center gap-1 font-medium mt-0.5 truncate"><i class="fas fa-tag text-[9px] text-gray-400 shrink-0"></i> <span class="truncate">{{ catName(p) }}</span></div>
+                                </div>
                             </div>
                         </td>
-                        <td class="p-2 text-sm font-bold">
+                        <td class="p-2 text-sm font-bold whitespace-nowrap">
                             <div v-if="p.has_variants">
                                 <span class="text-[10px] text-gray-400 font-bold block uppercase leading-none">Desde</span>
                                 <span>{{ formatMoney(p.price) }}</span>
@@ -257,17 +285,17 @@ async function onImportCategories(e) {
             <input ref="catFile" type="file" class="hidden" accept=".csv" @change="onImportCategories">
             <button type="button" @click="newCategory" class="btn-system-primary px-4 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all active:scale-95 cursor-pointer shadow-xs"><i class="fas fa-folder-plus"></i> Nueva Categoría</button>
         </div>
-        <div class="bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden mb-8">
+        <div class="bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden overflow-x-auto mb-8">
             <table class="w-full text-left text-sm">
                 <thead class="bg-gray-50 text-gray-500 uppercase text-[10px] font-bold tracking-wider">
-                    <tr><th class="p-4">Nombre</th><th class="p-4 text-center">Productos</th><th class="p-4 text-center">Acción</th></tr>
+                    <tr><th class="p-4 categories-col-name">Nombre</th><th class="p-4 text-center">Productos</th><th class="p-4 text-center">Acción</th></tr>
                 </thead>
                 <tbody class="divide-y divide-gray-50">
                     <tr v-if="categoryPageItems.length === 0">
                         <td colspan="3" class="py-2 px-4 text-center text-gray-400">No hay categorías.</td>
                     </tr>
                     <tr v-for="c in categoryPageItems" :key="c.id" class="border-b border-gray-50">
-                        <td class="py-2 px-4">{{ c.name }}</td>
+                        <td class="py-2 px-4 categories-col-name">{{ c.name }}</td>
                         <td class="py-2 px-4 text-center">
                             <span class="text-sm font-semibold text-gray-600">{{ productCount(c) }}</span>
                             <button type="button" aria-label="Ver productos" class="ml-1.5 text-blue-500 hover:text-blue-700 transition-colors text-xs" :disabled="productCount(c) === 0" :style="productCount(c) === 0 ? 'opacity:0.3;cursor:not-allowed' : ''" @click="viewCategoryProducts(c)"><i class="fas fa-list"></i></button>
@@ -292,3 +320,58 @@ async function onImportCategories(e) {
         </div>
     </div>
 </template>
+
+<style scoped>
+.products-filters-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+}
+
+.products-search-wrap {
+    flex: 5 1 0%;
+    min-width: 0;
+}
+
+.products-category-select {
+    flex: 4 1 0%;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.products-col-name {
+    min-width: 260px;
+}
+
+.categories-col-name {
+    min-width: 220px;
+}
+
+@media (min-width: 640px) {
+    .products-filters-row {
+        width: auto;
+        flex: 1 1 auto;
+        max-width: 30rem;
+    }
+
+    .products-search-wrap {
+        flex: 1 1 15rem;
+    }
+
+    .products-category-select {
+        flex: 0 1 13rem;
+        max-width: 15rem;
+    }
+
+    .products-col-name {
+        min-width: 220px;
+    }
+
+    .categories-col-name {
+        min-width: auto;
+    }
+}
+</style>

@@ -283,7 +283,12 @@ export function openDisplayDetail(id, cardElement) {
 
     $('display-title').innerText = product.name;
     $('display-category').innerText = product.category;
-    $('display-desc').innerText = product.desc || "Delicioso plato preparado con los mejores ingredientes de la casa.";
+    const descEl = $('display-desc');
+    if (descEl) {
+        const cleanDesc = (product.desc || '').trim();
+        descEl.innerText = cleanDesc;
+        descEl.classList.toggle('hidden', !cleanDesc);
+    }
 
     const activeCamp = getMatchingCampaignForProduct(product, 'Domicilio', state.activeCampaigns);
 
