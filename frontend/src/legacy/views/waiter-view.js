@@ -14,17 +14,12 @@ import { calculateOrderCampaignDiscount } from '../utils/campaign-calculator.js'
 let waiterCart = [];
 let waiterCurrentCategory = 'all';
 let waiterAppliedCoupon = null;
+let _waiterCouponListenersAttached = false;
 
 // Initialize events once
 export function initWaiterEvents() {
     const btnViewCart = document.getElementById('btn-view-waiter-cart');
     if (btnViewCart) {
-        // Remove existing listeners to avoid duplicates if init calls multiple times?
-        // Better to use a clean implementation or check if listener attached.
-        // For simplicity with onclick in HTML or just doing it here safely.
-        // We'll trust this is called sparingly or use onclick property.
-
-        // Actually, let's use onclick property to prevent stacking listeners
         btnViewCart.onclick = openWaiterCartReview;
     }
 
@@ -45,18 +40,21 @@ export function initWaiterEvents() {
         btnFinalSendReview.onclick = handleSendWaiterOrder;
     }
 
-    $('btn-w-apply-coupon')?.addEventListener('click', applyWaiterCoupon);
-    $('w-coupon-input')?.addEventListener('input', () => hideWaiterCouponError());
-    $('w-coupon-input')?.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-            e.preventDefault();
-            applyWaiterCoupon();
-        }
-    });
-    $('btn-w-remove-coupon')?.addEventListener('click', () => {
-        removeWaiterCoupon();
-        toast('Cupón removido', 'info');
-    });
+    if (!_waiterCouponListenersAttached) {
+        _waiterCouponListenersAttached = true;
+        $('btn-w-apply-coupon')?.addEventListener('click', applyWaiterCoupon);
+        $('w-coupon-input')?.addEventListener('input', () => hideWaiterCouponError());
+        $('w-coupon-input')?.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                applyWaiterCoupon();
+            }
+        });
+        $('btn-w-remove-coupon')?.addEventListener('click', () => {
+            removeWaiterCoupon();
+            toast('Cupón removido', 'info');
+        });
+    }
 }
 
 export function renderWaiterCategories() {
@@ -857,6 +855,7 @@ export function handleWaiterProofUpload(orderId) {
 
 export function resetWaiterOrderForm() {
     waiterCart = [];
+    waiterCurrentCategory = 'all';
     updateFloatingCartButton();
 
     const tableInput = $('w-table-num');
@@ -877,6 +876,10 @@ export function resetWaiterOrderForm() {
 
     const clearBtn = $('btn-clear-waiter-search');
     if (clearBtn) clearBtn.classList.add('hidden');
+
+    if ($('w-review-total')) $('w-review-total').innerText = '$0';
+    if ($('w-cart-total')) $('w-cart-total').innerText = '$0';
+    if ($('w-coupon-badge-text')) $('w-coupon-badge-text').innerHTML = '';
 
     removeWaiterCoupon();
     renderWaiterProducts();
@@ -1161,8 +1164,12 @@ export async function handleSendWaiterOrder() {
 
         const newId = await createWaiterOrder(orderData);
 
-        $('waiter-review-modal').classList.add('hidden');
-        $('waiter-order-modal').classList.add('hidden');
+        $('waiter-review-modal')?.classList.add('hidden');
+        const orderModal = $('waiter-order-modal');
+        if (orderModal) {
+            orderModal.classList.add('hidden');
+            orderModal.classList.remove('flex');
+        }
         resetWaiterOrderForm();
 
         toast(`Pedido #${newId || ''} creado con éxito`, "success");
@@ -1800,8 +1807,11 @@ async function handleSendAddedItems() {
         }));
         await addItemsToOrder(currentAddOrderId, cleanItems);
         toast("Items agregados correctamente", "success");
-        $('waiter-add-item-modal').classList.add('hidden');
+        $('waiter-add-item-modal')?.classList.add('hidden');
         itemsToAdd = [];
+        currentAddOrderId = null;
+        if ($('wai-search')) $('wai-search').value = '';
+        updateWaiCart();
     } catch (e) {
         console.error(e);
         const errorMsg = e.message || "Error al agregar items";

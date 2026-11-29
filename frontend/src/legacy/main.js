@@ -105,7 +105,11 @@ window.addToWaiterCart = addToWaiterCart;
 window.openWaiterModal = openWaiterModal;
 window.closeWaiterModal = () => {
     const modal = $('waiter-order-modal');
-    if (modal) modal.classList.add('hidden');
+    if (modal) {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+    }
+    $('waiter-review-modal')?.classList.add('hidden');
     if (typeof window.resetWaiterOrderForm === 'function') {
         window.resetWaiterOrderForm();
     }
@@ -2179,7 +2183,7 @@ $('cart-coupon-input')?.addEventListener('keydown', (e) => {
         applyCartCoupon();
     }
 });
-$('btn-remove-coupon')?.addEventListener('click', removeCartCoupon);
+$('btn-remove-coupon')?.addEventListener('click', () => removeCartCoupon(false));
 
 // Step 2: continue to delivery data (collapse the dish list)
 $('btn-go-checkout').addEventListener('click', () => {
@@ -4097,6 +4101,12 @@ $('c-type')?.addEventListener('change', (e) => {
     } else {
         $('c-address')?.classList.add('hidden');
         $('delivery-zone-container')?.classList.add('hidden');
+        $('c-zone-info')?.classList.add('hidden');
+        $('c-zone-min-order-alert')?.classList.add('hidden');
+        if ($('c-zone')) {
+            $('c-zone').value = '';
+            $('c-zone').selectedIndex = 0;
+        }
     }
     updateCheckoutTotals();
     window.validateCheckoutButton();
@@ -4345,6 +4355,9 @@ window.addEventListener('DOMContentLoaded', () => {
 
     $('btn-order-general')?.addEventListener('click', () => {
         $('order-type-modal')?.classList.add('hidden');
+        if ((!state.cart || state.cart.length === 0) && typeof window.resetOrderForm === 'function') {
+            window.resetOrderForm();
+        }
         switchView('client');
     });
 

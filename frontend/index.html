@@ -2283,10 +2283,10 @@
                             <i class="fas fa-arrow-left"></i> Volver al carrito
                         </button>
                     </div>
-                    <input id="c-name" type="text" placeholder="Tu nombre por favor" minlength="5"
+                    <input id="c-name" type="text" placeholder="Tu nombre por favor" minlength="5" autocomplete="off"
                         pattern="[a-zA-ZáéíóúÁÉÍÓÚñÑ\s]+" title="Solo letras, mínimo 10 caracteres"
                         class="w-full p-2 bg-gray-50 border border-gray-200 rounded-lg text-xs focus:ring-1 focus:ring-orange-200 outline-none">
-                    <input id="c-phone" type="tel" placeholder="Tú número de WhatsApp" minlength="10" maxlength="10"
+                    <input id="c-phone" type="tel" placeholder="Tú número de WhatsApp" minlength="10" maxlength="10" autocomplete="off"
                         pattern="[0-9]{10,10}" title="Solo números, mínimo 10 dígitos"
                         class="w-full p-2 bg-gray-50 border border-gray-200 rounded-lg text-xs focus:ring-1 focus:ring-orange-200 outline-none">
                     <div class="grid grid-cols-1 gap-1">
@@ -2374,9 +2374,9 @@
                         </div>
                     </div>
 
-                    <input id="c-address" type="text" placeholder="Dirección Completa (Calle, Carrera, Apto/Casa...)"
+                    <input id="c-address" type="text" placeholder="Dirección Completa (Calle, Carrera, Apto/Casa...)" autocomplete="off"
                         class="hidden w-full p-2 bg-gray-50 border border-gray-200 rounded-lg text-xs focus:ring-1 focus:ring-orange-200 outline-none">
-                    <textarea id="c-notes" placeholder="Observaciones..."
+                    <textarea id="c-notes" placeholder="Observaciones..." autocomplete="off"
                         class="w-full p-2 bg-gray-50 border border-gray-200 rounded-lg text-xs h-16 focus:ring-1 focus:ring-orange-200 outline-none"></textarea>
                 </div>
             </div>
@@ -2386,7 +2386,7 @@
                     <div class="flex items-center gap-1.5" id="cart-coupon-input-row">
                         <div class="relative flex-1">
                             <i class="fas fa-ticket absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs pointer-events-none"></i>
-                            <input id="cart-coupon-input" type="text" placeholder="¿Tienes un cupón?"
+                            <input id="cart-coupon-input" type="text" placeholder="¿Tienes un cupón?" autocomplete="off"
                                 class="w-full pl-8 pr-2 py-1.5 bg-gray-50 border border-gray-200 rounded-lg text-xs uppercase tracking-wider font-semibold focus:border-[var(--system-primary)] focus:bg-white outline-none">
                         </div>
                         <button id="btn-apply-coupon" type="button" class="px-3 py-1.5 bg-gray-800 hover:bg-gray-900 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer shrink-0">
@@ -3624,7 +3624,7 @@
                     <div>
                         <label
                             class="block text-gray-400 text-[10px] font-bold mb-1 uppercase tracking-wider">Mesa</label>
-                        <input type="text" id="w-table-num" placeholder="Ej: A1" maxlength="3"
+                        <input type="text" id="w-table-num" placeholder="Ej: A1" maxlength="3" autocomplete="off"
                             pattern="[a-zA-Z0-9]{1,3}" title="Alfanum\u00e9rico, m\u00e1ximo 3 caracteres"
                             class="w-full p-2 border border-gray-200 rounded-lg text-center font-bold text-lg outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-200 bg-gray-50">
                     </div>
@@ -3639,7 +3639,7 @@
                 </div>
 
                 <div class="mb-3">
-                    <textarea id="w-order-notes" rows="1" placeholder="Notas para cocina (opcional)..."
+                    <textarea id="w-order-notes" rows="1" placeholder="Notas para cocina (opcional)..." autocomplete="off"
                         class="w-full p-2 text-xs border border-gray-200 rounded-lg focus:border-orange-500 outline-none resize-none bg-gray-50"></textarea>
                 </div>
 
@@ -5014,12 +5014,12 @@
                 <div class="flex gap-2 mb-3">
                     <div class="w-20 shrink-0">
                         <label class="block text-xs font-bold text-gray-500 mb-1 ml-1 text-center">Mesa</label>
-                        <input type="text" id="w-table-num-review" placeholder="Mesa"
+                        <input type="text" id="w-table-num-review" placeholder="Mesa" autocomplete="off"
                             class="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl text-sm text-center font-bold text-gray-800 focus:ring-2 focus:ring-orange-200 focus:border-orange-400 outline-none transition-all">
                     </div>
                     <div class="flex-1 min-w-0">
                         <label class="block text-xs font-bold text-gray-500 mb-1 ml-1">Observaciones</label>
-                        <input type="text" id="w-order-notes-review" placeholder="Observaciones opcionales..."
+                        <input type="text" id="w-order-notes-review" placeholder="Observaciones opcionales..." autocomplete="off"
                             class="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-orange-200 focus:border-orange-400 outline-none transition-all">
                     </div>
                 </div>
@@ -5029,7 +5029,7 @@
                     <div class="flex items-center gap-1.5" id="w-coupon-input-row">
                         <div class="relative flex-1">
                             <i class="fas fa-ticket absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs pointer-events-none"></i>
-                            <input type="text" id="w-coupon-input" placeholder="Cupón (Opcional)"
+                            <input type="text" id="w-coupon-input" placeholder="Cupón (Opcional)" autocomplete="off"
                                 class="w-full pl-8 pr-2 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs uppercase font-bold text-gray-800 outline-none focus:border-amber-500">
                         </div>
                         <button type="button" id="btn-w-apply-coupon" class="px-3 py-2 bg-gray-800 text-white rounded-xl text-xs font-bold hover:bg-gray-900 cursor-pointer shrink-0">

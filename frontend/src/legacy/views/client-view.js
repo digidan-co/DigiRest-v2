@@ -2043,7 +2043,8 @@ export async function applyCartCoupon() {
     }
 }
 
-export function removeCartCoupon() {
+export function removeCartCoupon(silent = false) {
+    const isSilent = silent === true;
     state.appliedCoupon = null;
     const input = $('cart-coupon-input');
     const badgeEl = $('cart-coupon-applied-badge');
@@ -2057,7 +2058,9 @@ export function removeCartCoupon() {
     hideCartCouponError();
 
     updateCheckoutTotals();
-    toast('Cupón removido', 'info');
+    if (!isSilent) {
+        toast('Cupón removido', 'info');
+    }
 }
 
 export function updateCartUI() {
@@ -2292,6 +2295,7 @@ export async function handleSendOrder() {
 
     const role = state.user ? state.user.role : null;
     const isStaffOrder = role === 'admin' ||
+        role === 'supervisor' ||
         role === 'waiter' || role === 'mesero' ||
         role === 'delivery' || role === 'repartidor' ||
         role === 'chef' || role === 'cocinero' ||
@@ -2392,7 +2396,8 @@ export async function handleSendOrder() {
         if (isStaffOrder) {
             state.cart = [];
             updateCartUI();
-            $('cart-modal').classList.add('hidden');
+            $('cart-modal')?.classList.add('hidden');
+            resetOrderForm();
             if (role === 'admin') window.switchView('admin');
             else if (role === 'waiter' || role === 'mesero') window.switchView('waiter');
             else if (role === 'delivery' || role === 'repartidor') window.switchView('delivery');
@@ -2443,12 +2448,12 @@ export async function handleSendOrder() {
         const waNumber = state.restaurantData.phone || state.config.whatsapp || '';
         const url = `https://api.whatsapp.com/send?phone=${waNumber}&text=${encodeURIComponent(msg)}`;
 
-        window.location.href = url;
-
         state.cart = [];
         updateCartUI();
-        $('cart-modal').classList.add('hidden');
+        $('cart-modal')?.classList.add('hidden');
         resetOrderForm();
+
+        window.location.href = url;
     } catch (e) {
         console.error(e);
         showModalAlert("Error", 'Error enviando pedido: ' + e.message, "error");
@@ -2458,29 +2463,52 @@ export async function handleSendOrder() {
     }
 }
 
-function resetOrderForm() {
-    $('c-name').value = '';
-    $('c-phone').value = '';
-    $('c-address').value = '';
-    $('c-notes').value = '';
-    $('c-type').value = '0';
-    $('c-pay').value = '0';
-    if ($('c-zone')) $('c-zone').value = '';
-    $('c-proof').value = '';
+export function resetOrderForm() {
+    if ($('c-name')) $('c-name').value = '';
+    if ($('c-phone')) $('c-phone').value = '';
+    if ($('c-address')) $('c-address').value = '';
+    if ($('c-notes')) $('c-notes').value = '';
+
+    ['c-type', 'c-pay', 'c-zone'].forEach(selId => {
+        const el = $(selId);
+        if (el) {
+            el.value = '';
+            el.selectedIndex = 0;
+        }
+    });
+
+    if ($('c-proof')) $('c-proof').value = '';
     state.tempProofFile = null;
-    $('proof-msg').innerText = '';
-    $('proof-msg').classList.add('hidden');
-    if (window.validateCheckoutButton) window.validateCheckoutButton();
-    state.tempProofFile = null;
+    if ($('proof-msg')) {
+        $('proof-msg').innerText = '';
+        $('proof-msg').classList.add('hidden');
+    }
+
+    state.clientSplits = [];
+    if ($('client-mixed-rows')) $('client-mixed-rows').innerHTML = '';
+    if ($('client-mixed-balance-status')) $('client-mixed-balance-status').textContent = 'Falta: $0';
+    if ($('client-mixed-total-badge')) $('client-mixed-total-badge').textContent = '$0';
+    $('client-mixed-container')?.classList.add('hidden');
 
     $('transfer-info')?.classList.add('hidden');
-    $('client-mixed-container')?.classList.add('hidden');
-    state.clientSplits = [];
     $('proof-container')?.classList.add('hidden');
     $('c-address')?.classList.add('hidden');
     $('delivery-zone-container')?.classList.add('hidden');
     $('c-zone-info')?.classList.add('hidden');
+    $('c-zone-min-order-alert')?.classList.add('hidden');
+    if ($('c-zone-fee-badge')) $('c-zone-fee-badge').textContent = '$0';
+    if ($('c-zone-time-badge')) $('c-zone-time-badge').textContent = '--';
     $('cart-breakdown-container')?.classList.add('hidden');
-    removeCartCoupon();
+
+    // Restore cart modal to Step 1
+    $('cart-items-list')?.classList.remove('hidden');
+    $('checkout-section')?.classList.add('hidden');
+    $('btn-go-checkout')?.classList.remove('hidden');
+    $('msg-send-wa')?.classList.add('hidden');
+    $('btn-send-wa')?.classList.add('hidden');
+
+    removeCartCoupon(true);
     updateCheckoutTotals();
+    if (window.validateCheckoutButton) window.validateCheckoutButton();
 }
+window.resetOrderForm = resetOrderForm;
