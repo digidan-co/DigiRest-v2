@@ -559,9 +559,10 @@ onUnmounted(() => {
 
                 <div class="display-modal-footer">
                     <div>
-                        <span class="text-[10px] font-bold text-gray-400 uppercase tracking-widest block">Precio</span>
+                        <span class="text-[10px] font-bold text-gray-400 uppercase tracking-widest block">
+                            {{ detailVariants.length > 0 ? 'Precio desde' : 'Precio' }}
+                        </span>
                         <div class="flex items-baseline gap-2">
-                            <span v-if="detailVariants.length > 0" class="text-xs font-bold text-gray-400 uppercase">Desde</span>
                             <span class="text-2xl font-extrabold" :class="detailPricing.hasDiscount ? 'text-red-600' : 'text-gray-900'">
                                 {{ formatMoney(detailPricing.finalPrice) }}
                             </span>
