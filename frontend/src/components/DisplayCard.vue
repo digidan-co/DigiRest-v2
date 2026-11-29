@@ -117,11 +117,12 @@ function hasDiscount(x) {
 
         <!-- Fila 2: Cápsulas de variantes y/o toppings (Columna 2 si tiene variantes, Columnas 2 y 3 si solo tiene toppings) -->
         <div v-if="hasOptions" class="display-card-row-options" :class="{ 'is-col-2-only': hasVariants }">
-            <span v-if="hasVariants" class="display-opt-pill is-variant">
+            <span v-if="hasVariants" class="display-opt-pill is-variant" title="Variantes">
                 <i class="fas fa-layer-group"></i> Variantes
             </span>
-            <span v-if="hasToppings" class="display-opt-pill is-topping">
-                <i class="fas fa-cookie-bite"></i> Toppings
+            <span v-if="hasToppings" class="display-opt-pill is-topping" title="Toppings">
+                <i class="fas fa-cookie-bite"></i>
+                <span class="display-opt-label">Toppings</span>
             </span>
         </div>
     </div>
@@ -367,7 +368,8 @@ function hasDiscount(x) {
     padding-left: 0.45rem;
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow: hidden;
     gap: 0.35rem;
 }
 
@@ -386,17 +388,34 @@ function hasDiscount(x) {
     border-radius: 9999px;
     border: 1px solid transparent;
     line-height: 1.2;
+    white-space: nowrap;
+    max-width: 100%;
+}
+
+.display-opt-pill i {
+    flex-shrink: 0;
 }
 
 .display-opt-pill.is-variant {
     background-color: #eef2ff;
     color: #4338ca;
     border-color: #c7d2fe;
+    flex-shrink: 0;
 }
 
 .display-opt-pill.is-topping {
     background-color: #fffbeb;
     color: #b45309;
     border-color: #fde68a;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.display-opt-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 </style>
