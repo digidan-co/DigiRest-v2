@@ -633,6 +633,8 @@ function loadAdminConfig() {
     if ($('conf-slogan')) $('conf-slogan').value = state.restaurantData.slogan || state.config.sloganRestaurante || "";
     if ($('conf-phone')) $('conf-phone').value = state.restaurantData.phone || "";
     if ($('conf-address')) $('conf-address').value = state.restaurantData.address || "";
+    if ($('conf-nit')) $('conf-nit').value = state.restaurantData.nit || "";
+    if ($('conf-email')) $('conf-email').value = state.restaurantData.email || "";
     if ($('conf-welcome')) $('conf-welcome').value = state.restaurantData.welcome || "";
 
     // Sync AI automation toggle
@@ -2561,6 +2563,8 @@ $('config-form').addEventListener('submit', async (e) => {
             slogan: $('conf-slogan') ? $('conf-slogan').value : '',
             phone: $('conf-phone') ? $('conf-phone').value : '',
             address: $('conf-address') ? $('conf-address').value : '',
+            nit: $('conf-nit') ? $('conf-nit').value.trim() : (state.restaurantData.nit || ''),
+            email: $('conf-email') ? $('conf-email').value.trim() : (state.restaurantData.email || ''),
             welcome: $('conf-welcome') ? $('conf-welcome').value : (state.restaurantData.welcome || ''),
             isOpen: $('conf-is-open') ? $('conf-is-open').checked : (state.config.isOpen !== false),
             cajeroCanCancel: $('conf-cajero-can-cancel') ? $('conf-cajero-can-cancel').checked : true,

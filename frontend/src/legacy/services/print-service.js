@@ -7,8 +7,10 @@ export const printOrder = (order) => {
 
     // Company Info
     const companyName = escapeHtml(state.restaurantData?.name || state.config?.name) || "MI RESTAURANTE";
+    const companyNit = escapeHtml(String(state.restaurantData?.nit || state.config?.nit || "").trim());
     const companyAddress = escapeHtml(state.restaurantData?.address || state.config?.address) || "";
     const companyPhone = escapeHtml(state.restaurantData?.phone || state.config?.phone) || "";
+    const companyEmail = escapeHtml(String(state.restaurantData?.email || state.config?.email || "").trim());
 
     // Determine Order Type Logic
     const isDeliveryOrPickup = order.type === 'Domicilio' || order.type === 'Recoger';
@@ -213,8 +215,10 @@ export const printOrder = (order) => {
         <body>
             <div class="header">
                 <span class="company-name">${companyName}</span>
+                ${companyNit ? `<div class="header-sub">NIT: ${companyNit}</div>` : ''}
                 ${companyAddress ? `<div class="header-sub">${companyAddress}</div>` : ''}
                 ${companyPhone ? `<div class="header-sub">${companyPhone}</div>` : ''}
+                ${companyEmail ? `<div class="header-sub">${companyEmail}</div>` : ''}
                 <div class="header-sub">${formattedDate}</div>
             </div>
             
