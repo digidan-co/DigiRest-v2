@@ -3,11 +3,15 @@ import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import { state } from '@/legacy/core/state.js';
 import { listenToOrders, updateOrder } from '@/legacy/services/order-service.js';
 import { ApiClient } from '@/legacy/services/api-client.js';
-import { initSlideButtons, formatMoney } from '@/legacy/utils/helpers.js';
+import { initSlideButtons, formatMoney, isSameDayOrder } from '@/legacy/utils/helpers.js';
 import { toast, showConfirmModal } from '@/legacy/components/ui.js';
 
 const orders = ref([]);
 const userName = computed(() => state.user?.name || 'Delivery');
+
+const visibleOrders = computed(() =>
+    orders.value.filter(o => isSameDayOrder(o.timestamp || o.date || o._createdAt))
+);
 
 function isLocked(o) {
     return !!(o.deliveryDriverId && o.deliveryDriverId != state.user?.id);
@@ -20,6 +24,7 @@ function openArchived() {
 }
 function filterDelivery(list) {
     return (list || []).filter(o => o.type === 'Domicilio' &&
+        isSameDayOrder(o.timestamp || o.date || o._createdAt) &&
         (o.status === 'Terminado' || o.status === 'En Reparto' || o.status === 'En ruta'));
 }
 async function unlockOrder(o) {
@@ -75,7 +80,7 @@ watch(orders, async () => {
     </div>
 
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pb-10">
-        <div v-for="o in orders" :key="o.id"
+        <div v-for="o in visibleOrders" :key="o.id"
             class="bg-white rounded-xl shadow p-2 border"
             :class="isLocked(o) ? 'border-gray-300 opacity-60' : 'border-blue-100'">
             <div class="flex justify-between mb-1">
@@ -146,7 +151,7 @@ watch(orders, async () => {
         </div>
     </div>
 
-    <div v-show="orders.length === 0" class="flex flex-col items-center justify-center py-20 opacity-50">
+    <div v-show="visibleOrders.length === 0" class="flex flex-col items-center justify-center py-20 opacity-50">
         <i class="fas fa-motorcycle text-6xl text-gray-300 mb-4"></i>
         <p class="text-gray-400 font-medium">No hay entregas pendientes.</p>
     </div>

@@ -2,6 +2,40 @@ import { io as socketIoClient } from 'socket.io-client';
 import { ApiClient } from './api-client.js';
 import { OfflineDB } from './offline-db.js';
 import { state } from '../core/state.js';
+import { isSameDayOrder, getMsUntilNextColombiaMidnight } from '../utils/helpers.js';
+
+const DAY_SCOPED_VIEW_MODES = new Set(['waiter', 'chef', 'delivery']);
+
+function attachDayScopedCutoff(viewMode, onCutoff) {
+    if (!DAY_SCOPED_VIEW_MODES.has(viewMode)) return () => {};
+    let midnightTimer = null;
+    const schedule = () => {
+        if (midnightTimer) clearTimeout(midnightTimer);
+        midnightTimer = setTimeout(() => {
+            clearOrdersFetchCache();
+            onCutoff();
+            schedule();
+        }, getMsUntilNextColombiaMidnight());
+    };
+    const onVisibility = () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+            onCutoff();
+        }
+    };
+    schedule();
+    if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', onVisibility);
+    }
+    return () => {
+        if (midnightTimer) {
+            clearTimeout(midnightTimer);
+            midnightTimer = null;
+        }
+        if (typeof document !== 'undefined') {
+            document.removeEventListener('visibilitychange', onVisibility);
+        }
+    };
+}
 
 function resolveIo() {
     if (typeof socketIoClient === 'function') return socketIoClient;
@@ -593,6 +627,10 @@ export function listenToOrders(viewMode, callback) {
     };
     window.addEventListener('offline_sync_complete', onSyncComplete);
     window.addEventListener('staff-orders-refresh', onAuthOrRefresh);
+    const detachDayCutoff = attachDayScopedCutoff(viewMode, () => {
+        currentOrders = currentOrders.filter(o => isSameDayOrder(o.timestamp || o.date || o._createdAt));
+        pushUpdate();
+    });
 
     // Return unsubscribe function
     return () => {
@@ -600,6 +638,7 @@ export function listenToOrders(viewMode, callback) {
             clearTimeout(syncTimer);
             syncTimer = null;
         }
+        detachDayCutoff();
         syncSeq++;
         const s = getSocket();
         if (s) {
@@ -622,20 +661,25 @@ export function listenToOrders(viewMode, callback) {
 
 function filterOrders(orders, viewMode) {
     if (!orders) return [];
+    const scoped = DAY_SCOPED_VIEW_MODES.has(viewMode)
+        ? orders.filter(o => isSameDayOrder(o.timestamp || o.date || o._createdAt))
+        : orders;
     if (viewMode === 'chef') {
-        return orders.filter(o => ['Pendiente', 'Recibido', 'En preparación'].includes(o.status));
+        return scoped.filter(o => ['Pendiente', 'Recibido', 'En preparación'].includes(o.status));
     } else if (viewMode === 'delivery') {
-        return orders.filter(o => ['Terminado', 'En Reparto'].includes(o.status) && o.type === 'Domicilio');
+        return scoped.filter(o => ['Terminado', 'En Reparto'].includes(o.status) && o.type === 'Domicilio');
+    } else if (viewMode === 'waiter') {
+        return scoped;
     } else if (viewMode === 'tracker') {
-        return orders.filter(o => {
+        return scoped.filter(o => {
             if (o.status === 'Anulado' || o.status === 'Cobrado') return false;
             if (o.status === 'Entregado' && o.type !== 'Domicilio') return false;
             return true;
         });
     } else if (viewMode === 'admin') {
-        return orders;
+        return scoped;
     }
-    return orders; // Default
+    return scoped; // Default
 }
 
 // Listen to Waiter Orders (Local type only)
@@ -802,6 +846,10 @@ export function listenToWaiterOrders(viewMode, callback) {
     };
     window.addEventListener('offline_sync_complete', onSyncComplete);
     window.addEventListener('staff-orders-refresh', onAuthOrRefresh);
+    const detachDayCutoff = attachDayScopedCutoff(viewMode, () => {
+        currentWaiterOrders = currentWaiterOrders.filter(o => isSameDayOrder(o.timestamp || o.date || o._createdAt));
+        pushUpdate();
+    });
 
     // Return unsubscribe function
     return () => {
@@ -809,6 +857,7 @@ export function listenToWaiterOrders(viewMode, callback) {
             clearTimeout(syncTimer);
             syncTimer = null;
         }
+        detachDayCutoff();
         syncSeq++;
         const s = getSocket();
         if (s) {

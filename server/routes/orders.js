@@ -13,7 +13,8 @@ const { processProof } = require('../utils/imageProcessor');
 const { deductStockForOrder, revertStockForOrder } = require('../utils/inventory-helper');
 const { calculateOrderCombos } = require('../utils/combo-calculator');
 const { filterActiveCampaigns, calculateOrderCampaignDiscount } = require('../utils/campaign-calculator');
-const { isSameDayOrder, getColombiaDateString } = require('../utils/date-helper');
+const { isSameDayOrder, getColombiaDateString, getColombiaDayRangeUTC } = require('../utils/date-helper');
+const DAY_SCOPED_STAFF_ROLES = new Set(['mesero', 'waiter', 'chef', 'cocinero', 'delivery', 'repartidor']);
 const { verifyAdminCode, consumeAdminVerification } = require('../utils/admin-verifier');
 const saasService = require('../saasService');
 
@@ -610,6 +611,11 @@ module.exports = (io) => {
             const cutoff = new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString();
             whereClause += " AND status != 'Anulado' AND status != 'Cancelado' AND datetime(timestamp) > datetime(?)";
             params.push(cutoff);
+        } else if (DAY_SCOPED_STAFF_ROLES.has(String(staffUser.role || '').toLowerCase())) {
+            // Meseros, chef y repartidores: solo pedidos del día en curso (hasta las 11:59:59 p. m. COT), sin importar estado
+            const { startIso, endIso } = getColombiaDayRangeUTC();
+            whereClause += " AND datetime(timestamp) >= datetime(?) AND datetime(timestamp) <= datetime(?)";
+            params.push(startIso, endIso);
         } else if (from) {
             whereClause += " AND datetime(timestamp) >= datetime(?)";
             params.push(from);

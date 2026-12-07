@@ -2,7 +2,7 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { state } from '@/legacy/core/state.js';
 import { listenToWaiterOrders, listenToOrders } from '@/legacy/services/order-service.js';
-import { formatMoney } from '@/legacy/utils/helpers.js';
+import { formatMoney, isSameDayOrder } from '@/legacy/utils/helpers.js';
 import {
     openWaiterHistory,
     openWaiterModal,
@@ -45,16 +45,16 @@ function isMyOrder(o) {
     return matchesId || matchesName;
 }
 
-// Active orders filter: excludes Cobrado and Anulado in real-time
+// Active orders filter: excludes Cobrado, Anulado, and previous-day orders (cutoff 11:59 p.m.)
 const activeLocalOrders = computed(() => {
     return rawLocalOrders.value.filter(o =>
-        isMyOrder(o) && o.status !== 'Cobrado' && o.status !== 'Anulado'
+        isMyOrder(o) && isSameDayOrder(o.timestamp || o.date || o._createdAt) && o.status !== 'Cobrado' && o.status !== 'Anulado'
     );
 });
 
 const activeGeneralOrders = computed(() => {
     return rawGeneralOrders.value.filter(o =>
-        isMyOrder(o) && o.status !== 'Cobrado' && o.status !== 'Anulado'
+        isMyOrder(o) && isSameDayOrder(o.timestamp || o.date || o._createdAt) && o.status !== 'Cobrado' && o.status !== 'Anulado'
     );
 });
 

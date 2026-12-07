@@ -2,7 +2,7 @@
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import { state } from '@/legacy/core/state.js';
 import { listenToOrders, listenToWaiterOrders, updateOrder, updateWaiterOrder, toggleOrderItem } from '@/legacy/services/order-service.js';
-import { initSlideButtons } from '@/legacy/utils/helpers.js';
+import { initSlideButtons, isSameDayOrder } from '@/legacy/utils/helpers.js';
 import { toast, showModalAlert } from '@/legacy/components/ui.js';
 
 const generalOrders = ref([]);
@@ -12,8 +12,13 @@ const userName = computed(() => state.user?.name || 'Chef');
 
 const visibleGeneral = computed(() =>
     generalOrders.value
-        .filter(o => o.status !== 'Pendiente')
+        .filter(o => o.status !== 'Pendiente' && isSameDayOrder(o.timestamp || o.date || o._createdAt))
         .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime())
+);
+
+const visibleWaiterOrders = computed(() =>
+    waiterOrders.value
+        .filter(o => isSameDayOrder(o.timestamp || o.date || o._createdAt))
 );
 
 function range(n) { return Array.from({ length: n || 0 }, (_, i) => i); }
@@ -178,13 +183,13 @@ watch([generalOrders, waiterOrders], async () => {
         <h3 class="text-xl font-bold text-gray-800 mb-4 flex items-center">
             <i class="fas fa-user-tie mr-2 text-blue-600"></i> Pedidos Locales
         </h3>
-        <div v-if="waiterOrders.length === 0" class="col-span-full flex flex-col w-full items-center justify-center py-20 opacity-50">
+        <div v-if="visibleWaiterOrders.length === 0" class="col-span-full flex flex-col w-full items-center justify-center py-20 opacity-50">
             <i class="fas fa-check-circle text-6xl text-gray-300 mb-4"></i>
             <p class="text-gray-400 font-medium">Todo limpio, Chef.</p>
         </div>
         <div v-else
             class="grid grid-rows-2 grid-flow-col auto-cols-[85vw] overflow-x-auto overflow-y-hidden pb-4 sm:auto-cols-auto sm:grid-rows-none sm:grid-flow-row sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 snap-x snap-mandatory sm:snap-none">
-            <div v-for="o in waiterOrders" :key="o.id"
+            <div v-for="o in visibleWaiterOrders" :key="o.id"
                 class="bg-white rounded-xl shadow-sm p-0 overflow-hidden border border-gray-200 flex flex-col h-full relative border-l-4 border-l-blue-500">
                 <div class="p-2 bg-gray-50 border-b border-gray-100 flex justify-between items-start animate-pulse-fade">
                     <div>

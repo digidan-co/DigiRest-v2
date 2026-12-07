@@ -1,6 +1,6 @@
 import { state } from './core/state.js';
 
-import { $, getSafeDate, formatMoney, escapeHtml } from './utils/helpers.js';
+import { $, getSafeDate, formatMoney, escapeHtml, isSameDayOrder } from './utils/helpers.js';
 window.$ = $;
 import { ApiClient } from './services/api-client.js';
 import { OfflineDB } from './services/offline-db.js';
@@ -1152,7 +1152,7 @@ async function init() {
                 ApiClient.get('/orders').then(orders => {
                     // Filter for THIS waiter
                     // Ensure we handle string vs number ID
-                    const myOrders = orders.filter(o => o.type === 'Local' && o.waiterId == state.user.id);
+                    const myOrders = orders.filter(o => o.type === 'Local' && o.waiterId == state.user.id && isSameDayOrder(o.timestamp || o.date || o._createdAt));
                     state.waiterOrders = myOrders;
                     renderWaiterActiveOrders(myOrders);
                 }).catch(err => console.error("Error auto-refreshing waiter orders:", err));
@@ -1241,7 +1241,7 @@ async function init() {
                     window.reloadAdminData();
                 } else if (!$('waiter-view').classList.contains('hidden')) {
                     ApiClient.get('/orders').then(orders => {
-                        const myOrders = orders.filter(o => o.type === 'Local' && o.waiterId == state.user.id);
+                        const myOrders = orders.filter(o => o.type === 'Local' && o.waiterId == state.user.id && isSameDayOrder(o.timestamp || o.date || o._createdAt));
                         state.waiterOrders = myOrders;
                         if (window.renderWaiterActiveOrders) window.renderWaiterActiveOrders(myOrders);
                     }).catch(err => console.error("Foreground refresh error:", err));
@@ -3799,28 +3799,22 @@ async function loadArchivedOrders() {
 
         if (!state.archivedPage) state.archivedPage = 1;
 
-        // Filter for delivery role
+        // Filter by role and current day (cutoff 11:59 p.m. America/Bogota)
         let displayOrders = allArchivedOrders;
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
+        const userRole = String(state.user?.role || '').toLowerCase();
 
-        if (state.user && (state.user.role === 'chef' || state.user.role === 'cocinero')) {
-            displayOrders = allArchivedOrders.filter(o => {
-                const orderDate = getSafeDate(o.timestamp || o.date);
-                return orderDate >= today;
-            });
-        }
-
-        if (state.user && (state.user.role === 'delivery' || state.user.role === 'repartidor')) {
-
+        if (userRole === 'chef' || userRole === 'cocinero') {
+            displayOrders = allArchivedOrders.filter(o => isSameDayOrder(o.timestamp || o.date || o._createdAt));
+        } else if (userRole === 'mesero' || userRole === 'waiter') {
+            displayOrders = allArchivedOrders.filter(o => isSameDayOrder(o.timestamp || o.date || o._createdAt));
+        } else if (userRole === 'delivery' || userRole === 'repartidor') {
             displayOrders = allArchivedOrders.filter(o => {
                 if (o.type !== 'Domicilio') return false;
                 if (o.status !== 'Entregado' && o.status !== 'Cobrado') return false;
                 // Only show orders delivered by THIS driver (check ID or Name for backward compatibility)
                 if (o.deliveryDriverId !== state.user.id && o.deliveryDriverName !== state.user.name) return false;
 
-                const orderDate = getSafeDate(o.date || o.timestamp);
-                return orderDate >= today;
+                return isSameDayOrder(o.timestamp || o.date || o._createdAt);
             });
         }
 

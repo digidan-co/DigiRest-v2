@@ -30,6 +30,71 @@ export const getSafeDate = (date) => {
     return new Date(date);
 };
 
+export const COLOMBIA_TIMEZONE = 'America/Bogota';
+
+export function parseOrderTimestamp(timestamp) {
+    if (!timestamp) return null;
+    if (typeof timestamp.toDate === 'function') {
+        const d = timestamp.toDate();
+        return isNaN(d.getTime()) ? null : d;
+    }
+    if (typeof timestamp.toMillis === 'function') {
+        const d = new Date(timestamp.toMillis());
+        return isNaN(d.getTime()) ? null : d;
+    }
+    if (typeof timestamp.seconds === 'number') {
+        const d = new Date(timestamp.seconds * 1000);
+        return isNaN(d.getTime()) ? null : d;
+    }
+    if (timestamp instanceof Date) {
+        return isNaN(timestamp.getTime()) ? null : timestamp;
+    }
+    if (typeof timestamp === 'number') {
+        const d = new Date(timestamp);
+        return isNaN(d.getTime()) ? null : d;
+    }
+    if (typeof timestamp === 'string') {
+        let normalized = timestamp.trim();
+        if (!normalized) return null;
+        if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(normalized)) {
+            normalized = normalized.replace(' ', 'T');
+        }
+        if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(normalized)) {
+            normalized += 'Z';
+        }
+        const d = new Date(normalized);
+        return isNaN(d.getTime()) ? null : d;
+    }
+    const d = new Date(timestamp);
+    return isNaN(d.getTime()) ? null : d;
+}
+
+export function getColombiaDateString(timestamp = new Date()) {
+    try {
+        const d = timestamp ? parseOrderTimestamp(timestamp) : new Date();
+        if (!d || isNaN(d.getTime())) {
+            return new Date().toLocaleDateString('en-CA', { timeZone: COLOMBIA_TIMEZONE });
+        }
+        return d.toLocaleDateString('en-CA', { timeZone: COLOMBIA_TIMEZONE });
+    } catch (_) {
+        return new Date().toLocaleDateString('en-CA', { timeZone: COLOMBIA_TIMEZONE });
+    }
+}
+
+export function isSameDayOrder(orderTimestamp) {
+    if (!orderTimestamp) return false;
+    const parsed = parseOrderTimestamp(orderTimestamp);
+    if (!parsed) return false;
+    return getColombiaDateString(parsed) === getColombiaDateString(new Date());
+}
+
+export function getMsUntilNextColombiaMidnight(now = new Date()) {
+    const todayStr = getColombiaDateString(now);
+    const endOfToday = new Date(`${todayStr}T23:59:59.999-05:00`);
+    const ms = endOfToday.getTime() - now.getTime() + 50;
+    return Math.max(1000, Math.min(ms, 24 * 60 * 60 * 1000 + 1000));
+}
+
 export function initSlideButtons() {
     document.querySelectorAll('.slider-container').forEach(slider => {
         const thumb = slider.querySelector('.slider-thumb');

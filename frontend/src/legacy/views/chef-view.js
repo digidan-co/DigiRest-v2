@@ -1,5 +1,5 @@
 import { state } from '../core/state.js';
-import { $, initSlideButtons, escapeHtml } from '../utils/helpers.js';
+import { $, initSlideButtons, escapeHtml, isSameDayOrder } from '../utils/helpers.js';
 import { updateOrder, updateWaiterOrder, toggleOrderItem } from '../services/order-service.js';
 import { toast, showModalAlert } from '../components/ui.js';
 // Timestamp removed
@@ -14,8 +14,8 @@ let currentChefOrders = [];
 let currentChefWaiterOrders = [];
 
 export function renderChefGrid(orders) {
-    // Filter out 'Pendiente' orders for Chef in General Orders and sort by oldest first
-    const visibleOrders = orders.filter(o => o.status !== 'Pendiente').sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+    // Filter out 'Pendiente' and non-same-day orders for Chef in General Orders and sort by oldest first
+    const visibleOrders = orders.filter(o => o.status !== 'Pendiente' && isSameDayOrder(o.timestamp || o.date || o._createdAt)).sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
     currentChefOrders = visibleOrders; // Cache filtered orders
     const grid = $('chef-grid');
     if (visibleOrders.length === 0) {
@@ -173,15 +173,17 @@ export function renderChefGrid(orders) {
 }
 
 export function renderChefWaiterOrders(orders) {
-    // Sort oldest first
-    const sortedOrders = [...orders].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+    // Sort oldest first, keeping only same-day orders (cutoff 11:59 p.m.)
+    const sortedOrders = [...orders]
+        .filter(o => isSameDayOrder(o.timestamp || o.date || o._createdAt))
+        .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
     currentChefWaiterOrders = sortedOrders; // Cache orders
     const container = $('chef-waiter-orders-container');
     const grid = $('chef-waiter-orders-grid');
 
     if (!container || !grid) return;
 
-    if (orders.length === 0) {
+    if (sortedOrders.length === 0) {
         container.classList.remove('hidden');
         grid.innerHTML = '<div class="col-span-full flex flex-col w-full items-center justify-center py-20 opacity-50"><i class="fas fa-check-circle text-6xl text-gray-300 mb-4"></i><p class="text-gray-400 font-medium">Todo limpio, Chef.</p></div>';
         return;

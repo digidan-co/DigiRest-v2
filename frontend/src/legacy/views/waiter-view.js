@@ -1,5 +1,5 @@
 import { state } from '../core/state.js';
-import { $, formatMoney, escapeHtml } from '../utils/helpers.js';
+import { $, formatMoney, escapeHtml, isSameDayOrder } from '../utils/helpers.js';
 import { toast, setLoading, showConfirmModal, showModalAlert } from '../components/ui.js';
 import { createWaiterOrder, updateWaiterOrder, addItemsToOrder } from '../services/order-service.js';
 import { getProducts, getCategories } from '../services/product-service.js';
@@ -619,7 +619,7 @@ export function renderWaiterActiveOrders(orders) {
 
     if (!grid || !empty) return;
 
-    const activeOrders = orders.filter(o => o.status !== 'Cobrado' && o.status !== 'Anulado');
+    const activeOrders = orders.filter(o => isSameDayOrder(o.timestamp || o.date || o._createdAt) && o.status !== 'Cobrado' && o.status !== 'Anulado');
 
     if (activeOrders.length === 0) {
         grid.innerHTML = '';
@@ -1242,6 +1242,7 @@ export async function openWaiterHistory() {
         const curUserName = curUser?.name ? String(curUser.name).trim().toLowerCase() : '';
 
         const filteredOrders = orders.filter(o => {
+            if (!isSameDayOrder(o.timestamp || o.date || o._createdAt)) return false;
             const matchesId = curUserId && o.waiterId !== undefined && o.waiterId !== null && String(o.waiterId) === curUserId;
             const matchesName = curUserName && o.waiterName && String(o.waiterName).trim().toLowerCase() === curUserName;
             return (matchesId || matchesName) && o.status === 'Cobrado';

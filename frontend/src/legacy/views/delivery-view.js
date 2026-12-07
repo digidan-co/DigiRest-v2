@@ -1,19 +1,20 @@
-import { $, initSlideButtons, escapeHtml } from '../utils/helpers.js';
+import { $, initSlideButtons, escapeHtml, isSameDayOrder } from '../utils/helpers.js';
 import { state } from '../core/state.js';
 import { updateOrder } from '../services/order-service.js';
 import { toast, showModalAlert, showConfirmModal } from '../components/ui.js';
 import { ApiClient } from '../services/api-client.js';
 
 export function renderDeliveryGrid(orders) {
+    const visibleOrders = (orders || []).filter(o => isSameDayOrder(o.timestamp || o.date || o._createdAt));
     const grid = $('delivery-grid');
-    if (orders.length === 0) {
+    if (visibleOrders.length === 0) {
         $('delivery-empty').classList.remove('hidden');
         grid.innerHTML = '';
         return;
     }
     $('delivery-empty').classList.add('hidden');
 
-    grid.innerHTML = orders.map(o => {
+    grid.innerHTML = visibleOrders.map(o => {
         // Check if order is locked by another driver
         const isLocked = o.deliveryDriverId && o.deliveryDriverId != state.user.id;
         const isMyOrder = o.deliveryDriverId == state.user.id;
@@ -105,6 +106,7 @@ export function renderDeliveryGrid(orders) {
                         // Refresh delivery orders to reflect change immediately
                         const orders = await ApiClient.get('/orders');
                         const deliveryOrders = orders.filter(o => o.type === 'Domicilio' &&
+                            isSameDayOrder(o.timestamp || o.date || o._createdAt) &&
                             (o.status === 'Terminado' || o.status === 'En Reparto' || o.status === 'En ruta'));
                         renderDeliveryGrid(deliveryOrders);
                     } catch (err) {
