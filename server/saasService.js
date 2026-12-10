@@ -195,6 +195,77 @@ function verifySaaSWebhookSignature(rawTimestamp, signatureHeader, bodyObj) {
 }
 
 /**
+ * Verifica la firma HMAC-SHA256 sobre el payload crudo reenviado por panel.digidan.co
+ * (por ejemplo, webhooks Meta WhatsApp del hub Tech Provider).
+ */
+function verifyRawSaaSWebhookSignature(rawTimestamp, signatureHeader, rawBody) {
+    const { key } = getSaasConfig();
+    if (!key || !rawTimestamp || !signatureHeader) return false;
+
+    const ts = Number(rawTimestamp);
+    if (!Number.isFinite(ts)) return false;
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (Math.abs(nowSec - ts) > WEBHOOK_MAX_SKEW_SECONDS) return false;
+
+    const cleanSig = String(signatureHeader).replace(/^sha256=/i, '').trim();
+    if (!/^[0-9a-f]{64}$/i.test(cleanSig)) return false;
+
+    const rawStr = Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody || '');
+    const expectedHex = crypto.createHmac('sha256', key).update(`${ts}.${rawStr}`).digest('hex');
+
+    const sigBuf = Buffer.from(cleanSig, 'hex');
+    const expBuf = Buffer.from(expectedHex, 'hex');
+    if (sigBuf.length !== expBuf.length) return false;
+
+    return crypto.timingSafeEqual(sigBuf, expBuf);
+}
+
+async function getWhatsAppEmbeddedConfigFromSaas() {
+    const { url, key } = getSaasConfig();
+    if (!url || !key) return null;
+    const response = await axios.get(`${url}/api/v1/tenant/whatsapp/embedded-config`, {
+        headers: { Authorization: `Bearer ${key}` },
+        timeout: 8000,
+    });
+    return response.data || null;
+}
+
+async function exchangeWhatsAppEmbeddedCodeViaSaas(payload) {
+    const { url, key } = getSaasConfig();
+    if (!url || !key) {
+        throw new Error('SAAS_MANAGER_URL o SAAS_TENANT_KEY no configurados para conectar con panel.digidan.co');
+    }
+    try {
+        const response = await axios.post(`${url}/api/v1/tenant/whatsapp/exchange`, payload, {
+            headers: {
+                Authorization: `Bearer ${key}`,
+                'Content-Type': 'application/json',
+            },
+            timeout: 18000,
+        });
+        return response.data?.data || response.data;
+    } catch (err) {
+        const msg = err.response?.data?.error || err.message || 'Error intercambiando código con panel.digidan.co';
+        throw new Error(msg);
+    }
+}
+
+async function disconnectWhatsAppEmbeddedViaSaas() {
+    const { url, key } = getSaasConfig();
+    if (!url || !key) return false;
+    try {
+        await axios.post(`${url}/api/v1/tenant/whatsapp/disconnect`, {}, {
+            headers: { Authorization: `Bearer ${key}` },
+            timeout: 8000,
+        });
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
+/**
  * Invalida el caché local (y aplica estado inmediato si viene en el webhook).
  */
 function invalidateCache(webhookData = null) {
@@ -228,6 +299,10 @@ module.exports = {
     getCachedSaaSStatus,
     getAnunciosActivos,
     verifySaaSWebhookSignature,
+    verifyRawSaaSWebhookSignature,
+    getWhatsAppEmbeddedConfigFromSaas,
+    exchangeWhatsAppEmbeddedCodeViaSaas,
+    disconnectWhatsAppEmbeddedViaSaas,
     invalidateCache,
     getSaasConfig
 };

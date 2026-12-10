@@ -30,6 +30,10 @@ const isLoadingMetrics = ref(false);
 const webhookDiagnostic = ref(null);
 const reviewsList = ref([]);
 const isLoadingReviews = ref(false);
+const embeddedInfo = ref(null);
+const isConnectingEmbedded = ref(false);
+const embeddedError = ref('');
+const coexistenceMode = ref(true);
 
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const DEFAULT_RESTAURANT_INSTRUCTIONS = [
@@ -531,9 +535,153 @@ function templateStatusClass(status) {
     return 'bg-amber-50 text-amber-700 border-amber-200';
 }
 
+async function loadEmbeddedConfig() {
+    if (!isEnabledAndAdmin.value || !uiStore.hasFeature('aiCrmEmbeddedSignup')) return;
+    try {
+        const res = await ApiClient.get('/ai-crm/embedded-signup/config');
+        if (res?.data) {
+            embeddedInfo.value = res.data;
+        }
+    } catch (_) {}
+}
+
+function ensureMetaSdkLoaded(appId, version = 'v21.0') {
+    return new Promise((resolve, reject) => {
+        if (typeof window === 'undefined' || typeof document === 'undefined') {
+            return reject(new Error('Navegador no disponible'));
+        }
+        const initSdk = () => {
+            try {
+                window.FB.init({
+                    appId: String(appId),
+                    autoLogAppEvents: true,
+                    xfbml: true,
+                    version: String(version || 'v21.0'),
+                });
+                resolve(window.FB);
+            } catch (err) {
+                reject(err);
+            }
+        };
+        if (window.FB) {
+            return initSdk();
+        }
+        window.fbAsyncInit = initSdk;
+        const existingScript = document.getElementById('facebook-jssdk');
+        if (!existingScript) {
+            const js = document.createElement('script');
+            js.id = 'facebook-jssdk';
+            js.src = 'https://connect.facebook.net/es_LA/sdk.js';
+            js.async = true;
+            js.defer = true;
+            js.onerror = () => reject(new Error('No se pudo cargar el SDK oficial de Meta (connect.facebook.net).'));
+            document.head.appendChild(js);
+        }
+    });
+}
+
+async function launchEmbeddedSignup() {
+    if (!isEnabledAndAdmin.value || isConnectingEmbedded.value) return;
+    embeddedError.value = '';
+    const appId = String(embeddedInfo.value?.metaAppId || form.metaAppId || '').trim();
+    const configId = String(embeddedInfo.value?.embeddedConfigId || form.embeddedConfigId || '').trim();
+    const graphVersion = String(embeddedInfo.value?.graphVersion || 'v21.0').trim();
+
+    if (!appId || !configId) {
+        embeddedError.value = 'Falta Meta App ID o Embedded Config ID en panel.digidan.co (o en la instancia).';
+        toast(embeddedError.value, 'error');
+        return;
+    }
+
+    isConnectingEmbedded.value = true;
+    let capturedSession = { wabaId: '', phoneNumberId: '', businessId: '' };
+
+    const sessionInfoListener = (event) => {
+        if (event.origin !== 'https://www.facebook.com' && event.origin !== 'https://web.facebook.com') {
+            return;
+        }
+        try {
+            const parsed = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+            if (parsed?.type === 'WA_EMBEDDED_SIGNUP') {
+                if (['FINISH', 'FINISH_ONLY_WABA', 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING'].includes(parsed.event)) {
+                    capturedSession.wabaId = String(parsed.data?.waba_id || capturedSession.wabaId || '');
+                    capturedSession.phoneNumberId = String(parsed.data?.phone_number_id || capturedSession.phoneNumberId || '');
+                    capturedSession.businessId = String(parsed.data?.business_id || capturedSession.businessId || '');
+                }
+            }
+        } catch (_) {}
+    };
+
+    try {
+        await ensureMetaSdkLoaded(appId, graphVersion);
+        window.addEventListener('message', sessionInfoListener);
+
+        const authCode = await new Promise((resolve, reject) => {
+            const loginOpts = {
+                config_id: configId,
+                response_type: 'code',
+                override_default_response_type: true,
+                extras: {
+                    setup: {},
+                    sessionInfoVersion: '3',
+                    ...(coexistenceMode.value ? { featureType: 'whatsapp_business_app_onboarding' } : {}),
+                },
+            };
+            window.FB.login((resp) => {
+                const code = resp?.authResponse?.code;
+                if (code) resolve(code);
+                else reject(new Error('Vinculación cancelada o sin autorización en la ventana de Meta.'));
+            }, loginOpts);
+        });
+
+        // Give postMessage ~450ms to deliver WABA/Phone IDs if callback arrived first
+        if (!capturedSession.wabaId || !capturedSession.phoneNumberId) {
+            await new Promise((r) => setTimeout(r, 450));
+        }
+
+        const res = await ApiClient.post('/ai-crm/embedded-signup/exchange', {
+            code: authCode,
+            wabaId: capturedSession.wabaId || undefined,
+            phoneNumberId: capturedSession.phoneNumberId || undefined,
+            businessId: capturedSession.businessId || undefined,
+        });
+
+        if (res?.data) {
+            applyConfigData(res.data);
+        }
+        await loadEmbeddedConfig();
+        toast(res?.message || 'WhatsApp conectado en 1 clic correctamente.', 'success');
+    } catch (err) {
+        embeddedError.value = extractErrorMessage(err, 'No se pudo completar la conexión con Meta Embedded Signup.');
+        toast(embeddedError.value, 'error');
+    } finally {
+        window.removeEventListener('message', sessionInfoListener);
+        isConnectingEmbedded.value = false;
+    }
+}
+
+async function disconnectEmbedded() {
+    if (!isEnabledAndAdmin.value || isConnectingEmbedded.value) return;
+    if (typeof window !== 'undefined' && !window.confirm('¿Desvincular este número WhatsApp del flujo Tech Provider?')) return;
+    isConnectingEmbedded.value = true;
+    try {
+        const res = await ApiClient.post('/ai-crm/embedded-signup/disconnect', {});
+        if (res?.data) {
+            applyConfigData(res.data);
+        }
+        await loadEmbeddedConfig();
+        toast(res?.message || 'WhatsApp desvinculado.', 'success');
+    } catch (err) {
+        toast(extractErrorMessage(err, 'No se pudo desvincular.'), 'error');
+    } finally {
+        isConnectingEmbedded.value = false;
+    }
+}
+
 function handleTabOpened() {
     if (isEnabledAndAdmin.value) {
         loadConfig();
+        loadEmbeddedConfig();
         if (uiStore.hasFeature('aiCrmTemplates')) {
             loadTemplates();
         }
@@ -548,6 +696,7 @@ watch(canRenderPanel, (ready) => {
         }
         if (isEnabledAndAdmin.value) {
             loadConfig();
+            loadEmbeddedConfig();
         }
         if (uiStore.hasFeature('aiCrmTemplates')) {
             loadTemplates();
@@ -891,8 +1040,126 @@ onUnmounted(() => {
                     </div>
                 </div>
 
+                <!-- 1-CLICK EMBEDDED SIGNUP (TECH PROVIDER VIA PANEL.DIGIDAN.CO) -->
+                <div
+                    v-if="uiStore.hasFeature('aiCrmEmbeddedSignup') && form.providerMode === 'tech_provider'"
+                    class="bg-white p-5 rounded-2xl shadow-sm border border-indigo-200 space-y-4"
+                >
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                            <h3 class="text-sm font-bold text-gray-800 flex items-center gap-2">
+                                <i class="fas fa-wand-magic-sparkles text-indigo-600"></i>
+                                Conexión 1-Clic con Meta (Tech Provider / Embedded Signup)
+                            </h3>
+                            <p class="text-xs text-gray-500 mt-0.5">
+                                Conecta el WhatsApp del restaurante sin entrar a Meta Developers ni exponer claves o contraseñas de tu Business Manager.
+                            </p>
+                        </div>
+                        <span
+                            :class="[
+                                'px-2.5 py-1 rounded-full text-[10px] font-bold border shrink-0',
+                                embeddedInfo?.configured
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-amber-50 text-amber-700 border-amber-200'
+                            ]"
+                        >
+                            {{ embeddedInfo?.mode === 'saas_hub'
+                                ? (embeddedInfo?.configured ? 'Hub panel.digidan.co listo' : 'Configura App en panel.digidan.co')
+                                : (embeddedInfo?.configured ? 'App Local Lista' : 'Falta App ID / Config ID') }}
+                        </span>
+                    </div>
+
+                    <div v-if="embeddedInfo?.saasError" class="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+                        <i class="fas fa-exclamation-triangle mr-1.5"></i>
+                        No se pudo consultar <strong>panel.digidan.co</strong>: {{ embeddedInfo.saasError }}
+                    </div>
+
+                    <div v-if="form.connectionStatus === 'connected' && form.phoneNumberId" class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div class="text-xs text-emerald-900 space-y-0.5">
+                            <p class="font-bold flex items-center gap-1.5">
+                                <i class="fas fa-check-circle text-emerald-600"></i>
+                                WhatsApp vinculado mediante Embedded Signup
+                            </p>
+                            <p class="font-mono text-[11px]">
+                                {{ form.displayPhone || form.phoneNumberId }} · {{ form.verifiedName || 'Negocio Verificado' }}
+                                <span v-if="form.qualityRating"> · Calidad: {{ form.qualityRating }}</span>
+                            </p>
+                            <p class="text-[10px] text-emerald-700">
+                                WABA: <span class="font-mono">{{ form.wabaId }}</span>
+                                <span v-if="embeddedInfo?.centralWebhookUrl"> · Hub: {{ embeddedInfo.centralWebhookUrl }}</span>
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            @click="disconnectEmbedded"
+                            :disabled="isConnectingEmbedded"
+                            class="px-3 py-1.5 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-red-600 text-xs font-bold cursor-pointer shrink-0 disabled:opacity-50"
+                        >
+                            Desvincular
+                        </button>
+                    </div>
+
+                    <div v-if="embeddedInfo?.mode === 'standalone'" class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                        <div>
+                            <label class="block text-[11px] font-bold text-gray-700 mb-1">Meta App ID (Local)</label>
+                            <input
+                                v-model="form.metaAppId"
+                                type="text"
+                                placeholder="ID de tu App Tech Provider"
+                                class="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-gray-900/10"
+                            />
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-bold text-gray-700 mb-1">Embedded Config ID (Local)</label>
+                            <input
+                                v-model="form.embeddedConfigId"
+                                type="text"
+                                placeholder="Config ID de Facebook Login"
+                                class="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-gray-900/10"
+                            />
+                        </div>
+                    </div>
+
+                    <label class="flex items-start gap-2.5 p-3 rounded-xl bg-indigo-50/60 border border-indigo-100 cursor-pointer">
+                        <input v-model="coexistenceMode" type="checkbox" class="w-4 h-4 accent-indigo-600 rounded mt-0.5 cursor-pointer" />
+                        <div>
+                            <span class="text-xs font-bold text-gray-800 block">
+                                Conectar número existente en WhatsApp Business App (Modo Coexistence)
+                            </span>
+                            <span class="text-[11px] text-gray-600">
+                                Permite usar el mismo número tanto en el celular con WhatsApp Business App como automatizado con la IA en DigiRest.
+                            </span>
+                        </div>
+                    </label>
+
+                    <div class="flex flex-wrap items-center gap-3">
+                        <button
+                            type="button"
+                            @click="launchEmbeddedSignup"
+                            :disabled="isConnectingEmbedded"
+                            class="px-4 py-2.5 rounded-xl bg-[#1877F2] hover:bg-[#166fe5] text-white text-xs font-bold flex items-center gap-2 shadow-xs transition-all cursor-pointer disabled:opacity-50"
+                        >
+                            <i :class="['fab', isConnectingEmbedded ? 'fa-spinner fa-spin fas' : 'fa-facebook']"></i>
+                            {{ isConnectingEmbedded ? 'Conectando con Meta...' : (form.connectionStatus === 'connected' ? 'Reconectar / Cambiar Número con Meta' : 'Conectar WhatsApp con Meta (1-Clic)') }}
+                        </button>
+                        <button
+                            type="button"
+                            @click="testMetaConnection"
+                            :disabled="isTestingMeta || !form.phoneNumberId"
+                            class="px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50"
+                        >
+                            <i :class="['fas', isTestingMeta ? 'fa-spinner fa-spin' : 'fa-vial']"></i>
+                            Verificar Conexión
+                        </button>
+                    </div>
+
+                    <div v-if="embeddedError" class="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+                        <i class="fas fa-exclamation-triangle mr-1.5"></i>{{ embeddedError }}
+                    </div>
+                </div>
+
                 <!-- Meta Cloud Credentials Form -->
-                <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-4">
+                <div v-if="form.providerMode === 'direct'" class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-4">
                     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div>
                             <h3 class="text-sm font-bold text-gray-800 flex items-center gap-2">

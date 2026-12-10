@@ -107,15 +107,16 @@ app.use(helmet({
 
 // CSP enforcement (sin 'unsafe-eval')
 app.use((req, res, next) => {
+    const allowMetaSdk = process.env.ENABLE_AI_CRM_MODULE === 'true' && process.env.ENABLE_AI_CRM_EMBEDDED_SIGNUP === 'true';
     const cspPolicy = [
         "default-src 'self'",
-        "script-src 'self' 'unsafe-inline'",
+        `script-src 'self' 'unsafe-inline'${allowMetaSdk ? ' https://connect.facebook.net' : ''}`,
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
         "font-src 'self' data: https://fonts.gstatic.com",
         "img-src 'self' data: blob: https:",
         "media-src 'self' https://cdn-icons-mp4.flaticon.com",
-        "connect-src 'self' ws: wss:",
-        "frame-src 'none'",
+        `connect-src 'self' ws: wss:${allowMetaSdk ? ' https://graph.facebook.com https://www.facebook.com https://web.facebook.com https://connect.facebook.net' : ''}`,
+        `frame-src ${allowMetaSdk ? 'https://www.facebook.com https://web.facebook.com' : "'none'"}`,
         "object-src 'none'",
         "base-uri 'self'",
         "report-uri /api/csp-report",

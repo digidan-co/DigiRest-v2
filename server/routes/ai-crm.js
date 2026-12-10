@@ -8,6 +8,13 @@ const { getFeatures } = require('../config/features');
 const { encryptSecret, decryptSecret, maskSecret } = require('../utils/cryptoHelper');
 const { logAudit } = require('../utils/auditLogger');
 const {
+    getSaasConfig,
+    verifyRawSaaSWebhookSignature,
+    getWhatsAppEmbeddedConfigFromSaas,
+    exchangeWhatsAppEmbeddedCodeViaSaas,
+    disconnectWhatsAppEmbeddedViaSaas,
+} = require('../saasService');
+const {
     GRAPH_VERSION,
     CRM_INBOX_ROOMS,
     DEFAULT_GEMINI_MODEL,
@@ -135,21 +142,36 @@ module.exports = function (io) {
     router.post('/webhook', async (req, res) => {
         try {
             const row = await ensureConfigRow();
-            const appSecret = decryptSecret(row.app_secret_enc);
+            const rawPayload = req.rawBody || Buffer.from(JSON.stringify(req.body || {}), 'utf8');
+            const digidanSig = String(req.headers['x-digidan-signature'] || '');
+            const digidanTs = String(req.headers['x-digidan-timestamp'] || '');
 
-            // Meta signs webhook payloads with X-Hub-Signature-256 = sha256=<hmac>
-            if (appSecret) {
-                const sig = String(req.headers['x-hub-signature-256'] || '');
-                const rawPayload = req.rawBody || Buffer.from(JSON.stringify(req.body || {}), 'utf8');
-                const expected = `sha256=${crypto.createHmac('sha256', appSecret).update(rawPayload).digest('hex')}`;
-                if (!timingSafeTextEqual(sig, expected)) {
+            if (digidanSig && digidanTs) {
+                // Webhook relayed from central Tech Provider hub (panel.digidan.co)
+                if (!verifyRawSaaSWebhookSignature(digidanTs, digidanSig, rawPayload)) {
                     lastWebhookDiagnostic = {
                         receivedAt: new Date().toISOString(),
                         status: 'hmac_error',
-                        detail: 'Firma X-Hub-Signature-256 no coincide con el Meta App Secret guardado.',
+                        detail: 'Firma X-Digidan-Signature no coincide con SAAS_TENANT_KEY.',
                     };
-                    console.warn('⚠️ [AI-CRM Webhook] 401 HMAC inválida:', lastWebhookDiagnostic.detail);
-                    return res.status(401).json({ error: 'Firma Meta X-Hub-Signature-256 inválida' });
+                    console.warn('⚠️ [AI-CRM Webhook] 401 Firma central Digidan inválida');
+                    return res.status(401).json({ error: 'Firma central Digidan inválida' });
+                }
+            } else {
+                const appSecret = decryptSecret(row.app_secret_enc);
+                // Meta signs direct webhook payloads with X-Hub-Signature-256 = sha256=<hmac>
+                if (appSecret) {
+                    const sig = String(req.headers['x-hub-signature-256'] || '');
+                    const expected = `sha256=${crypto.createHmac('sha256', appSecret).update(rawPayload).digest('hex')}`;
+                    if (!timingSafeTextEqual(sig, expected)) {
+                        lastWebhookDiagnostic = {
+                            receivedAt: new Date().toISOString(),
+                            status: 'hmac_error',
+                            detail: 'Firma X-Hub-Signature-256 no coincide con el Meta App Secret guardado.',
+                        };
+                        console.warn('⚠️ [AI-CRM Webhook] 401 HMAC inválida:', lastWebhookDiagnostic.detail);
+                        return res.status(401).json({ error: 'Firma Meta X-Hub-Signature-256 inválida' });
+                    }
                 }
             }
 
@@ -1181,13 +1203,233 @@ module.exports = function (io) {
     });
 
     // ============================================================
-    // 6. EMBEDDED SIGNUP CALLBACK STUB (Phase 2 — Tech Provider)
+    // 6. EMBEDDED SIGNUP (Phase 2 — Tech Provider via panel.digidan.co or local)
     // ============================================================
+    router.get('/embedded-signup/config', verifyToken, requireRole(['admin']), checkFeature('aiCrmEmbeddedSignup'), async (req, res) => {
+        try {
+            const row = await ensureConfigRow();
+            const saasCfg = getSaasConfig();
+            let remote = null;
+            let saasConnected = false;
+            let saasError = null;
+
+            if (saasCfg.url && saasCfg.key) {
+                try {
+                    remote = await getWhatsAppEmbeddedConfigFromSaas();
+                    saasConnected = Boolean(remote);
+                } catch (err) {
+                    saasError = err.response?.data?.error || err.message || 'No se pudo consultar panel.digidan.co';
+                }
+            }
+
+            const metaAppId = String(remote?.metaAppId || row.meta_app_id || process.env.META_APP_ID || '').trim();
+            const embeddedConfigId = String(remote?.embeddedConfigId || row.embedded_config_id || process.env.META_EMBEDDED_CONFIG_ID || '').trim();
+            const graphVersion = String(remote?.graphVersion || GRAPH_VERSION).trim();
+            const hasLocalSecret = Boolean(decryptSecret(row.app_secret_enc) || process.env.META_APP_SECRET);
+
+            return res.json({
+                success: true,
+                data: {
+                    mode: (saasCfg.url && saasCfg.key) ? 'saas_hub' : 'standalone',
+                    saasConnected,
+                    saasError,
+                    configured: remote ? Boolean(remote.configured) : Boolean(metaAppId && embeddedConfigId && hasLocalSecret),
+                    metaAppId,
+                    embeddedConfigId,
+                    graphVersion,
+                    centralWebhookUrl: remote?.centralWebhookUrl || null,
+                    remoteBinding: remote?.binding || null,
+                },
+            });
+        } catch (err) {
+            return res.status(500).json({ error: 'Error cargando configuración Embedded Signup' });
+        }
+    });
+
     router.post('/embedded-signup/exchange', verifyToken, requireRole(['admin']), checkFeature('aiCrmEmbeddedSignup'), async (req, res) => {
-        return res.status(501).json({
-            error: 'Embedded Signup se activará en Fase 2 una vez aprobado el App Review de Tech Provider.',
-            code: 'TECH_PROVIDER_PHASE_2',
-        });
+        try {
+            const code = String(req.body?.code || '').trim();
+            const rawWabaId = String(req.body?.wabaId || '').trim();
+            const rawPhoneId = String(req.body?.phoneNumberId || '').trim();
+            const rawBusinessId = String(req.body?.businessId || '').trim();
+            const redirectUri = String(req.body?.redirectUri || '').trim();
+
+            if (!code) {
+                return res.status(400).json({ error: 'Falta el código OAuth devuelto por Meta Embedded Signup.' });
+            }
+
+            const current = await ensureConfigRow();
+            const saasCfg = getSaasConfig();
+            let result = null;
+
+            if (saasCfg.url && saasCfg.key) {
+                result = await exchangeWhatsAppEmbeddedCodeViaSaas({
+                    code,
+                    wabaId: rawWabaId,
+                    phoneNumberId: rawPhoneId,
+                    businessId: rawBusinessId,
+                    redirectUri,
+                });
+            } else {
+                // Standalone fallback using local App ID + App Secret
+                const appId = String(current.meta_app_id || process.env.META_APP_ID || '').trim();
+                const appSecret = decryptSecret(current.app_secret_enc) || String(process.env.META_APP_SECRET || '').trim();
+                if (!appId || !appSecret) {
+                    return res.status(400).json({
+                        error: 'Configura SAAS_MANAGER_URL/SAAS_TENANT_KEY (panel.digidan.co) o ingresa Meta App ID y App Secret locales.',
+                    });
+                }
+
+                const tokenRes = await axios.get(`https://graph.facebook.com/${GRAPH_VERSION}/oauth/access_token`, {
+                    params: {
+                        client_id: appId,
+                        client_secret: appSecret,
+                        code,
+                        ...(redirectUri ? { redirect_uri: redirectUri } : {}),
+                    },
+                    timeout: 12000,
+                    maxRedirects: 0,
+                    validateStatus: () => true,
+                });
+                if (tokenRes.status < 200 || tokenRes.status >= 300 || !tokenRes.data?.access_token) {
+                    return res.status(400).json({
+                        error: tokenRes.data?.error?.message || `Meta oauth/access_token respondió HTTP ${tokenRes.status}`,
+                    });
+                }
+
+                const accessToken = String(tokenRes.data.access_token).trim();
+                let wabaId = rawWabaId;
+                let phoneNumberId = rawPhoneId;
+
+                if (!wabaId || !phoneNumberId) {
+                    const debugRes = await axios.get(`https://graph.facebook.com/${GRAPH_VERSION}/debug_token`, {
+                        params: { input_token: accessToken, access_token: `${appId}|${appSecret}` },
+                        timeout: 10000,
+                        validateStatus: () => true,
+                    });
+                    const scopes = Array.isArray(debugRes.data?.data?.granular_scopes) ? debugRes.data.data.granular_scopes : [];
+                    if (!wabaId) {
+                        const mgmt = scopes.find((s) => s.scope === 'whatsapp_business_management' && Array.isArray(s.target_ids) && s.target_ids[0]);
+                        if (mgmt) wabaId = String(mgmt.target_ids[0]);
+                    }
+                    if (wabaId && !phoneNumberId) {
+                        const phonesRes = await axios.get(`https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(wabaId)}/phone_numbers`, {
+                            headers: { Authorization: `Bearer ${accessToken}` },
+                            timeout: 10000,
+                            validateStatus: () => true,
+                        });
+                        const firstPhone = Array.isArray(phonesRes.data?.data) ? phonesRes.data.data[0] : null;
+                        if (firstPhone?.id) phoneNumberId = String(firstPhone.id);
+                    }
+                }
+
+                if (!wabaId || !phoneNumberId) {
+                    return res.status(400).json({ error: 'Meta autorizó la sesión pero no devolvió WABA ID o Phone Number ID.' });
+                }
+
+                let wabaSubscribed = false;
+                try {
+                    const subRes = await axios.post(
+                        `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(wabaId)}/subscribed_apps`,
+                        {},
+                        { headers: { Authorization: `Bearer ${accessToken}` }, timeout: 10000, validateStatus: () => true }
+                    );
+                    wabaSubscribed = Boolean(subRes.status >= 200 && subRes.status < 300 && subRes.data?.success !== false);
+                } catch (_) {}
+
+                let displayPhone = '';
+                let verifiedName = '';
+                let qualityRating = '';
+                try {
+                    const phoneRes = await axios.get(`https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(phoneNumberId)}`, {
+                        params: { fields: 'display_phone_number,verified_name,quality_rating' },
+                        headers: { Authorization: `Bearer ${accessToken}` },
+                        timeout: 10000,
+                        validateStatus: () => true,
+                    });
+                    if (phoneRes.status >= 200 && phoneRes.status < 300 && phoneRes.data) {
+                        displayPhone = String(phoneRes.data.display_phone_number || '');
+                        verifiedName = String(phoneRes.data.verified_name || '');
+                        qualityRating = String(phoneRes.data.quality_rating || '');
+                    }
+                } catch (_) {}
+
+                result = { accessToken, wabaId, phoneNumberId, displayPhone, verifiedName, qualityRating, wabaSubscribed };
+            }
+
+            if (!result?.accessToken || !result?.phoneNumberId || !result?.wabaId) {
+                return res.status(400).json({ error: 'La respuesta de Meta no incluyó token y número válidos.' });
+            }
+
+            await runAsync(
+                `UPDATE crm_whatsapp_config SET
+                    provider_mode = 'tech_provider',
+                    phone_number_id = ?,
+                    waba_id = ?,
+                    display_phone = ?,
+                    verified_name = ?,
+                    quality_rating = ?,
+                    access_token_enc = ?,
+                    connection_status = 'connected',
+                    last_verified_at = CURRENT_TIMESTAMP,
+                    updated_at = CURRENT_TIMESTAMP
+                 WHERE id = 'default'`,
+                [
+                    String(result.phoneNumberId).trim(),
+                    String(result.wabaId).trim(),
+                    result.displayPhone || null,
+                    result.verifiedName || null,
+                    result.qualityRating || null,
+                    encryptSecret(result.accessToken),
+                ]
+            );
+
+            logAudit('CRM_EMBEDDED_SIGNUP_CONNECTED', req.user?.id || 'admin', req.ip, {
+                phoneNumberId: result.phoneNumberId,
+                wabaId: result.wabaId,
+                viaSaasHub: Boolean(saasCfg.url && saasCfg.key),
+            });
+
+            const updated = await ensureConfigRow();
+            return res.json({
+                success: true,
+                message: 'WhatsApp conectado en 1 clic mediante Embedded Signup.',
+                data: sanitizeConfigForClient(updated, req),
+                binding: {
+                    phoneNumberId: result.phoneNumberId,
+                    wabaId: result.wabaId,
+                    displayPhone: result.displayPhone || '',
+                    verifiedName: result.verifiedName || '',
+                    qualityRating: result.qualityRating || '',
+                    wabaSubscribed: Boolean(result.wabaSubscribed),
+                    centralWebhookUrl: result.centralWebhookUrl || null,
+                },
+            });
+        } catch (err) {
+            return res.status(400).json({ error: err.message || 'No se pudo completar el enlace con Meta Embedded Signup' });
+        }
+    });
+
+    router.post('/embedded-signup/disconnect', verifyToken, requireRole(['admin']), checkFeature('aiCrmEmbeddedSignup'), async (req, res) => {
+        try {
+            await disconnectWhatsAppEmbeddedViaSaas();
+            await runAsync(
+                `UPDATE crm_whatsapp_config SET
+                    access_token_enc = NULL,
+                    connection_status = 'disconnected',
+                    updated_at = CURRENT_TIMESTAMP
+                 WHERE id = 'default'`
+            );
+            logAudit('CRM_EMBEDDED_SIGNUP_DISCONNECTED', req.user?.id || 'admin', req.ip, {});
+            const updated = await ensureConfigRow();
+            return res.json({
+                success: true,
+                message: 'WhatsApp desvinculado de Embedded Signup.',
+                data: sanitizeConfigForClient(updated, req),
+            });
+        } catch (err) {
+            return res.status(500).json({ error: 'No se pudo desvincular WhatsApp' });
+        }
     });
 
     return router;
