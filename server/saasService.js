@@ -1,6 +1,6 @@
 /**
  * saasService.js — DigiRest v2
- * Gestiona la comunicación con panel.digidan.co (SaaS Manager Central)
+ * Gestiona la comunicación con app.digidan.co (Digidan Center / SaaS Manager Central)
  * Incluye caché de 30 min + soporte de Push Webhooks firmados con HMAC-SHA256.
  */
 
@@ -169,7 +169,7 @@ async function getAnunciosActivos(forceRefresh = false) {
 }
 
 /**
- * Verifica la firma HMAC-SHA256 enviada por panel.digidan.co en POST /api/saas/webhook
+ * Verifica la firma HMAC-SHA256 enviada por app.digidan.co en POST /api/saas/webhook
  */
 function verifySaaSWebhookSignature(rawTimestamp, signatureHeader, bodyObj) {
     const { key } = getSaasConfig();
@@ -195,7 +195,7 @@ function verifySaaSWebhookSignature(rawTimestamp, signatureHeader, bodyObj) {
 }
 
 /**
- * Verifica la firma HMAC-SHA256 sobre el payload crudo reenviado por panel.digidan.co
+ * Verifica la firma HMAC-SHA256 sobre el payload crudo reenviado por app.digidan.co
  * (por ejemplo, webhooks Meta WhatsApp del hub Tech Provider).
  */
 function verifyRawSaaSWebhookSignature(rawTimestamp, signatureHeader, rawBody) {
@@ -234,7 +234,7 @@ async function getWhatsAppEmbeddedConfigFromSaas() {
 async function exchangeWhatsAppEmbeddedCodeViaSaas(payload) {
     const { url, key } = getSaasConfig();
     if (!url || !key) {
-        throw new Error('SAAS_MANAGER_URL o SAAS_TENANT_KEY no configurados para conectar con panel.digidan.co');
+        throw new Error('SAAS_MANAGER_URL o SAAS_TENANT_KEY no configurados para conectar con app.digidan.co');
     }
     try {
         const response = await axios.post(`${url}/api/v1/tenant/whatsapp/exchange`, payload, {
@@ -246,7 +246,7 @@ async function exchangeWhatsAppEmbeddedCodeViaSaas(payload) {
         });
         return response.data?.data || response.data;
     } catch (err) {
-        const msg = err.response?.data?.error || err.message || 'Error intercambiando código con panel.digidan.co';
+        const msg = err.response?.data?.error || err.message || 'Error intercambiando código con app.digidan.co';
         throw new Error(msg);
     }
 }

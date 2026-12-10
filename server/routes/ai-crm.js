@@ -147,7 +147,7 @@ module.exports = function (io) {
             const digidanTs = String(req.headers['x-digidan-timestamp'] || '');
 
             if (digidanSig && digidanTs) {
-                // Webhook relayed from central Tech Provider hub (panel.digidan.co)
+                // Webhook relayed from central Tech Provider hub (app.digidan.co)
                 if (!verifyRawSaaSWebhookSignature(digidanTs, digidanSig, rawPayload)) {
                     lastWebhookDiagnostic = {
                         receivedAt: new Date().toISOString(),
@@ -1203,7 +1203,7 @@ module.exports = function (io) {
     });
 
     // ============================================================
-    // 6. EMBEDDED SIGNUP (Phase 2 — Tech Provider via panel.digidan.co or local)
+    // 6. EMBEDDED SIGNUP (Phase 2 — Tech Provider via app.digidan.co or local)
     // ============================================================
     router.get('/embedded-signup/config', verifyToken, requireRole(['admin']), checkFeature('aiCrmEmbeddedSignup'), async (req, res) => {
         try {
@@ -1218,7 +1218,7 @@ module.exports = function (io) {
                     remote = await getWhatsAppEmbeddedConfigFromSaas();
                     saasConnected = Boolean(remote);
                 } catch (err) {
-                    saasError = err.response?.data?.error || err.message || 'No se pudo consultar panel.digidan.co';
+                    saasError = err.response?.data?.error || err.message || 'No se pudo consultar app.digidan.co';
                 }
             }
 
@@ -1276,7 +1276,7 @@ module.exports = function (io) {
                 const appSecret = decryptSecret(current.app_secret_enc) || String(process.env.META_APP_SECRET || '').trim();
                 if (!appId || !appSecret) {
                     return res.status(400).json({
-                        error: 'Configura SAAS_MANAGER_URL/SAAS_TENANT_KEY (panel.digidan.co) o ingresa Meta App ID y App Secret locales.',
+                        error: 'Configura SAAS_MANAGER_URL/SAAS_TENANT_KEY (app.digidan.co) o ingresa Meta App ID y App Secret locales.',
                     });
                 }
 

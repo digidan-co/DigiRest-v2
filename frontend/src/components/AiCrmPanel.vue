@@ -588,7 +588,7 @@ async function launchEmbeddedSignup() {
     const graphVersion = String(embeddedInfo.value?.graphVersion || 'v21.0').trim();
 
     if (!appId || !configId) {
-        embeddedError.value = 'Falta Meta App ID o Embedded Config ID en panel.digidan.co (o en la instancia).';
+        embeddedError.value = 'Falta Meta App ID o Embedded Config ID en app.digidan.co (o en la instancia).';
         toast(embeddedError.value, 'error');
         return;
     }
@@ -1040,7 +1040,7 @@ onUnmounted(() => {
                     </div>
                 </div>
 
-                <!-- 1-CLICK EMBEDDED SIGNUP (TECH PROVIDER VIA PANEL.DIGIDAN.CO) -->
+                <!-- 1-CLICK EMBEDDED SIGNUP (TECH PROVIDER VIA APP.DIGIDAN.CO) -->
                 <div
                     v-if="uiStore.hasFeature('aiCrmEmbeddedSignup') && form.providerMode === 'tech_provider'"
                     class="bg-white p-5 rounded-2xl shadow-sm border border-indigo-200 space-y-4"
@@ -1064,14 +1064,14 @@ onUnmounted(() => {
                             ]"
                         >
                             {{ embeddedInfo?.mode === 'saas_hub'
-                                ? (embeddedInfo?.configured ? 'Hub panel.digidan.co listo' : 'Configura App en panel.digidan.co')
+                                ? (embeddedInfo?.configured ? 'Hub app.digidan.co listo' : 'Configura App en app.digidan.co')
                                 : (embeddedInfo?.configured ? 'App Local Lista' : 'Falta App ID / Config ID') }}
                         </span>
                     </div>
 
                     <div v-if="embeddedInfo?.saasError" class="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
                         <i class="fas fa-exclamation-triangle mr-1.5"></i>
-                        No se pudo consultar <strong>panel.digidan.co</strong>: {{ embeddedInfo.saasError }}
+                        No se pudo consultar <strong>app.digidan.co</strong>: {{ embeddedInfo.saasError }}
                     </div>
 
                     <div v-if="form.connectionStatus === 'connected' && form.phoneNumberId" class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
