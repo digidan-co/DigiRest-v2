@@ -594,6 +594,19 @@ const REGISTER_REVIEW_TOOL_SCHEMA = {
     },
 };
 
+const REQUEST_HUMAN_TOOL_SCHEMA = {
+    name: 'request_human_agent',
+    description:
+        'Transfiere la conversación actual a un asesor humano y lanza una alerta sonora en la caja/administración cuando el cliente pide hablar con una persona, presenta una queja o solicita factura/cambio especial.',
+    parameters: {
+        type: 'object',
+        properties: {
+            reason: { type: 'string', description: 'Breve motivo por el cual el cliente solicita asesor humano.' },
+        },
+        required: ['reason'],
+    },
+};
+
 function normalizeGeminiSchema(schema) {
     if (!schema || typeof schema !== 'object') return schema;
     const copy = {};
@@ -620,11 +633,12 @@ function normalizeGeminiSchema(schema) {
  */
 async function callAiModel(configRow, systemPrompt, historyMessages, userMessage, toolHandlers = null) {
     const handlers = typeof toolHandlers === 'function'
-        ? { orderHandler: toolHandlers, reservationHandler: null, reviewHandler: null }
+        ? { orderHandler: toolHandlers, reservationHandler: null, reviewHandler: null, handoffHandler: null }
         : (toolHandlers || {});
     const orderHandler = handlers.orderHandler || null;
     const reservationHandler = handlers.reservationHandler || null;
     const reviewHandler = handlers.reviewHandler || null;
+    const handoffHandler = handlers.handoffHandler || null;
 
     const provider = ALLOWED_AI_PROVIDERS.has(configRow.ai_provider) ? configRow.ai_provider : 'gemini';
     const model = String(configRow.ai_model || DEFAULT_GEMINI_MODEL).trim();
@@ -650,6 +664,7 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
     if (orderHandler) activeSchemas.push(REGISTER_ORDER_TOOL_SCHEMA);
     if (reservationHandler) activeSchemas.push(REGISTER_RESERVATION_TOOL_SCHEMA);
     if (reviewHandler) activeSchemas.push(REGISTER_REVIEW_TOOL_SCHEMA);
+    if (handoffHandler) activeSchemas.push(REQUEST_HUMAN_TOOL_SCHEMA);
 
     const executeToolCall = async (fnName, args) => {
         if (fnName === 'register_restaurant_order' && orderHandler) {
@@ -666,6 +681,10 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
             const revRes = await reviewHandler(args || {});
             createdReview = revRes;
             return { ok: true, review: revRes };
+        }
+        if (fnName === 'request_human_agent' && handoffHandler) {
+            const handoffRes = await handoffHandler(args || {});
+            return { ok: true, handoff: handoffRes };
         }
         throw new Error(`Herramienta no habilitada: ${fnName}`);
     };
@@ -830,7 +849,7 @@ function buildSystemPrompt(configRow, restaurantContextText, includeDisclaimer =
         orderModeRule,
         '4. PRIVACIDAD EN CONSULTA DE PEDIDOS: Solo puedes informar el estado de los pedidos que figuren en `ÚLTIMOS PEDIDOS DEL CLIENTE` (asociados al número de teléfono actual). Si preguntan por un ticket ajeno o de otro número telefónico, NO des información del pedido; respóndele amablemente que puede verificar el estado del pedido que consulta en la plataforma web del restaurante.',
         '5. Si el cliente pregunta algo ajeno al restaurante (política, código, temas personales, etc.), redirige amablemente hacia el menú o atención del restaurante.',
-        '6. Si el cliente quiere hablar con una persona, tiene una queja o solicita modificar un pago/factura, indícale amablemente que un asesor humano le atenderá pronto.',
+        '6. Si el cliente quiere hablar con una persona, tiene una queja o solicita modificar un pago/factura, llama a `request_human_agent` y respóndele amablemente que un asesor humano ya fue notificado y le atenderá en breve.',
         '7. TONO DINÁMICO: No saludes repitiendo el nombre del cliente en cada mensaje; responde ágil, natural y con emojis moderados (máximo 3 a 5 líneas, sin markdown complejo).',
         reservationRule,
         disclaimerRule,
@@ -859,6 +878,56 @@ function matchesKeyword(text, keywords) {
         .replace(/[¡!¿?.,;:]/g, '');
     if (!clean) return false;
     return keywords.some((kw) => clean === kw || clean.startsWith(`${kw} `) || clean.endsWith(` ${kw}`));
+}
+
+function wantsHumanHandoff(text) {
+    if (matchesKeyword(text, HANDOFF_TRIGGER_KEYWORDS)) return true;
+    const normalized = String(text || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim();
+    if (!normalized) return false;
+    return (
+        /(hablar|comunicarme|atencion|pasar|pasame|comunicame|conectar|conectame)\s+(con\s+)?(un\s+|una\s+)?(humano|persona|asesor|agente|operador|encargado|alguien)/.test(normalized) ||
+        /(quiero|necesito|solicito|pido)\s+(un\s+|una\s+)?(humano|asesor|persona|agente|atencion humana)/.test(normalized) ||
+        /\b(servicio al cliente|atencion al cliente)\b/.test(normalized)
+    );
+}
+
+async function triggerHumanHandoff({ configRow, conversation, reason = '', io = null }) {
+    if (!conversation?.id) return null;
+    const mins = Math.max(5, Number(configRow?.human_handoff_minutes) || 45);
+    const untilIso = new Date(Date.now() + mins * 60 * 1000).toISOString();
+    await runAsync(
+        `UPDATE crm_conversations
+         SET status = 'human',
+             human_handoff_until = ?,
+             human_requested_at = CURRENT_TIMESTAMP,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [untilIso, conversation.id]
+    );
+    const updatedConv = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [conversation.id]);
+    if (updatedConv && io) {
+        const enrichedConv = {
+            ...updatedConv,
+            optedOut: Boolean(updatedConv.opted_out),
+            isSimulated: Boolean(updatedConv.is_simulated),
+            within24h: isWithin24Hours(updatedConv.last_customer_msg_at),
+            humanRequested: Boolean(updatedConv.human_requested_at),
+        };
+        io.to(CRM_INBOX_ROOMS).emit('crm_conversation_updated', enrichedConv);
+        io.to(CRM_INBOX_ROOMS).emit('crm_human_handoff_requested', {
+            conversationId: updatedConv.id,
+            waPhone: updatedConv.wa_phone,
+            customerName: updatedConv.customer_name || updatedConv.wa_phone,
+            preview: updatedConv.last_message_preview || String(reason || '').slice(0, 120),
+            reason: String(reason || '').slice(0, 140),
+            requestedAt: updatedConv.human_requested_at || new Date().toISOString(),
+        });
+    }
+    return updatedConv;
 }
 
 function formatMetaApiError(errObj, fallbackStatus = '') {
@@ -1073,6 +1142,7 @@ async function saveAndEmitMessage({
             optedOut: Boolean(updatedConv.opted_out),
             isSimulated: Boolean(updatedConv.is_simulated),
             within24h: isWithin24Hours(updatedConv.last_customer_msg_at),
+            humanRequested: Boolean(updatedConv.human_requested_at),
         };
         io.to(CRM_INBOX_ROOMS).emit('crm_message_created', { conversation: enrichedConv, message: savedMsg });
         io.to(CRM_INBOX_ROOMS).emit('crm_conversation_updated', enrichedConv);
@@ -1311,14 +1381,9 @@ async function evaluateAndGenerateBotReply({
         return { action: 'skipped', reason: 'customer_opted_out' };
     }
 
-    if (matchesKeyword(incomingText, HANDOFF_TRIGGER_KEYWORDS)) {
-        const mins = Math.max(5, Number(configRow.human_handoff_minutes) || 45);
-        const untilIso = new Date(Date.now() + mins * 60 * 1000).toISOString();
-        await runAsync(
-            `UPDATE crm_conversations SET status = 'human', human_handoff_until = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-            [untilIso, conversation.id]
-        );
-        const handoffReply = 'Con gusto te comunico con un asesor de nuestro equipo. En un momento te atenderá una persona.';
+    if (wantsHumanHandoff(incomingText)) {
+        await triggerHumanHandoff({ configRow, conversation, reason: incomingText, io });
+        const handoffReply = '🙌 Con gusto ya notifiqué a un asesor de nuestro equipo. En un momento te atiende una persona por aquí.';
         if (!skipMetaSend) {
             await sendAndRecordOutboundText({ configRow, conversation, content: handoffReply, senderType: 'bot', io });
         }
@@ -1422,6 +1487,13 @@ async function evaluateAndGenerateBotReply({
                 rating: args.rating,
                 comment: args.comment,
                 autoPublishConfig: configRow.review_followup_auto_publish !== 0,
+                io,
+            }),
+        handoffHandler: async (args) =>
+            triggerHumanHandoff({
+                configRow,
+                conversation,
+                reason: args?.reason || incomingText,
                 io,
             }),
     };

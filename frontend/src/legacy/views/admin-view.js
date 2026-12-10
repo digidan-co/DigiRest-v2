@@ -460,6 +460,21 @@ export function setupAdminListeners() {
             }
         });
 
+        liveSock.on('crm_human_handoff_requested', (payload) => {
+            if (!payload?.conversationId) return;
+            const curRole = String(state.user?.role || '').toLowerCase();
+            if (!['admin', 'cajero', 'supervisor'].includes(curRole)) return;
+            const dedupKey = `${payload.conversationId}_${payload.requestedAt || ''}`;
+            if (window.__digirestLastHandoffKey === dedupKey) return;
+            window.__digirestLastHandoffKey = dedupKey;
+            playNotificationSound();
+            import('../components/ui.js').then(module => {
+                if (module.toast) {
+                    module.toast(`🙋 ${payload.customerName || payload.waPhone} solicita un asesor humano en WhatsApp`, 'warning');
+                }
+            });
+        });
+
         // Note Events (Consolidated)
         const refreshNotesIfOpen = (data) => {
             if (window.reloadAdminData) window.reloadAdminData();

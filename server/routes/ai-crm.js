@@ -657,6 +657,7 @@ module.exports = function (io) {
                     optedOut: Boolean(row.opted_out),
                     isSimulated: await isSimulatedConversation(row),
                     within24h: isWithin24Hours(row.last_customer_msg_at),
+                    humanRequested: Boolean(row.human_requested_at),
                 }))
             );
 
@@ -684,6 +685,7 @@ module.exports = function (io) {
                         optedOut: Boolean(conv.opted_out),
                         isSimulated: simulated,
                         within24h: isWithin24Hours(conv.last_customer_msg_at),
+                        humanRequested: Boolean(conv.human_requested_at),
                     });
                 }
             }
@@ -707,6 +709,7 @@ module.exports = function (io) {
                     optedOut: Boolean(conv.opted_out),
                     isSimulated: simulated,
                     within24h: isWithin24Hours(conv.last_customer_msg_at),
+                    humanRequested: Boolean(conv.human_requested_at),
                 },
                 customer,
                 recentOrders,
@@ -760,6 +763,7 @@ module.exports = function (io) {
                                 optedOut: Boolean(latestConv?.opted_out),
                                 isSimulated: true,
                                 within24h: true,
+                                humanRequested: Boolean(latestConv?.human_requested_at),
                             },
                         });
                     }
@@ -798,6 +802,7 @@ module.exports = function (io) {
                         optedOut: Boolean(latestConv?.opted_out),
                         isSimulated: true,
                         within24h: true,
+                        humanRequested: Boolean(latestConv?.human_requested_at),
                     };
                     if (io) io.to(CRM_INBOX_ROOMS).emit('crm_conversation_updated', enrichedConv);
 
@@ -817,7 +822,7 @@ module.exports = function (io) {
                 const handoffUntil = new Date(Date.now() + mins * 60 * 1000).toISOString();
                 await runAsync(
                     `UPDATE crm_conversations
-                     SET status = 'human', assigned_user_id = ?, human_handoff_until = ?, unread_count = 0, is_simulated = 1, updated_at = CURRENT_TIMESTAMP
+                     SET status = 'human', assigned_user_id = ?, human_handoff_until = ?, human_requested_at = NULL, unread_count = 0, is_simulated = 1, updated_at = CURRENT_TIMESTAMP
                      WHERE id = ?`,
                     [req.user?.id || null, handoffUntil, id]
                 );
@@ -842,6 +847,7 @@ module.exports = function (io) {
                         optedOut: Boolean(saved.conversation?.opted_out),
                         isSimulated: true,
                         within24h: true,
+                        humanRequested: false,
                     },
                 });
             }
@@ -862,7 +868,7 @@ module.exports = function (io) {
 
             await runAsync(
                 `UPDATE crm_conversations
-                 SET status = 'human', assigned_user_id = ?, human_handoff_until = ?, unread_count = 0, updated_at = CURRENT_TIMESTAMP
+                 SET status = 'human', assigned_user_id = ?, human_handoff_until = ?, human_requested_at = NULL, unread_count = 0, updated_at = CURRENT_TIMESTAMP
                  WHERE id = ?`,
                 [req.user?.id || null, handoffUntil, id]
             );
@@ -884,6 +890,7 @@ module.exports = function (io) {
                     optedOut: Boolean(saved.conversation?.opted_out),
                     isSimulated: false,
                     within24h: isWithin24Hours(saved.conversation?.last_customer_msg_at),
+                    humanRequested: false,
                 },
             });
         } catch (err) {
@@ -1004,6 +1011,7 @@ module.exports = function (io) {
                 `UPDATE crm_conversations
                  SET status = ?,
                      human_handoff_until = ?,
+                     human_requested_at = NULL,
                      opted_out = CASE WHEN ? = 1 THEN 0 ELSE opted_out END,
                      opted_out_at = CASE WHEN ? = 1 THEN NULL ELSE opted_out_at END,
                      updated_at = CURRENT_TIMESTAMP
@@ -1017,6 +1025,7 @@ module.exports = function (io) {
                 optedOut: Boolean(updated.opted_out),
                 isSimulated: await isSimulatedConversation(updated),
                 within24h: isWithin24Hours(updated.last_customer_msg_at),
+                humanRequested: false,
             };
             if (io) io.to(CRM_INBOX_ROOMS).emit('crm_conversation_updated', enriched);
 

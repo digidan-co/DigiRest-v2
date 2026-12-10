@@ -596,6 +596,7 @@ onMounted(() => {
     if (sock) {
         sock.on('crm_message_created', scheduleMetricsRefresh);
         sock.on('crm_conversation_updated', scheduleMetricsRefresh);
+        sock.on('crm_human_handoff_requested', scheduleMetricsRefresh);
         sock.on('crm_webhook_ping', onSocketWebhookPing);
         sock.on('public_reviews_updated', onPublicReviewsUpdated);
     }
@@ -608,6 +609,7 @@ onUnmounted(() => {
     if (sock) {
         sock.off('crm_message_created', scheduleMetricsRefresh);
         sock.off('crm_conversation_updated', scheduleMetricsRefresh);
+        sock.off('crm_human_handoff_requested', scheduleMetricsRefresh);
         sock.off('crm_webhook_ping', onSocketWebhookPing);
         sock.off('public_reviews_updated', onPublicReviewsUpdated);
     }
@@ -615,9 +617,9 @@ onUnmounted(() => {
 </script>
 
 <template>
-    <div v-if="canRenderPanel" class="space-y-5">
+    <div v-if="canRenderPanel" class="space-y-3.5">
         <!-- Header Card -->
-        <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div class="bg-white p-3.5 md:p-4 rounded-2xl shadow-sm border border-gray-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div class="flex items-start gap-3.5">
                 <div class="w-11 h-11 rounded-xl bg-[var(--system-primary)] text-[var(--system-secondary)] flex items-center justify-center text-lg shadow-sm shrink-0">
                     <i class="fas fa-robot"></i>
@@ -674,72 +676,101 @@ onUnmounted(() => {
         </div>
 
         <!-- Mini-métricas Operativas del CRM (Hoy) -->
-        <div v-if="crmMetrics && uiStore.hasFeature('aiCrmInbox')" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-            <div class="bg-white px-4 py-3 rounded-2xl border border-gray-100 shadow-xs flex items-center justify-between gap-2">
-                <div>
-                    <p class="text-[10px] font-bold uppercase text-gray-400">Chats Activos Hoy</p>
-                    <p class="text-lg font-extrabold text-gray-800">{{ crmMetrics.conversationsToday }}</p>
-                    <p class="text-[10px] text-gray-400">Total: {{ crmMetrics.totalConversations }}</p>
+        <div v-if="crmMetrics && uiStore.hasFeature('aiCrmInbox')" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+            <div class="bg-white px-3 py-2 rounded-xl border border-gray-100 shadow-xs flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                    <p class="text-[9.5px] font-bold uppercase text-gray-400 truncate">Chats Hoy</p>
+                    <div class="flex items-baseline gap-1.5">
+                        <p class="text-base font-extrabold text-gray-800 leading-tight">{{ crmMetrics.conversationsToday }}</p>
+                        <span class="text-[10px] text-gray-400">/{{ crmMetrics.totalConversations }}</span>
+                    </div>
                 </div>
-                <span class="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-                    <i class="fab fa-whatsapp text-sm"></i>
+                <span class="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                    <i class="fab fa-whatsapp text-xs"></i>
                 </span>
             </div>
-            <div class="bg-white px-4 py-3 rounded-2xl border border-gray-100 shadow-xs flex items-center justify-between gap-2">
-                <div>
-                    <p class="text-[10px] font-bold uppercase text-gray-400">Respuestas IA Hoy</p>
-                    <p class="text-lg font-extrabold text-indigo-700">{{ crmMetrics.aiRepliesToday }}</p>
-                    <p class="text-[10px] text-gray-400">Entrantes: {{ crmMetrics.inboundMessagesToday }}</p>
+            <div class="bg-white px-3 py-2 rounded-xl border border-gray-100 shadow-xs flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                    <p class="text-[9.5px] font-bold uppercase text-gray-400 truncate">Respuestas IA</p>
+                    <div class="flex items-baseline gap-1.5">
+                        <p class="text-base font-extrabold text-indigo-700 leading-tight">{{ crmMetrics.aiRepliesToday }}</p>
+                        <span class="text-[10px] text-gray-400">in: {{ crmMetrics.inboundMessagesToday }}</span>
+                    </div>
                 </div>
-                <span class="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
-                    <i class="fas fa-robot text-sm"></i>
+                <span class="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                    <i class="fas fa-robot text-xs"></i>
                 </span>
             </div>
-            <div class="bg-white px-4 py-3 rounded-2xl border border-gray-100 shadow-xs flex items-center justify-between gap-2">
-                <div>
-                    <p class="text-[10px] font-bold uppercase text-gray-400">En Asesor Humano</p>
-                    <p class="text-lg font-extrabold text-amber-700">{{ crmMetrics.humanQueueCount }}</p>
-                    <p class="text-[10px] text-gray-400">Sin leer: {{ crmMetrics.unreadTotal }}</p>
+            <div
+                :class="[
+                    'px-3 py-2 rounded-xl border shadow-xs flex items-center justify-between gap-2 transition-colors',
+                    crmMetrics.humanQueueCount > 0 ? 'bg-amber-50/70 border-amber-200' : 'bg-white border-gray-100'
+                ]"
+            >
+                <div class="min-w-0">
+                    <p class="text-[9.5px] font-bold uppercase text-gray-400 truncate">Asesor Humano</p>
+                    <div class="flex items-baseline gap-1.5">
+                        <p class="text-base font-extrabold text-amber-700 leading-tight">{{ crmMetrics.humanQueueCount }}</p>
+                        <span class="text-[10px] text-gray-400">sin leer: {{ crmMetrics.unreadTotal }}</span>
+                    </div>
                 </div>
-                <span class="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
-                    <i class="fas fa-user-headset text-sm"></i>
+                <span class="w-7 h-7 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+                    <i class="fas fa-headset text-xs"></i>
                 </span>
             </div>
-            <div class="bg-white px-4 py-3 rounded-2xl border border-gray-100 shadow-xs flex items-center justify-between gap-2">
-                <div>
-                    <p class="text-[10px] font-bold uppercase text-gray-400">Pedidos WA Hoy</p>
-                    <p class="text-lg font-extrabold text-gray-800">{{ crmMetrics.ordersViaWaToday }}</p>
-                    <p class="text-[10px] text-emerald-600 font-semibold">${{ Math.round(crmMetrics.ordersViaWaRevenueToday || 0).toLocaleString('es-CO') }}</p>
+            <div class="bg-white px-3 py-2 rounded-xl border border-gray-100 shadow-xs flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                    <p class="text-[9.5px] font-bold uppercase text-gray-400 truncate">Pedidos WA</p>
+                    <div class="flex items-baseline gap-1.5">
+                        <p class="text-base font-extrabold text-gray-800 leading-tight">{{ crmMetrics.ordersViaWaToday }}</p>
+                        <span class="text-[10px] text-emerald-600 font-semibold truncate">${{ Math.round(crmMetrics.ordersViaWaRevenueToday || 0).toLocaleString('es-CO') }}</span>
+                    </div>
                 </div>
-                <span class="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
-                    <i class="fas fa-receipt text-sm"></i>
+                <span class="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                    <i class="fas fa-receipt text-xs"></i>
                 </span>
             </div>
-            <div class="bg-white px-4 py-3 rounded-2xl border border-gray-100 shadow-xs flex items-center justify-between gap-2 col-span-2 sm:col-span-1">
-                <div>
-                    <p class="text-[10px] font-bold uppercase text-gray-400">Reservas WA Hoy</p>
-                    <p class="text-lg font-extrabold text-gray-800">{{ crmMetrics.reservationsViaWaToday }}</p>
-                    <p class="text-[10px] text-gray-400">Opt-Out: {{ crmMetrics.optedOutCount }}</p>
+            <div class="bg-white px-3 py-2 rounded-xl border border-gray-100 shadow-xs flex items-center justify-between gap-2 col-span-2 sm:col-span-1">
+                <div class="min-w-0">
+                    <p class="text-[9.5px] font-bold uppercase text-gray-400 truncate">Reservas WA</p>
+                    <div class="flex items-baseline gap-1.5">
+                        <p class="text-base font-extrabold text-gray-800 leading-tight">{{ crmMetrics.reservationsViaWaToday }}</p>
+                        <span class="text-[10px] text-gray-400">bajas: {{ crmMetrics.optedOutCount }}</span>
+                    </div>
                 </div>
-                <span class="w-9 h-9 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center shrink-0">
-                    <i class="fas fa-calendar-check text-sm"></i>
+                <span class="w-7 h-7 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center shrink-0">
+                    <i class="fas fa-calendar-check text-xs"></i>
                 </span>
             </div>
         </div>
 
-        <!-- Sub-navigation Tabs (Admin sees all; Cajero/Supervisor sees only Inbox) -->
-        <div v-if="isAdmin" class="bg-white p-2 rounded-2xl shadow-sm border border-gray-100 flex flex-wrap gap-2">
+        <!-- Sub-navigation Tabs (Bandeja En Vivo primero; Admin sees all, Cajero/Supervisor sees only Inbox) -->
+        <div v-if="isAdmin" class="bg-white p-1.5 rounded-2xl shadow-sm border border-gray-100 flex flex-wrap gap-1.5">
+            <button
+                v-if="uiStore.hasFeature('aiCrmInbox')"
+                type="button"
+                @click="activeSubTab = 'inbox'"
+                :class="[
+                    'px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer',
+                    activeSubTab === 'inbox'
+                        ? 'btn-system-primary shadow-xs'
+                        : 'text-gray-600 hover:bg-gray-100'
+                ]"
+            >
+                <i class="fas fa-comments text-xs"></i>
+                Bandeja En Vivo
+            </button>
             <button
                 type="button"
                 @click="activeSubTab = 'connection'"
                 :class="[
-                    'px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer',
+                    'px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer',
                     activeSubTab === 'connection'
                         ? 'btn-system-primary shadow-xs'
                         : 'text-gray-600 hover:bg-gray-100'
                 ]"
             >
-                <i class="fab fa-whatsapp text-sm"></i>
+                <i class="fab fa-whatsapp text-xs"></i>
                 Conexión Meta
             </button>
             <button
@@ -747,13 +778,13 @@ onUnmounted(() => {
                 type="button"
                 @click="activeSubTab = 'ai'"
                 :class="[
-                    'px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer',
+                    'px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer',
                     activeSubTab === 'ai'
                         ? 'btn-system-primary shadow-xs'
                         : 'text-gray-600 hover:bg-gray-100'
                 ]"
             >
-                <i class="fas fa-brain text-sm"></i>
+                <i class="fas fa-brain text-xs"></i>
                 Asistente IA &amp; Anti-Baneo
             </button>
             <button
@@ -761,40 +792,26 @@ onUnmounted(() => {
                 type="button"
                 @click="activeSubTab = 'templates'"
                 :class="[
-                    'px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer',
+                    'px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer',
                     activeSubTab === 'templates'
                         ? 'btn-system-primary shadow-xs'
                         : 'text-gray-600 hover:bg-gray-100'
                 ]"
             >
-                <i class="fas fa-file-signature text-sm"></i>
+                <i class="fas fa-file-signature text-xs"></i>
                 Plantillas Meta
-            </button>
-            <button
-                v-if="uiStore.hasFeature('aiCrmInbox')"
-                type="button"
-                @click="activeSubTab = 'inbox'"
-                :class="[
-                    'px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer',
-                    activeSubTab === 'inbox'
-                        ? 'btn-system-primary shadow-xs'
-                        : 'text-gray-600 hover:bg-gray-100'
-                ]"
-            >
-                <i class="fas fa-comments text-sm"></i>
-                Bandeja En Vivo
             </button>
             <button
                 type="button"
                 @click="activeSubTab = 'reviews'"
                 :class="[
-                    'px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer',
+                    'px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer',
                     activeSubTab === 'reviews'
                         ? 'btn-system-primary shadow-xs'
                         : 'text-gray-600 hover:bg-gray-100'
                 ]"
             >
-                <i class="fas fa-star text-sm"></i>
+                <i class="fas fa-star text-xs"></i>
                 Reseñas Web
             </button>
         </div>

@@ -89,6 +89,30 @@ const totalUnread = computed(() =>
     conversations.value.reduce((acc, c) => acc + (Number(c.unread_count) || 0), 0)
 );
 
+const humanAttentionCount = computed(() =>
+    conversations.value.filter((c) => Boolean(c.humanRequested || c.human_requested_at || c.status === 'human')).length
+);
+
+const humanRequestedCount = computed(() =>
+    conversations.value.filter((c) => Boolean(c.humanRequested || c.human_requested_at)).length
+);
+
+let handoffSoundAudio = null;
+function playHandoffAlertSound(payload) {
+    if (typeof window === 'undefined') return;
+    const dedupKey = `${payload?.conversationId || ''}_${payload?.requestedAt || ''}`;
+    if (window.__digirestLastHandoffKey === dedupKey) return;
+    window.__digirestLastHandoffKey = dedupKey;
+    try {
+        if (!handoffSoundAudio) {
+            handoffSoundAudio = new Audio('/noti.mp3');
+            handoffSoundAudio.volume = 0.85;
+        }
+        handoffSoundAudio.currentTime = 0;
+        handoffSoundAudio.play().catch(() => {});
+    } catch (_) {}
+}
+
 function extractError(err, fallback = 'Ocurrió un error inesperado.') {
     if (!err) return fallback;
     const raw = err.message || String(err);
@@ -135,6 +159,7 @@ function formatCop(val) {
 function convBadge(conv) {
     if (!conv) return { text: '—', classes: 'bg-gray-100 text-gray-600' };
     if (conv.optedOut || conv.opted_out) return { text: 'Opt-Out', classes: 'bg-red-50 text-red-700 border-red-200' };
+    if (conv.humanRequested || conv.human_requested_at) return { text: 'Solicita Humano', classes: 'bg-amber-500 text-white border-amber-600' };
     if (conv.status === 'human') return { text: 'Asesor Humano', classes: 'bg-indigo-50 text-indigo-700 border-indigo-200' };
     if (conv.status === 'closed') return { text: 'Cerrado', classes: 'bg-gray-100 text-gray-600 border-gray-200' };
     return { text: 'Bot IA', classes: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
@@ -398,6 +423,26 @@ function onSocketMessageStatus(payload) {
     }
 }
 
+function onSocketHumanHandoff(payload) {
+    if (!payload?.conversationId) return;
+    const existing = conversations.value.find((c) => c.id === payload.conversationId);
+    if (existing) {
+        onSocketConversationUpdated({
+            ...existing,
+            status: 'human',
+            human_requested_at: payload.requestedAt || new Date().toISOString(),
+            humanRequested: true,
+        });
+    } else {
+        loadConversations();
+    }
+    const alreadyAlerted = window.__digirestLastHandoffKey === `${payload.conversationId}_${payload.requestedAt || ''}`;
+    playHandoffAlertSound(payload);
+    if (!alreadyAlerted) {
+        toast(`🙋 ${payload.customerName || payload.waPhone} solicita un asesor humano en WhatsApp`, 'warning');
+    }
+}
+
 let searchDebounce = null;
 watch(searchQuery, () => {
     clearTimeout(searchDebounce);
@@ -422,66 +467,79 @@ onMounted(() => {
         sock.on('crm_conversation_updated', onSocketConversationUpdated);
         sock.on('crm_message_created', onSocketMessageCreated);
         sock.on('crm_message_status', onSocketMessageStatus);
+        sock.on('crm_human_handoff_requested', onSocketHumanHandoff);
     }
     window.addEventListener('digirest:ai-crm-tab-opened', handleTabRefresh);
 });
 
 onUnmounted(() => {
     clearTimeout(searchDebounce);
-    const sock = window.socket;
+    const sock = getSocket() || window.socket;
     if (sock) {
         sock.off('crm_conversation_updated', onSocketConversationUpdated);
         sock.off('crm_message_created', onSocketMessageCreated);
         sock.off('crm_message_status', onSocketMessageStatus);
+        sock.off('crm_human_handoff_requested', onSocketHumanHandoff);
     }
     window.removeEventListener('digirest:ai-crm-tab-opened', handleTabRefresh);
 });
 </script>
 
 <template>
-    <div class="space-y-4">
+    <div class="space-y-2.5">
         <!-- Top Utility Bar -->
-        <div class="bg-white px-4 py-3 rounded-2xl shadow-sm border border-gray-100 flex flex-wrap items-center justify-between gap-3">
-            <div class="flex flex-wrap items-center gap-2">
+        <div class="bg-white px-3 py-2 rounded-xl shadow-sm border border-gray-100 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5">
                 <button
                     v-for="tab in statusTabs"
                     :key="tab.key"
                     type="button"
                     @click="statusFilter = tab.key"
                     :class="[
-                        'px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer',
+                        'px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer inline-flex items-center gap-1.5',
                         statusFilter === tab.key
                             ? 'bg-gray-900 text-white shadow-xs'
                             : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                     ]"
                 >
-                    {{ tab.label }}
+                    <span>{{ tab.label }}</span>
+                    <span
+                        v-if="tab.key === 'human' && (humanRequestedCount > 0 || humanAttentionCount > 0)"
+                        :class="[
+                            'px-1.5 py-0.5 rounded-full text-[9.5px] font-extrabold',
+                            humanRequestedCount > 0
+                                ? 'bg-amber-500 text-white animate-pulse'
+                                : (statusFilter === 'human' ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-700')
+                        ]"
+                    >
+                        {{ humanRequestedCount > 0 ? humanRequestedCount : humanAttentionCount }}
+                    </span>
                 </button>
-                <span v-if="totalUnread > 0" class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+                <span v-if="totalUnread > 0" class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
                     {{ totalUnread }} sin leer
                 </span>
             </div>
 
-            <div class="flex flex-wrap items-center gap-2">
+            <div class="flex flex-wrap items-center gap-1.5">
                 <button
                     v-if="isAdmin && uiStore.hasFeature('aiCrmBot')"
                     type="button"
                     @click="showSimulator = !showSimulator"
                     :class="[
-                        'px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 border transition-all cursor-pointer',
+                        'px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 border transition-all cursor-pointer',
                         showSimulator
                             ? 'bg-indigo-600 text-white border-indigo-600'
                             : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
                     ]"
                 >
                     <i class="fas fa-flask"></i>
-                    {{ showSimulator ? 'Ocultar Simulador IA' : 'Simulador IA (Menú en Vivo)' }}
+                    {{ showSimulator ? 'Ocultar Simulador' : 'Simulador IA' }}
                 </button>
                 <button
                     type="button"
                     @click="loadConversations"
                     :disabled="isLoadingList"
-                    class="px-3 py-2 rounded-xl border border-gray-200 text-gray-700 hover:bg-gray-50 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    class="px-2.5 py-1.5 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                 >
                     <i :class="['fas fa-sync-alt', isLoadingList ? 'fa-spin' : '']"></i>
                     Actualizar
@@ -490,7 +548,7 @@ onUnmounted(() => {
                     v-if="!popout"
                     type="button"
                     @click="openInboxPopout"
-                    class="px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                    class="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
                     title="Abrir la lista de chats y conversaciones en una ventana independiente"
                 >
                     <i class="fas fa-up-right-from-square"></i>
@@ -587,32 +645,29 @@ onUnmounted(() => {
         <div
             :class="[
                 'bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden grid grid-cols-1 lg:grid-cols-12',
-                popout ? 'h-[calc(100vh-8.5rem)] min-h-[480px]' : 'min-h-[540px]'
+                popout ? 'h-[calc(100vh-7.5rem)] min-h-[440px]' : 'h-[540px] min-h-[440px]'
             ]"
         >
             <!-- Left Pane: Conversations List -->
             <div
-                :class="[
-                    'lg:col-span-4 border-b lg:border-b-0 lg:border-r border-gray-100 flex flex-col',
-                    popout ? 'h-full overflow-hidden' : 'max-h-[640px]'
-                ]"
+                class="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-gray-100 flex flex-col h-full overflow-hidden"
             >
-                <div class="p-3 border-b border-gray-100">
+                <div class="p-2 border-b border-gray-100">
                     <div class="relative">
-                        <i class="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs"></i>
+                        <i class="fas fa-search absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-[11px]"></i>
                         <input
                             v-model="searchQuery"
                             type="text"
                             placeholder="Buscar cliente, teléfono o mensaje..."
-                            class="w-full pl-8 pr-3 py-2 rounded-xl bg-gray-50 border border-gray-200 text-xs focus:outline-none focus:ring-2 focus:ring-gray-900/10"
+                            class="w-full pl-7 pr-2.5 py-1.5 rounded-lg bg-gray-50 border border-gray-200 text-[11px] focus:outline-none focus:ring-2 focus:ring-gray-900/10"
                         />
                     </div>
                 </div>
 
-                <div v-if="conversations.length === 0" class="flex-1 flex flex-col items-center justify-center p-6 text-center text-gray-400">
-                    <i class="fab fa-whatsapp text-3xl mb-2 text-gray-300"></i>
+                <div v-if="conversations.length === 0" class="flex-1 flex flex-col items-center justify-center p-5 text-center text-gray-400">
+                    <i class="fab fa-whatsapp text-2xl mb-1.5 text-gray-300"></i>
                     <p class="text-xs font-bold text-gray-600">Sin conversaciones todavía</p>
-                    <p class="text-[11px] mt-1">
+                    <p class="text-[11px] mt-0.5">
                         Cuando recibas mensajes de WhatsApp por Meta o uses el <strong>Simulador IA</strong> aparecerán aquí en tiempo real.
                     </p>
                 </div>
@@ -624,56 +679,67 @@ onUnmounted(() => {
                         type="button"
                         @click="selectConversation(conv)"
                         :class="[
-                            'w-full text-left p-3.5 transition-all hover:bg-gray-50 flex items-start justify-between gap-2 cursor-pointer',
-                            selectedId === conv.id ? 'bg-gray-100/90' : ''
+                            'w-full text-left px-2.5 py-2 transition-all hover:bg-gray-50 flex flex-col gap-1 cursor-pointer',
+                            (conv.humanRequested || conv.human_requested_at)
+                                ? 'bg-amber-50/90 border-l-4 border-l-amber-500'
+                                : (selectedId === conv.id ? 'bg-gray-100/90' : '')
                         ]"
                     >
-                        <div class="min-w-0 flex-1">
-                            <div class="flex items-center gap-1.5">
-                                <span class="text-xs font-bold text-gray-800 truncate">
+                        <div class="flex items-center justify-between gap-1.5">
+                            <div class="flex items-center gap-1.5 min-w-0">
+                                <span class="text-[12px] font-bold text-gray-800 truncate">
                                     {{ conv.customer_name || conv.wa_phone }}
                                 </span>
                                 <span
                                     v-if="conv.unread_count > 0"
-                                    class="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold"
+                                    class="px-1.5 py-0 rounded-full bg-emerald-600 text-white text-[9.5px] font-bold shrink-0"
                                 >
                                     {{ conv.unread_count }}
                                 </span>
                             </div>
-                            <p class="text-[10px] font-mono text-gray-400 mt-0.5">{{ conv.wa_phone }}</p>
-                            <p class="text-[11px] text-gray-600 truncate mt-1">
-                                {{ conv.last_message_preview || 'Sin mensajes' }}
-                            </p>
-                            <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
-                                <span :class="['px-1.5 py-0.5 rounded-md text-[10px] font-bold border', convBadge(conv).classes]">
+                            <span class="text-[9.5px] text-gray-400 shrink-0">{{ formatTime(conv.last_message_at) }}</span>
+                        </div>
+                        <p class="text-[11px] text-gray-600 truncate leading-tight">
+                            {{ conv.last_message_preview || 'Sin mensajes' }}
+                        </p>
+                        <div class="flex flex-wrap items-center justify-between gap-1">
+                            <div class="flex flex-wrap items-center gap-1">
+                                <span
+                                    :class="[
+                                        'px-1.5 py-0.5 rounded text-[9.5px] font-bold border inline-flex items-center gap-1',
+                                        convBadge(conv).classes,
+                                        (conv.humanRequested || conv.human_requested_at) ? 'animate-pulse' : ''
+                                    ]"
+                                >
+                                    <i v-if="conv.humanRequested || conv.human_requested_at" class="fas fa-headset text-[9px]"></i>
                                     {{ convBadge(conv).text }}
                                 </span>
                                 <span
                                     v-if="conv.isSimulated || conv.is_simulated"
-                                    class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                    class="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200"
                                 >
                                     Simulador
                                 </span>
                                 <span
                                     v-else
                                     :class="[
-                                        'px-1.5 py-0.5 rounded-md text-[10px] font-semibold',
+                                        'px-1.5 py-0.5 rounded text-[9.5px] font-semibold',
                                         conv.within24h ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
                                     ]"
                                 >
-                                    {{ conv.within24h ? '24h OK' : '>24h Plantilla' }}
+                                    {{ conv.within24h ? '24h OK' : '>24h' }}
                                 </span>
                             </div>
+                            <span class="text-[9.5px] font-mono text-gray-400">{{ conv.wa_phone }}</span>
                         </div>
-                        <span class="text-[10px] text-gray-400 shrink-0">{{ formatTime(conv.last_message_at) }}</span>
                     </button>
                 </div>
             </div>
 
             <!-- Right Pane: Active Thread & Customer Mini-CRM -->
-            <div :class="['lg:col-span-8 flex flex-col', popout ? 'h-full overflow-hidden' : 'max-h-[640px]']">
-                <div v-if="!selectedConv" class="flex-1 flex flex-col items-center justify-center p-8 text-center text-gray-400">
-                    <div class="w-14 h-14 rounded-2xl bg-gray-100 text-gray-400 flex items-center justify-center text-2xl mb-3">
+            <div class="lg:col-span-8 flex flex-col h-full overflow-hidden">
+                <div v-if="!selectedConv" class="flex-1 flex flex-col items-center justify-center p-6 text-center text-gray-400">
+                    <div class="w-12 h-12 rounded-2xl bg-gray-100 text-gray-400 flex items-center justify-center text-xl mb-2.5">
                         <i class="fas fa-comments"></i>
                     </div>
                     <p class="text-sm font-bold text-gray-700">Selecciona una conversación</p>
@@ -684,28 +750,29 @@ onUnmounted(() => {
 
                 <template v-else>
                     <!-- Conversation Header -->
-                    <div class="p-4 border-b border-gray-100 bg-gray-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div>
-                            <div class="flex flex-wrap items-center gap-2">
-                                <h4 class="text-sm font-bold text-gray-800">{{ selectedConv.customer_name || selectedConv.wa_phone }}</h4>
-                                <span class="text-[11px] font-mono text-gray-500">{{ selectedConv.wa_phone }}</span>
-                                <span :class="['px-2 py-0.5 rounded-full text-[10px] font-bold border', convBadge(selectedConv).classes]">
+                    <div class="px-3.5 py-2 border-b border-gray-100 bg-gray-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div class="min-w-0">
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <h4 class="text-xs sm:text-sm font-bold text-gray-800 truncate">{{ selectedConv.customer_name || selectedConv.wa_phone }}</h4>
+                                <span class="text-[10.5px] font-mono text-gray-500">{{ selectedConv.wa_phone }}</span>
+                                <span :class="['px-2 py-0.5 rounded-full text-[9.5px] font-bold border inline-flex items-center gap-1', convBadge(selectedConv).classes]">
+                                    <i v-if="selectedConv.humanRequested || selectedConv.human_requested_at" class="fas fa-headset text-[9px]"></i>
                                     {{ convBadge(selectedConv).text }}
                                 </span>
                                 <span
                                     v-if="selectedConv.isSimulated || selectedConv.is_simulated"
-                                    class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                    class="px-2 py-0.5 rounded-full text-[9.5px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200"
                                 >
                                     Simulador Local
                                 </span>
                             </div>
-                            <div v-if="selectedCustomer || recentOrders.length > 0" class="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-gray-600">
+                            <div v-if="selectedCustomer || recentOrders.length > 0" class="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10.5px] text-gray-600">
                                 <span v-if="selectedCustomer">
                                     <i class="fas fa-shopping-bag text-gray-400 mr-1"></i>
                                     {{ selectedCustomer.total_orders || 0 }} pedidos ({{ formatCop(selectedCustomer.total_spent) }})
                                 </span>
-                                <span v-if="selectedCustomer?.address">· {{ selectedCustomer.address }}</span>
-                                <span v-if="recentOrders[0]" class="px-2 py-0.5 rounded-md bg-white border border-gray-200 font-semibold">
+                                <span v-if="selectedCustomer?.address" class="truncate max-w-[200px]">· {{ selectedCustomer.address }}</span>
+                                <span v-if="recentOrders[0]" class="px-1.5 py-0 rounded bg-white border border-gray-200 font-semibold">
                                     Último #{{ recentOrders[0].id }}: {{ recentOrders[0].status }}
                                 </span>
                             </div>
@@ -717,25 +784,25 @@ onUnmounted(() => {
                                 type="button"
                                 @click="changeMode('bot', true)"
                                 :disabled="isUpdatingMode"
-                                class="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer"
+                                class="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10.5px] font-bold cursor-pointer"
                             >
                                 Quitar Opt-Out
                             </button>
                             <button
-                                v-else-if="selectedConv.status !== 'human'"
+                                v-else-if="selectedConv.status !== 'human' || selectedConv.humanRequested || selectedConv.human_requested_at"
                                 type="button"
                                 @click="changeMode('human')"
                                 :disabled="isUpdatingMode"
-                                class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"
+                                class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10.5px] font-bold cursor-pointer"
                             >
-                                <i class="fas fa-user-headset mr-1"></i>Tomar Control
+                                <i class="fas fa-headset mr-1"></i>Tomar Control
                             </button>
                             <button
-                                v-else
+                                v-if="selectedConv.status === 'human'"
                                 type="button"
                                 @click="changeMode('bot')"
                                 :disabled="isUpdatingMode"
-                                class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+                                class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10.5px] font-bold cursor-pointer"
                             >
                                 <i class="fas fa-robot mr-1"></i>Reactivar Bot IA
                             </button>
@@ -744,7 +811,7 @@ onUnmounted(() => {
                                 type="button"
                                 @click="changeMode('closed')"
                                 :disabled="isUpdatingMode"
-                                class="px-3 py-1.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-100 text-gray-700 text-[11px] font-bold cursor-pointer"
+                                class="px-2.5 py-1 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 text-gray-700 text-[10.5px] font-bold cursor-pointer"
                             >
                                 Cerrar
                             </button>
@@ -752,7 +819,7 @@ onUnmounted(() => {
                                 v-if="isAdmin && (selectedConv.isSimulated || selectedConv.is_simulated)"
                                 type="button"
                                 @click="deleteSimulatedChat"
-                                class="px-2.5 py-1.5 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-red-600 text-[11px] font-bold cursor-pointer"
+                                class="px-2 py-1 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-600 text-[10.5px] font-bold cursor-pointer"
                                 title="Eliminar chat simulado"
                             >
                                 <i class="fas fa-trash-alt"></i>
@@ -761,8 +828,8 @@ onUnmounted(() => {
                     </div>
 
                     <!-- Messages Thread -->
-                    <div ref="threadEl" class="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50">
-                        <div v-if="isLoadingThread" class="text-center py-8 text-xs text-gray-400">
+                    <div ref="threadEl" class="flex-1 overflow-y-auto px-3 py-2.5 space-y-2 bg-slate-50">
+                        <div v-if="isLoadingThread" class="text-center py-6 text-xs text-gray-400">
                             <i class="fas fa-spinner fa-spin mr-1"></i>Cargando mensajes...
                         </div>
 
@@ -773,7 +840,7 @@ onUnmounted(() => {
                         >
                             <div
                                 :class="[
-                                    'max-w-[82%] sm:max-w-[70%] rounded-2xl px-3.5 py-2.5 text-xs shadow-xs',
+                                    'max-w-[78%] sm:max-w-[66%] rounded-xl px-2.5 py-1.5 text-[12px] shadow-xs',
                                     msg.direction === 'inbound'
                                         ? 'bg-white text-gray-800 border border-gray-200 rounded-tl-xs'
                                         : msg.sender_type === 'bot'
@@ -781,7 +848,7 @@ onUnmounted(() => {
                                             : 'bg-gray-900 text-white rounded-tr-xs'
                                 ]"
                             >
-                                <div v-if="msg.direction === 'outbound'" class="flex items-center justify-between gap-2 mb-1 opacity-80 text-[10px] font-bold">
+                                <div v-if="msg.direction === 'outbound'" class="flex items-center justify-between gap-2 mb-0.5 opacity-80 text-[9.5px] font-bold">
                                     <span>
                                         <i :class="['fas mr-1', msg.sender_type === 'bot' ? 'fa-robot' : 'fa-user-tie']"></i>
                                         {{ msg.sender_type === 'bot' ? 'Asistente IA' : 'Asesor Humano' }}
@@ -789,16 +856,16 @@ onUnmounted(() => {
                                     </span>
                                 </div>
 
-                                <a v-if="msg.media_url" :href="msg.media_url" target="_blank" rel="noopener noreferrer" class="block mb-2">
-                                    <img :src="msg.media_url" alt="Comprobante adjunto" class="max-h-48 rounded-xl border border-black/10 object-cover" />
+                                <a v-if="msg.media_url" :href="msg.media_url" target="_blank" rel="noopener noreferrer" class="block mb-1.5">
+                                    <img :src="msg.media_url" alt="Comprobante adjunto" class="max-h-40 rounded-lg border border-black/10 object-cover" />
                                 </a>
-                                <p class="whitespace-pre-wrap leading-relaxed">{{ msg.content }}</p>
+                                <p class="whitespace-pre-wrap leading-snug">{{ msg.content }}</p>
 
-                                <p v-if="msg.error_message" class="mt-1.5 text-[10px] text-red-200 bg-red-900/40 px-2 py-1 rounded">
+                                <p v-if="msg.error_message" class="mt-1 text-[9.5px] text-red-200 bg-red-900/40 px-1.5 py-0.5 rounded">
                                     <i class="fas fa-exclamation-triangle mr-1"></i>{{ msg.error_message }}
                                 </p>
 
-                                <div class="flex items-center justify-end gap-1.5 mt-1 text-[10px] opacity-75">
+                                <div class="flex items-center justify-end gap-1 mt-0.5 text-[9.5px] opacity-75">
                                     <span>{{ formatDateTime(msg.created_at) }}</span>
                                     <i v-if="msg.direction === 'outbound'" :class="msgStatusIcon(msg.status)"></i>
                                 </div>
@@ -807,7 +874,7 @@ onUnmounted(() => {
                     </div>
 
                     <!-- Composer Footer (With Simulated Mode, 24h Meta Window & Opt-Out Guards) -->
-                    <div class="p-3.5 border-t border-gray-100 bg-white space-y-2.5">
+                    <div class="px-3 py-2 border-t border-gray-100 bg-white space-y-2">
                         <div v-if="(selectedConv.optedOut || selectedConv.opted_out) && !(selectedConv.isSimulated && simComposerRole === 'customer')" class="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 flex items-center justify-between gap-2">
                             <span>
                                 <i class="fas fa-ban mr-1.5"></i>
