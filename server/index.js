@@ -466,6 +466,127 @@ app.get('/api/health', (req, res) => {
     });
 });
 
+// ====================================================================
+// PUBLIC LEGAL PAGES (Meta App Compliance: Privacy Policy & Data Deletion)
+// ====================================================================
+function escapeHtmlServer(str) {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function getPublicBusinessInfo() {
+    return new Promise((resolve) => {
+        db.get("SELECT value FROM config WHERE key = 'dataRestaurant'", [], (err, row) => {
+            if (err || !row || !row.value) return resolve({});
+            try {
+                resolve(JSON.parse(row.value) || {});
+            } catch (_) {
+                resolve({});
+            }
+        });
+    });
+}
+
+function renderLegalHtml({ title, subtitle, businessName, bodyHtml }) {
+    return `<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>${escapeHtmlServer(title)} - ${escapeHtmlServer(businessName)}</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f8fafc; color: #1e293b; margin: 0; padding: 24px 16px; line-height: 1.65; }
+  .card { max-width: 780px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 18px; padding: 32px; box-shadow: 0 4px 20px rgba(15, 23, 42, 0.05); }
+  h1 { font-size: 1.65rem; margin: 0 0 6px 0; color: #0f172a; }
+  .subtitle { color: #64748b; font-size: 0.9rem; margin: 0 0 24px 0; padding-bottom: 16px; border-bottom: 1px solid #e2e8f0; }
+  h2 { font-size: 1.1rem; margin: 24px 0 8px 0; color: #0f172a; }
+  p, li { font-size: 0.95rem; color: #334155; }
+  ul { padding-left: 20px; }
+  .box { background: #f1f5f9; border-radius: 12px; padding: 14px 18px; margin: 16px 0; font-size: 0.9rem; }
+  .footer { margin-top: 28px; padding-top: 16px; border-top: 1px solid #e2e8f0; font-size: 0.82rem; color: #64748b; }
+  a { color: #2563eb; text-decoration: none; }
+</style>
+</head>
+<body>
+  <main class="card">
+    <h1>${escapeHtmlServer(title)}</h1>
+    <p class="subtitle">${escapeHtmlServer(subtitle)}</p>
+    ${bodyHtml}
+    <div class="footer">
+      <p>Operado tecnológicamente con <strong>DigiRest</strong> (Digidan.co). &middot; <a href="/">Volver al inicio</a></p>
+    </div>
+  </main>
+</body>
+</html>`;
+}
+
+app.get(['/privacidad', '/privacy', '/privacy-policy'], async (_req, res) => {
+    const info = await getPublicBusinessInfo();
+    const name = info.name || 'Restaurante DigiRest';
+    const nit = info.nit || 'No registrado';
+    const phone = info.phone || 'Canal de atención en plataforma';
+    const email = info.email || 'soporte@digidan.co';
+    const address = info.address || 'Dirección comercial del establecimiento';
+
+    const html = renderLegalHtml({
+        title: 'Política de Privacidad y Tratamiento de Datos',
+        subtitle: `${name} · Última actualización: 2026`,
+        businessName: name,
+        bodyHtml: `
+            <div class="box">
+              <strong>Responsable del tratamiento:</strong> ${escapeHtmlServer(name)}<br>
+              <strong>NIT / Identificación:</strong> ${escapeHtmlServer(nit)}<br>
+              <strong>Dirección:</strong> ${escapeHtmlServer(address)}<br>
+              <strong>Contacto:</strong> ${escapeHtmlServer(phone)} · ${escapeHtmlServer(email)}
+            </div>
+            <h2>1. Datos personales que recopilamos</h2>
+            <p>Cuando utilizas nuestra carta digital o canales oficiales de mensajería (incluida la API oficial de WhatsApp Cloud de Meta), podemos recopilar únicamente los datos necesarios para prestarte el servicio: nombre, número de teléfono, dirección de entrega, detalle de pedidos o reservas y comprobantes de pago enviados voluntariamente.</p>
+            <h2>2. Finalidad del tratamiento</h2>
+            <ul>
+              <li>Gestionar, preparar, facturar y entregar pedidos y reservas solicitadas por el cliente.</li>
+              <li>Enviar notificaciones transaccionales y actualizaciones sobre el estado de tu pedido.</li>
+              <li>Brindar atención al cliente mediante asesores humanos o asistentes automatizados.</li>
+              <li>Cumplir obligaciones legales, fiscales y contables vigentes.</li>
+            </ul>
+            <h2>3. Protección y uso de API oficial</h2>
+            <p>No vendemos ni cedemos tus datos personales a terceros con fines publicitarios ajenos a la operación del establecimiento. Los tokens e integraciones utilizan canales oficiales cifrados.</p>
+            <h2>4. Derechos del titular y baja voluntaria (Opt-Out)</h2>
+            <p>De conformidad con la normativa de protección de datos (Ley 1581 de 2012 y estándares aplicables), puedes conocer, actualizar, rectificar o solicitar la supresión de tus datos en cualquier momento. En WhatsApp puedes detener los mensajes automatizados enviando las palabras <strong>STOP</strong> o <strong>BAJA</strong>. Para eliminación completa de datos visita <a href="/eliminacion-datos">/eliminacion-datos</a>.</p>
+        `
+    });
+    res.status(200).type('html').send(html);
+});
+
+app.get(['/eliminacion-datos', '/data-deletion'], async (_req, res) => {
+    const info = await getPublicBusinessInfo();
+    const name = info.name || 'Restaurante DigiRest';
+    const phone = info.phone || 'Canal de atención en plataforma';
+    const email = info.email || 'soporte@digidan.co';
+
+    const html = renderLegalHtml({
+        title: 'Solicitud de Eliminación de Datos de Usuario',
+        subtitle: `${name} · Instrucciones de baja y supresión`,
+        businessName: name,
+        bodyHtml: `
+            <p>En <strong>${escapeHtmlServer(name)}</strong> respetamos tu privacidad. Si deseas dejar de recibir mensajes o eliminar tus datos personales y registros de conversación asociados a tu número de WhatsApp:</p>
+            <h2>Opción 1: Baja inmediata en WhatsApp</h2>
+            <p>Responde en el chat de WhatsApp con la palabra <strong>STOP</strong> o <strong>BAJA</strong>. El sistema desactivará automáticamente las respuestas y notificaciones automatizadas para tu número.</p>
+            <h2>Opción 2: Solicitud de supresión total de registros</h2>
+            <p>Envía una solicitud indicando tu nombre completo y número de teléfono registrado a:</p>
+            <div class="box">
+              <strong>Correo electrónico:</strong> ${escapeHtmlServer(email)}<br>
+              <strong>Teléfono / WhatsApp de soporte:</strong> ${escapeHtmlServer(phone)}
+            </div>
+            <p>Atenderemos la eliminación o anonimización de los datos que no estén sujetos a retención legal obligatoria dentro de los plazos establecidos por la ley aplicable.</p>
+        `
+    });
+    res.status(200).type('html').send(html);
+});
+
 const jwt = require('jsonwebtoken');
 
 // Socket.io Logic with Strict JWT Room Authorization
