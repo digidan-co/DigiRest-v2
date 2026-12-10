@@ -27,6 +27,7 @@ const lastAiTestResult = ref(null);
 const templates = ref([]);
 const crmMetrics = ref(null);
 const isLoadingMetrics = ref(false);
+const webhookDiagnostic = ref(null);
 
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const DEFAULT_RESTAURANT_INSTRUCTIONS = [
@@ -243,6 +244,9 @@ function applyConfigData(data) {
     form.connectionStatus = data.connectionStatus || 'disconnected';
     form.lastVerifiedAt = data.lastVerifiedAt || null;
     form.updatedAt = data.updatedAt || null;
+    if (data.webhookDiagnostic !== undefined) {
+        webhookDiagnostic.value = data.webhookDiagnostic;
+    }
 }
 
 async function loadConfig() {
@@ -361,6 +365,7 @@ async function testMetaConnection() {
     try {
         const payload = {
             phoneNumberId: form.phoneNumberId.trim() || undefined,
+            wabaId: form.wabaId.trim() || undefined,
             accessToken: form.accessTokenInput.trim() || undefined,
         };
         const res = await ApiClient.post('/ai-crm/test-meta-connection', payload);
@@ -519,12 +524,19 @@ function scheduleMetricsRefresh() {
     metricsRefreshTimer = setTimeout(loadMetrics, 1200);
 }
 
+function onSocketWebhookPing(payload) {
+    if (payload?.diagnostic) {
+        webhookDiagnostic.value = payload.diagnostic;
+    }
+}
+
 onMounted(() => {
     window.addEventListener('digirest:ai-crm-tab-opened', handleTabOpened);
     const sock = getSocket() || window.socket;
     if (sock) {
         sock.on('crm_message_created', scheduleMetricsRefresh);
         sock.on('crm_conversation_updated', scheduleMetricsRefresh);
+        sock.on('crm_webhook_ping', onSocketWebhookPing);
     }
 });
 
@@ -535,6 +547,7 @@ onUnmounted(() => {
     if (sock) {
         sock.off('crm_message_created', scheduleMetricsRefresh);
         sock.off('crm_conversation_updated', scheduleMetricsRefresh);
+        sock.off('crm_webhook_ping', onSocketWebhookPing);
     }
 });
 </script>
@@ -923,6 +936,9 @@ onUnmounted(() => {
                                 Teléfono: {{ lastMetaTestResult.meta.display_phone_number || '—' }} ·
                                 Nombre verificado: {{ lastMetaTestResult.meta.verified_name || '—' }} ·
                                 Calidad: {{ lastMetaTestResult.meta.quality_rating || '—' }}
+                                <span v-if="lastMetaTestResult.meta.wabaSubscribed !== null && lastMetaTestResult.meta.wabaSubscribed !== undefined">
+                                    · Suscripción WABA: {{ lastMetaTestResult.meta.wabaSubscribed ? 'Activa ✅' : `Error (${lastMetaTestResult.meta.wabaSubMessage})` }}
+                                </span>
                             </p>
                         </div>
                     </div>
@@ -999,6 +1015,21 @@ onUnmounted(() => {
                         <div class="flex justify-between">
                             <span>Último guardado:</span>
                             <span class="font-semibold text-gray-700">{{ formatDateTime(form.updatedAt) }}</span>
+                        </div>
+                        <div class="flex justify-between gap-2 pt-1 border-t border-gray-100">
+                            <span>Último Webhook Meta:</span>
+                            <span
+                                v-if="webhookDiagnostic"
+                                :class="[
+                                    'font-semibold text-right',
+                                    webhookDiagnostic.status === 'ok' ? 'text-emerald-700' : 'text-red-600'
+                                ]"
+                            >
+                                {{ formatDateTime(webhookDiagnostic.receivedAt) }} · {{ webhookDiagnostic.detail }}
+                            </span>
+                            <span v-else class="text-amber-700 font-semibold text-right">
+                                Aún no recibido (pulsa Probar Conexión para suscribir WABA)
+                            </span>
                         </div>
                     </div>
                 </div>

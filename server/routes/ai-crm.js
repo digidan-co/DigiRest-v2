@@ -34,6 +34,8 @@ const {
 const ALLOWED_PROVIDERS = new Set(['direct', 'tech_provider']);
 const ALLOWED_CONV_MODES = new Set(['bot', 'human', 'closed']);
 
+let lastWebhookDiagnostic = null;
+
 const getAsync = (sql, params = []) =>
     new Promise((resolve, reject) => db.get(sql, params, (err, row) => (err ? reject(err) : resolve(row))));
 
@@ -138,9 +140,36 @@ module.exports = function (io) {
                 const rawPayload = req.rawBody || Buffer.from(JSON.stringify(req.body || {}), 'utf8');
                 const expected = `sha256=${crypto.createHmac('sha256', appSecret).update(rawPayload).digest('hex')}`;
                 if (!timingSafeTextEqual(sig, expected)) {
+                    lastWebhookDiagnostic = {
+                        receivedAt: new Date().toISOString(),
+                        status: 'hmac_error',
+                        detail: 'Firma X-Hub-Signature-256 no coincide con el Meta App Secret guardado.',
+                    };
+                    console.warn('⚠️ [AI-CRM Webhook] 401 HMAC inválida:', lastWebhookDiagnostic.detail);
                     return res.status(401).json({ error: 'Firma Meta X-Hub-Signature-256 inválida' });
                 }
             }
+
+            let messagesCount = 0;
+            let statusesCount = 0;
+            for (const entry of Array.isArray(req.body?.entry) ? req.body.entry : []) {
+                for (const ch of Array.isArray(entry?.changes) ? entry.changes : []) {
+                    messagesCount += Array.isArray(ch?.value?.messages) ? ch.value.messages.length : 0;
+                    statusesCount += Array.isArray(ch?.value?.statuses) ? ch.value.statuses.length : 0;
+                }
+            }
+            lastWebhookDiagnostic = {
+                receivedAt: new Date().toISOString(),
+                status: req.body?.object === 'whatsapp_business_account' ? 'ok' : 'ignored',
+                object: String(req.body?.object || ''),
+                messagesCount,
+                statusesCount,
+                detail:
+                    req.body?.object === 'whatsapp_business_account'
+                        ? `Webhook recibido OK (${messagesCount} mensaje(s), ${statusesCount} estado(s)).`
+                        : `Objeto recibido: ${String(req.body?.object || 'desconocido')}`,
+            };
+            console.log(`📩 [AI-CRM Webhook] ${lastWebhookDiagnostic.detail}`);
 
             // Always acknowledge Meta within 200ms–5s to avoid retries
             res.status(200).send('EVENT_RECEIVED');
@@ -149,6 +178,9 @@ module.exports = function (io) {
                 io.to('admin').emit('crm_webhook_ping', {
                     timestamp: new Date().toISOString(),
                     entries: Array.isArray(req.body.entry) ? req.body.entry.length : 0,
+                    messagesCount,
+                    statusesCount,
+                    diagnostic: lastWebhookDiagnostic,
                 });
             }
 
@@ -162,6 +194,11 @@ module.exports = function (io) {
             }
         } catch (err) {
             console.error('❌ [AI-CRM Webhook Error]:', err.message);
+            lastWebhookDiagnostic = {
+                receivedAt: new Date().toISOString(),
+                status: 'error',
+                detail: err.message || 'Error procesando webhook',
+            };
             if (!res.headersSent) res.status(200).send('EVENT_RECEIVED');
         }
     });
@@ -172,7 +209,13 @@ module.exports = function (io) {
     router.get('/config', verifyToken, requireRole(['admin']), async (req, res) => {
         try {
             const row = await ensureConfigRow();
-            return res.json({ success: true, data: sanitizeConfigForClient(row, req) });
+            return res.json({
+                success: true,
+                data: {
+                    ...sanitizeConfigForClient(row, req),
+                    webhookDiagnostic: lastWebhookDiagnostic,
+                },
+            });
         } catch (err) {
             return res.status(500).json({ error: 'Error cargando configuración CRM & IA' });
         }
@@ -291,6 +334,7 @@ module.exports = function (io) {
         try {
             const current = await ensureConfigRow();
             const phoneNumberId = String(req.body?.phoneNumberId || current.phone_number_id || '').trim();
+            const wabaId = String(req.body?.wabaId || current.waba_id || '').trim();
             const rawToken = String(req.body?.accessToken || '').trim() || decryptSecret(current.access_token_enc);
 
             if (!phoneNumberId || !rawToken) {
@@ -319,28 +363,62 @@ module.exports = function (io) {
                 return res.status(400).json({ error: `Error de Meta Cloud API: ${metaErr}` });
             }
 
+            // Ensure WABA is explicitly subscribed to this Meta App so inbound webhooks are delivered
+            let wabaSubscribed = null;
+            let wabaSubMessage = '';
+            if (wabaId && /^[0-9]{5,30}$/.test(wabaId)) {
+                try {
+                    const subRes = await axios.post(
+                        `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(wabaId)}/subscribed_apps`,
+                        {},
+                        {
+                            headers: { Authorization: `Bearer ${rawToken}` },
+                            timeout: 10000,
+                            maxRedirects: 0,
+                            validateStatus: () => true,
+                        }
+                    );
+                    if (subRes.status >= 200 && subRes.status < 300 && subRes.data?.success !== false) {
+                        wabaSubscribed = true;
+                        wabaSubMessage = 'WABA suscrita al Webhook correctamente';
+                    } else {
+                        wabaSubscribed = false;
+                        wabaSubMessage = subRes.data?.error?.message || `HTTP ${subRes.status} al suscribir WABA`;
+                    }
+                } catch (subErr) {
+                    wabaSubscribed = false;
+                    wabaSubMessage = subErr.message || 'Error consultando subscribed_apps';
+                }
+            }
+
             const info = metaRes.data || {};
             const phoneToSave = String(req.body?.phoneNumberId || '').trim() || current.phone_number_id;
+            const wabaToSave = wabaId || current.waba_id;
             const accessToSave = String(req.body?.accessToken || '').trim()
                 ? encryptSecret(String(req.body.accessToken).trim())
                 : current.access_token_enc;
 
             await runAsync(
                 `UPDATE crm_whatsapp_config SET
-                    phone_number_id = ?, access_token_enc = ?,
+                    phone_number_id = ?, waba_id = ?, access_token_enc = ?,
                     display_phone = ?, verified_name = ?, quality_rating = ?,
                     connection_status = 'connected', last_verified_at = CURRENT_TIMESTAMP,
                     updated_at = CURRENT_TIMESTAMP
                  WHERE id = 'default'`,
-                [phoneToSave || null, accessToSave, info.display_phone_number || null, info.verified_name || null, info.quality_rating || null]
+                [phoneToSave || null, wabaToSave || null, accessToSave, info.display_phone_number || null, info.verified_name || null, info.quality_rating || null]
             );
 
             const updated = await ensureConfigRow();
             return res.json({
                 success: true,
-                message: 'Conexión oficial verificada con Meta Cloud API',
-                meta: info,
-                data: sanitizeConfigForClient(updated, req),
+                message: wabaSubscribed === true
+                    ? 'Conexión oficial verificada y WABA suscrita al Webhook de Meta'
+                    : 'Conexión oficial verificada con Meta Cloud API',
+                meta: { ...info, wabaSubscribed, wabaSubMessage },
+                data: {
+                    ...sanitizeConfigForClient(updated, req),
+                    webhookDiagnostic: lastWebhookDiagnostic,
+                },
             });
         } catch (err) {
             return res.status(502).json({ error: err.message || 'No se pudo conectar con Meta Graph API' });
