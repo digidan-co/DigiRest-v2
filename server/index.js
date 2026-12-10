@@ -525,6 +525,25 @@ function renderLegalHtml({ title, subtitle, businessName, bodyHtml }) {
 </html>`;
 }
 
+app.get('/api/public/business-info', async (req, res) => {
+    const origin = String(req.headers.origin || '');
+    if (origin === 'https://digidan.co' || origin === 'https://www.digidan.co') {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+    }
+    const info = await getPublicBusinessInfo();
+    return res.json({
+        success: true,
+        data: {
+            name: String(info.name || ''),
+            nit: String(info.nit || ''),
+            phone: String(info.phone || ''),
+            email: String(info.email || ''),
+            address: String(info.address || ''),
+        },
+    });
+});
+
 app.get(['/privacidad', '/privacy', '/privacy-policy'], async (_req, res) => {
     const info = await getPublicBusinessInfo();
     const name = info.name || 'Restaurante DigiRest';
