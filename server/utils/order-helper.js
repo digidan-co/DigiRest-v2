@@ -437,7 +437,7 @@ async function createOrderFromCrm({
     }
 
     const newId = await generateOrderId(cleanType);
-    const finalNotes = String(notes || '').trim() || 'Pedido vía WhatsApp';
+    const finalNotes = String(notes || '').trim() || 'Pedido asistido con IA. 😊';
 
     await dbRunAsync(
         `INSERT INTO orders (id, client, phone, address, notes, type, payment, status, total, tip, discount, discount_reason, items, waiterId, waiterName, tableNum, proof, delivery_zone, delivery_fee)
