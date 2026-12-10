@@ -7,6 +7,8 @@ import TrackerView from './views/TrackerView.vue';
 import WaiterView from './views/WaiterView.vue';
 import ClientView from './views/ClientView.vue';
 import DisplayView from './views/DisplayView.vue';
+import CrmInboxPopoutView from './views/CrmInboxPopoutView.vue';
+import MasterRoleSwitcher from './components/MasterRoleSwitcher.vue';
 import AdminSidebar from './components/AdminSidebar.vue';
 import OrdersPanel from './components/OrdersPanel.vue';
 import DashboardPanel from './components/DashboardPanel.vue';
@@ -18,6 +20,7 @@ import DeliveryZonesPanel from './components/DeliveryZonesPanel.vue';
 import PromotionsCombosPanel from './components/PromotionsCombosPanel.vue';
 import CouponsDiscountsPanel from './components/CouponsDiscountsPanel.vue';
 import CrmPanel from './components/CrmPanel.vue';
+import AiCrmPanel from './components/AiCrmPanel.vue';
 import UsersPanel from './components/UsersPanel.vue';
 import ReservationsList from './components/ReservationsList.vue';
 import SaasStatusPanel from './components/SaasStatusPanel.vue';
@@ -196,6 +199,14 @@ if (crmMount) {
     crmApp.mount(crmMount);
 }
 
+// Admin AI CRM (WhatsApp & IA) panel: Vue SFC.
+const aiCrmMount = document.getElementById('panel-ai-crm');
+if (aiCrmMount) {
+    const aiCrmApp = createApp(AiCrmPanel);
+    aiCrmApp.use(pinia);
+    aiCrmApp.mount(aiCrmMount);
+}
+
 // Admin users panel: Vue SFC.
 const usersMount = document.getElementById('panel-users');
 if (usersMount) {
@@ -236,6 +247,22 @@ if (novedadesMount) {
     const novedadesApp = createApp(NovedadesModal);
     novedadesApp.use(pinia);
     novedadesApp.mount(novedadesMount);
+}
+
+// Standalone CRM Inbox Popout View (opened via "Ventana aparte" / ?view=crm-inbox)
+const crmPopoutMount = document.getElementById('crm-inbox-popout-view');
+if (crmPopoutMount) {
+    const crmPopoutApp = createApp(CrmInboxPopoutView);
+    crmPopoutApp.use(pinia);
+    crmPopoutApp.mount(crmPopoutMount);
+}
+
+// Master Admin Role Switcher Modal & Floating Bar (only for digidanMasterAdmin)
+const masterRoleMount = document.getElementById('master-role-switcher-mount');
+if (masterRoleMount) {
+    const masterRoleApp = createApp(MasterRoleSwitcher);
+    masterRoleApp.use(pinia);
+    masterRoleApp.mount(masterRoleMount);
 }
 
 // Expose for debugging and for future migrated components.

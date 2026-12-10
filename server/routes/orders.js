@@ -19,202 +19,14 @@ const { verifyAdminCode, consumeAdminVerification } = require('../utils/admin-ve
 const saasService = require('../saasService');
 
 const { logAudit } = require('../utils/auditLogger');
+const { notifyOrderStatusViaWhatsApp } = require('../services/aiCrmService');
 
-const STAFF_ORDER_ROOMS = ['admin', 'cajero', 'supervisor', 'chef', 'cocinero', 'mesero', 'waiter'];
-
-function sanitizeOrderForPublicTracker(orderObj) {
-    return {
-        id: orderObj.id,
-        status: orderObj.status,
-        type: orderObj.type,
-        timestamp: orderObj.timestamp,
-        displayDate: orderObj.displayDate || null,
-        source: orderObj.type === 'Local' ? 'Local' : 'General'
-    };
-}
-
-function dbAllAsync(sql, params = []) {
-    return new Promise((resolve, reject) => {
-        db.all(sql, params, (err, rows) => {
-            if (err) reject(err);
-            else resolve(rows || []);
-        });
-    });
-}
-
-/**
- * Recalcula en servidor precios de platos, variantes, promociones, toppings, combos y tarifa de domicilio
- * para pedidos públicos sin JWT de personal, neutralizando manipulación de precios o montos negativos.
- */
-async function recalculatePublicOrderPricing(rawItems, rawDeliveryZone, orderType, rawDeliveryFee) {
-    const [products, toppings, combos, zones] = await Promise.all([
-        dbAllAsync("SELECT id, name, price, category, is_promo, promo_price, has_variants, variants_config FROM products"),
-        dbAllAsync("SELECT id, name, price FROM toppings"),
-        dbAllAsync("SELECT id, name, type, combo_price, discount_value FROM promotions_combos"),
-        dbAllAsync("SELECT id, name, fee FROM delivery_zones")
-    ]);
-
-    const prodById = new Map();
-    const prodByName = new Map();
-    for (const p of products) {
-        prodById.set(String(p.id), p);
-        if (p.name) prodByName.set(String(p.name).trim().toLowerCase(), p);
-    }
-
-    const topById = new Map();
-    const topByName = new Map();
-    for (const t of toppings) {
-        topById.set(String(t.id), t);
-        if (t.name) topByName.set(String(t.name).trim().toLowerCase(), t);
-    }
-
-    const comboMap = new Map();
-    for (const c of combos) {
-        const cid = String(c.id);
-        comboMap.set(cid, c);
-        comboMap.set(cid.startsWith('combo_') ? cid.slice(6) : `combo_${cid}`, c);
-        if (c.name) comboMap.set(String(c.name).trim().toLowerCase(), c);
-    }
-
-    const resolveProductUnitPrice = (prod, item) => {
-        const baseRegular = Math.max(0, parseFloat(prod.price) || 0);
-        const basePromo = (prod.is_promo === 1 && parseFloat(prod.promo_price) > 0)
-            ? parseFloat(prod.promo_price)
-            : baseRegular;
-
-        const varId = item.variant_id || item.variantId || null;
-        const varName = item.variant_name || item.variantName || (typeof item.variant === 'string' ? item.variant : item.variant?.name) || null;
-        if (prod.has_variants === 1 && prod.variants_config && (varId || varName)) {
-            try {
-                const vars = JSON.parse(prod.variants_config);
-                if (Array.isArray(vars)) {
-                    const matched = vars.find(v =>
-                        (varId && String(v.id) === String(varId)) ||
-                        (varName && v.name && String(v.name).trim().toLowerCase() === String(varName).trim().toLowerCase())
-                    );
-                    if (matched) {
-                        const vPrice = Math.max(0, parseFloat(matched.price) || baseRegular);
-                        if (prod.is_promo === 1 && parseFloat(matched.promo_price) > 0) {
-                            return parseFloat(matched.promo_price);
-                        }
-                        return vPrice;
-                    }
-                }
-            } catch (_) {}
-        }
-        return basePromo;
-    };
-
-    const sanitizedItems = (Array.isArray(rawItems) ? rawItems : []).map((rawItem) => {
-        const item = { ...rawItem };
-        const qty = Math.max(1, Math.min(200, parseInt(item.qty ?? item.quantity, 10) || 1));
-        item.qty = qty;
-
-        // Sanitize toppings prices from DB
-        if (Array.isArray(item.toppings)) {
-            item.toppings = item.toppings.map((top) => {
-                const dbTop = (top.id && topById.get(String(top.id))) ||
-                    (top.name && topByName.get(String(top.name).trim().toLowerCase()));
-                return {
-                    ...top,
-                    price: dbTop ? Math.max(0, parseFloat(dbTop.price) || 0) : Math.max(0, parseFloat(top.price) || 0)
-                };
-            });
-        }
-
-        const rawProdId = String(item.productId || item.id || '').split('_')[0];
-        const rawComboKey = item.combo_id || (String(item.id || '').startsWith('combo_') ? String(item.id) : null);
-        const dbCombo = (rawComboKey && comboMap.get(String(rawComboKey))) ||
-            (item.combo_name && comboMap.get(String(item.combo_name).trim().toLowerCase())) ||
-            (item.is_combo && item.name && comboMap.get(String(item.name).trim().toLowerCase()));
-
-        if (item.is_combo && dbCombo) {
-            // Calcular precio base real sumando sub-items si existen
-            let realBase = 0;
-            if (Array.isArray(item.combo_items) && item.combo_items.length > 0) {
-                for (const sub of item.combo_items) {
-                    const subQty = Math.max(1, parseInt(sub.qty ?? sub.quantity, 10) || 1);
-                    const subProd = (sub.product_id && prodById.get(String(sub.product_id))) ||
-                        (sub.id && prodById.get(String(sub.id))) ||
-                        (sub.name && prodByName.get(String(sub.name).trim().toLowerCase()));
-                    if (subProd) {
-                        realBase += resolveProductUnitPrice(subProd, sub) * subQty;
-                    } else {
-                        realBase += Math.max(0, parseFloat(sub.price) || 0) * subQty;
-                    }
-                }
-            }
-            const cPrice = Math.max(0, parseFloat(dbCombo.combo_price) || 0);
-            const dVal = Math.max(0, parseFloat(dbCombo.discount_value) || 0);
-            let finalComboUnit = cPrice;
-            let unitDisc = 0;
-
-            if (dbCombo.type === 'FIXED_PRICE' && cPrice > 0) {
-                finalComboUnit = cPrice;
-                unitDisc = realBase > cPrice ? (realBase - cPrice) : 0;
-            } else if (dbCombo.type === 'PERCENT_DISCOUNT' && realBase > 0) {
-                unitDisc = Math.round(realBase * (Math.min(100, dVal) / 100));
-                finalComboUnit = Math.max(0, realBase - unitDisc);
-            } else if (dbCombo.type === 'FIXED_DISCOUNT' && realBase > 0) {
-                unitDisc = Math.min(realBase, dVal);
-                finalComboUnit = Math.max(0, realBase - unitDisc);
-            } else if (realBase > 0) {
-                finalComboUnit = cPrice > 0 ? cPrice : realBase;
-            }
-
-            item.price = finalComboUnit;
-            item.base_price = realBase > 0 ? realBase : (finalComboUnit + unitDisc);
-            item.discount_amount = unitDisc;
-            return item;
-        }
-
-        // Si usa combo_instance_id legacy, forzar metadatos reales del combo desde BD
-        if (item.combo_instance_id) {
-            if (dbCombo) {
-                item.combo_type = dbCombo.type;
-                item.combo_price = Math.max(0, parseFloat(dbCombo.combo_price) || 0);
-                item.discount_value = Math.max(0, parseFloat(dbCombo.discount_value) || 0);
-                if (dbCombo.type !== 'FREE_PRODUCT') item.is_free = false;
-            } else {
-                delete item.combo_instance_id;
-                item.is_free = false;
-            }
-        }
-
-        const dbProd = prodById.get(String(item.productId || item.id || '')) ||
-            prodById.get(rawProdId) ||
-            (item.name && prodByName.get(String(item.name).trim().toLowerCase()));
-
-        if (dbProd) {
-            item.price = resolveProductUnitPrice(dbProd, item);
-        } else {
-            item.price = Math.max(0, parseFloat(item.price) || 0);
-        }
-
-        return item;
-    });
-
-    let verifiedDeliveryFee = 0;
-    if (orderType === 'Domicilio' || rawDeliveryZone) {
-        const cleanZone = String(rawDeliveryZone || '').trim().toLowerCase();
-        const matchedZone = cleanZone
-            ? zones.find(z => String(z.id).toLowerCase() === cleanZone || String(z.name || '').trim().toLowerCase() === cleanZone)
-            : null;
-        if (matchedZone) {
-            verifiedDeliveryFee = Math.max(0, parseFloat(matchedZone.fee) || 0);
-        } else {
-            verifiedDeliveryFee = Math.max(0, parseFloat(rawDeliveryFee) || 0);
-        }
-    }
-
-    const comboCalc = calculateOrderCombos(sanitizedItems);
-    return {
-        sanitizedItems,
-        comboCalc,
-        verifiedDeliveryFee,
-        prodById
-    };
-}
+const {
+    STAFF_ORDER_ROOMS,
+    sanitizeOrderForPublicTracker,
+    generateOrderId,
+    recalculatePublicOrderPricing
+} = require('../utils/order-helper');
 
 // Idempotency and anti-duplicate order cache (TTL: 60s)
 const recentOrdersCache = new Map();
@@ -252,45 +64,7 @@ const orderCreationLimiter = rateLimit({
 
 module.exports = (io) => {
 
-    // Helper function to generate sequential IDs — ATOMIC operation
-    // Uses a single SQL statement with RETURNING to prevent race conditions
-    // where concurrent order creation could produce duplicate IDs.
-    // Format: PG1, PL1, PG2, etc. (PG = Pedido General, PL = Pedido Local)
-    async function generateOrderId(type) {
-        return new Promise((resolve, reject) => {
-            const isLocal = type === 'Local';
-            const prefix = isLocal ? 'PL' : 'PG';
-            const configKey = isLocal ? 'orderCounter_PL' : 'orderCounter_PG';
-
-            // Atomically insert-or-increment the counter in ONE query.
-            // SQLite guarantees this is serialized — no two requests can get the same count.
-            // Initial value '{"count": 1}' ensures the first order is PG1/PL1.
-            // After reset to {count: 0}, the UPDATE adds 1, yielding PG1 again.
-            const sql = `
-                INSERT INTO config (key, value) VALUES (?, '{"count": 1}')
-                ON CONFLICT(key) DO UPDATE SET value = json_set(
-                    value,
-                    '$.count',
-                    COALESCE(json_extract(value, '$.count'), 0) + 1
-                )
-                RETURNING value
-            `;
-
-            db.get(sql, [configKey], (err, row) => {
-                if (err) return reject(err);
-                if (!row || !row.value) return reject(new Error('Failed to generate order ID'));
-
-                try {
-                    const data = JSON.parse(row.value);
-                    const counter = data.count || 0;
-                    const newId = `${prefix}${counter}`;
-                    resolve(newId);
-                } catch (e) {
-                    reject(new Error('Failed to parse counter value'));
-                }
-            });
-        });
-    }
+    // Generación atómica de IDs secuenciales (PG1, PL1, PG2...) provista por utils/order-helper.js
 
     // Create New Order (Public or Waiter)
     // IMPORTANT: upload.single('proof') must come BEFORE validateOrderInput
@@ -987,6 +761,15 @@ module.exports = (io) => {
 
                     if (status === 'Cobrado') {
                         io.to(['admin', 'cajero', 'supervisor']).emit('cashflow_updated', { type: 'order_collected', orderId: id });
+                    }
+
+                    if (status) {
+                        const notifyPayload = payload && payload.id ? payload : id;
+                        setImmediate(() => {
+                            notifyOrderStatusViaWhatsApp(notifyPayload, status, io).catch((nErr) => {
+                                console.warn('⚠️ [AI-CRM Status Notify]:', nErr.message);
+                            });
+                        });
                     }
 
                     res.json(payload);

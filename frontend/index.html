@@ -346,6 +346,12 @@
                             <i class="fas fa-bolt text-lg sm:text-xl group-hover:scale-110 transition-transform"></i>
                             <span class="text-[10px] sm:text-[11px] font-bold tracking-tight leading-none text-center">Modo GR</span>
                         </button>
+                        <button type="button" id="btn-master-role-switcher" aria-label="Explorar vistas por rol"
+                            class="btn-topbar-quick hidden w-14 h-14 sm:w-16 sm:h-16 rounded-xl transition-all shadow-xs flex flex-col items-center justify-center gap-1 group active:scale-95 cursor-pointer"
+                            title="Explorar plataforma por rol (digidanMasterAdmin)">
+                            <i class="fas fa-masks-theater text-lg sm:text-xl group-hover:scale-110 transition-transform"></i>
+                            <span class="text-[10px] sm:text-[11px] font-bold tracking-tight leading-none text-center">Ver Rol</span>
+                        </button>
                     </div>
                 </div>
 
@@ -1344,12 +1350,12 @@
 
                 <!-- CONFIGURATION MANAGEMENT -->
                 <div id="panel-config" class="admin-panel hidden space-y-4 fade-in">
-                    <div class="bg-white p-6 sm:p-8 rounded-2xl shadow-sm border border-gray-100">
+                    <div class="bg-white p-5 sm:p-6 rounded-2xl shadow-sm border border-gray-100 space-y-5">
                         <!-- Header with Restaurant Open/Close Toggle and SaaS Subscription -->
-                        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 mb-6">
+                        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-gray-100">
                             <div>
                                 <h3 class="font-bold text-xl text-gray-800">Configuración del Restaurante</h3>
-                                <p class="text-xs text-gray-400 mt-0.5">Personaliza la identidad visual, datos comerciales y canales de atención de tu negocio</p>
+                                <p class="text-xs text-gray-400 mt-0.5">Personaliza la identidad visual, datos comerciales, horarios, pagos y mantenimiento del sistema</p>
                             </div>
                             <div class="flex flex-wrap items-center gap-3 self-start lg:self-auto">
                                 <!-- Suscripción Activa (SaaS Central) -->
@@ -1369,602 +1375,611 @@
                             </div>
                         </div>
 
-                        <form id="config-form" class="space-y-8">
+                        <!-- Pestañas de Organización -->
+                        <div class="bg-gray-50/80 p-1.5 rounded-2xl border border-gray-200/70 flex flex-wrap gap-1.5" role="tablist" aria-label="Secciones de configuración">
+                            <button type="button" data-config-tab="business"
+                                class="config-tab-btn btn-system-primary px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shadow-xs">
+                                <i class="fas fa-store text-xs"></i>
+                                <span>Negocio y Horarios</span>
+                            </button>
+                            <button type="button" data-config-tab="branding"
+                                class="config-tab-btn text-gray-600 hover:bg-white px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer">
+                                <i class="fas fa-palette text-xs"></i>
+                                <span>Apariencia y Marca</span>
+                            </button>
+                            <button type="button" data-config-tab="operations"
+                                class="config-tab-btn text-gray-600 hover:bg-white px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer">
+                                <i class="fas fa-cash-register text-xs"></i>
+                                <span>Pagos, Caja y Domicilios</span>
+                            </button>
+                            <button type="button" data-config-tab="system"
+                                class="config-tab-btn text-gray-600 hover:bg-white px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer">
+                                <i class="fas fa-sliders-h text-xs"></i>
+                                <span>Mantenimiento y Auditoría</span>
+                            </button>
+                        </div>
 
-                            <!-- 1. IDENTIDAD VISUAL Y PERSONALIZACIÓN DE TEMAS (Full Width Section) -->
-                            <div class="mb-3 bg-gray-50/70 p-5 sm:p-6 rounded-2xl border border-gray-200/70 shadow-xs space-y-5">
-                                <div class="flex items-center mb-2 justify-between">
-                                    <div class="flex items-center gap-2.5">
-                                        <span class="w-8 h-8 rounded-lg bg-[var(--system-primary)] flex items-center justify-center text-[var(--system-secondary)] shadow-sm">
-                                            <i class="fas fa-palette text-sm"></i>
-                                        </span>
-                                        <div>
-                                            <h4 class="font-bold text-gray-800 text-sm">Identidad Visual & Apariencia</h4>
-                                            <p class="text-[11px] text-gray-500">Logo, banner y paleta de colores para todo el sistema</p>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <!-- 4 Balanced Cards Grid (Logo, Banner, Color Primario, Color Aside) -->
-                                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                                    <!-- Card 1: Logo -->
-                                    <div class="bg-white p-4 rounded-xl border border-gray-200/70 shadow-2xs flex items-center gap-4">
-                                        <div class="w-16 h-16 rounded-full bg-gray-50 border border-gray-200 overflow-hidden flex items-center justify-center relative group shrink-0 shadow-inner">
-                                            <img id="conf-logo-preview" src="" alt="Vista previa del logo" class="w-full h-full object-cover hidden">
-                                            <i id="conf-logo-placeholder" class="fas fa-store text-2xl text-gray-300"></i>
-                                            <div class="absolute inset-0 bg-black/50 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer" onclick="document.getElementById('conf-logo').click()">
-                                                <i class="fas fa-camera text-white text-xs"></i>
-                                            </div>
-                                        </div>
-                                        <div class="flex-1 min-w-0">
-                                            <h5 class="font-bold text-gray-700 text-xs">Logo del Restaurante</h5>
-                                            <p class="text-[10px] text-gray-400 mb-2">500x500px, PNG o JPG</p>
-                                            <input type="file" id="conf-logo" accept="image/*" class="hidden">
-                                            <button type="button" onclick="document.getElementById('conf-logo').click()"
-                                                class="text-xs bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg font-medium transition-colors">
-                                                Cambiar Logo
-                                            </button>
-                                        </div>
-                                    </div>
-
-                                    <!-- Card 2: Banner Principal -->
-                                    <div class="bg-white p-4 rounded-xl border border-gray-200/70 shadow-2xs flex items-center gap-4">
-                                        <div class="w-16 h-16 bg-gray-100 rounded-xl border border-gray-200 overflow-hidden flex items-center justify-center relative shrink-0 shadow-inner">
-                                            <img id="conf-banner-preview" src="" alt="Vista previa del banner" class="w-full h-full object-cover hidden">
-                                            <i id="conf-banner-placeholder" class="fas fa-image text-gray-400 text-xl"></i>
-                                        </div>
-                                        <div class="flex-1 min-w-0">
-                                            <h5 class="font-bold text-gray-700 text-xs">Banner Principal</h5>
-                                            <p class="text-[10px] text-gray-400 mb-2">Fondo de bienvenida</p>
-                                            <input type="file" id="conf-banner" accept="image/*" class="hidden">
-                                            <div class="flex items-center gap-2">
-                                                <button type="button" onclick="document.getElementById('conf-banner').click()"
-                                                    class="text-xs bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg font-medium transition-colors whitespace-nowrap">
-                                                    Subir Banner
-                                                </button>
-                                                <button type="button" id="btn-delete-banner" onclick="removeBanner()"
-                                                    class="text-xs bg-red-50 hover:bg-red-100 text-red-600 px-2.5 py-1.5 rounded-lg font-medium transition-colors whitespace-nowrap hidden">
-                                                    Eliminar
-                                                </button>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    <!-- Card 3: Color de Marca (Acento) -->
-                                    <div class="bg-white p-4 rounded-xl border border-gray-200/70 shadow-2xs flex flex-col justify-between gap-3">
-                                        <div class="flex items-center justify-between gap-2">
-                                            <div class="flex items-center gap-3 min-w-0">
-                                                <div class="relative w-10 h-10 rounded-xl border border-gray-200 flex items-center justify-center overflow-hidden shrink-0 shadow-inner group">
-                                                    <input type="color" id="conf-primary-color" value="#f59e0b"
-                                                        class="absolute -inset-2 w-14 h-14 cursor-pointer border-0 p-0 bg-transparent" title="Seleccionar color personalizado">
-                                                </div>
-                                                <div class="min-w-0">
-                                                    <h5 class="font-bold text-gray-800 text-xs truncate">Color de Marca</h5>
-                                                    <p class="text-[10px] text-gray-400 leading-tight truncate">Acentos y botones</p>
-                                                </div>
-                                            </div>
-                                            <!-- Live Preview Pill -->
-                                            <span id="brand-color-preview-btn" class="px-2.5 py-1 rounded-lg text-[11px] font-bold shadow-2xs transition-all flex items-center gap-1 shrink-0"
-                                                style="background-color: var(--system-primary); color: var(--system-primary-contrast-text); border: var(--system-primary-border);">
-                                                <i class="fas fa-check text-[9px]"></i> Activo
+                        <form id="config-form" class="space-y-6">
+                            <!-- PESTAÑA 1: NEGOCIO, HORARIOS Y REDES -->
+                            <div data-config-pane="business" class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                                <!-- Columna Izquierda: Información General + Redes -->
+                                <div class="lg:col-span-5 space-y-5">
+                                    <div class="bg-gray-50/70 p-5 rounded-2xl border border-gray-200/70 shadow-2xs space-y-4">
+                                        <h4 class="font-bold text-gray-800 text-sm flex items-center gap-2 pb-2.5 border-b border-gray-200/70">
+                                            <span class="w-7 h-7 rounded-lg bg-[var(--system-primary)]/15 text-[var(--system-primary)] flex items-center justify-center">
+                                                <i class="fas fa-store text-xs"></i>
                                             </span>
-                                        </div>
-
-                                        <!-- Paleta rápida de colores gastronómicos recomendados -->
-                                        <div class="flex items-center justify-between gap-1 pt-2 border-t border-gray-100">
-                                            <button type="button" data-brand-color="#f59e0b" onclick="selectBrandColor('#f59e0b')" title="Ámbar Dorado" class="brand-palette-dot w-5 h-5 rounded-full border border-gray-300 shadow-2xs transition-transform hover:scale-110 cursor-pointer shrink-0" style="background-color: #f59e0b;"></button>
-                                            <button type="button" data-brand-color="#ea580c" onclick="selectBrandColor('#ea580c')" title="Naranja Fuego" class="brand-palette-dot w-5 h-5 rounded-full border border-gray-300 shadow-2xs transition-transform hover:scale-110 cursor-pointer shrink-0" style="background-color: #ea580c;"></button>
-                                            <button type="button" data-brand-color="#dc2626" onclick="selectBrandColor('#dc2626')" title="Rojo Carmesí" class="brand-palette-dot w-5 h-5 rounded-full border border-gray-300 shadow-2xs transition-transform hover:scale-110 cursor-pointer shrink-0" style="background-color: #dc2626;"></button>
-                                            <button type="button" data-brand-color="#059669" onclick="selectBrandColor('#059669')" title="Verde Esmeralda" class="brand-palette-dot w-5 h-5 rounded-full border border-gray-300 shadow-2xs transition-transform hover:scale-110 cursor-pointer shrink-0" style="background-color: #059669;"></button>
-                                            <button type="button" data-brand-color="#0284c7" onclick="selectBrandColor('#0284c7')" title="Azul Océano" class="brand-palette-dot w-5 h-5 rounded-full border border-gray-300 shadow-2xs transition-transform hover:scale-110 cursor-pointer shrink-0" style="background-color: #0284c7;"></button>
-                                            <button type="button" data-brand-color="#7c3aed" onclick="selectBrandColor('#7c3aed')" title="Púrpura Real" class="brand-palette-dot w-5 h-5 rounded-full border border-gray-300 shadow-2xs transition-transform hover:scale-110 cursor-pointer shrink-0" style="background-color: #7c3aed;"></button>
-                                            <button type="button" data-brand-color="#78350f" onclick="selectBrandColor('#78350f')" title="Café Espresso" class="brand-palette-dot w-5 h-5 rounded-full border border-gray-300 shadow-2xs transition-transform hover:scale-110 cursor-pointer shrink-0" style="background-color: #78350f;"></button>
-                                            <button type="button" data-brand-color="#334155" onclick="selectBrandColor('#334155')" title="Grafito Carbón" class="brand-palette-dot w-5 h-5 rounded-full border border-gray-300 shadow-2xs transition-transform hover:scale-110 cursor-pointer shrink-0" style="background-color: #334155;"></button>
-                                        </div>
-                                    </div>
-
-                                    <!-- Card 4: Menú Lateral (Aside) -->
-                                    <div class="bg-white p-4 rounded-xl border border-gray-200/70 shadow-2xs flex flex-col justify-between gap-3">
-                                        <div class="flex items-center justify-between gap-2">
-                                            <div class="flex items-center gap-3 min-w-0">
-                                                <div class="relative w-10 h-10 rounded-xl border border-gray-200 flex items-center justify-center overflow-hidden shrink-0 shadow-inner group">
-                                                    <input type="color" id="conf-sidebar-color" value="#0b1329"
-                                                        class="absolute -inset-2 w-14 h-14 cursor-pointer border-0 p-0 bg-transparent" title="Seleccionar color personalizado del menú">
-                                                </div>
-                                                <div class="min-w-0">
-                                                    <h5 class="font-bold text-gray-800 text-xs truncate">Menú Lateral (Aside)</h5>
-                                                    <p class="text-[10px] text-gray-400 leading-tight truncate">Estilo de navegación</p>
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        <!-- Modos de navegación: Oscuro / Claro / Marca -->
-                                        <div class="flex items-center bg-gray-100 p-0.5 rounded-lg border border-gray-200 text-xs gap-1">
-                                            <button type="button" id="btn-aside-mode-dark" onclick="setSidebarStyleMode('dark')"
-                                                class="flex-1 py-1 px-1.5 rounded-md text-[11px] font-bold transition-all flex items-center justify-center gap-1 hover:bg-white text-gray-700">
-                                                <i class="fas fa-moon text-[10px] text-indigo-600"></i> Oscuro
-                                            </button>
-                                            <button type="button" id="btn-aside-mode-light" onclick="setSidebarStyleMode('light')"
-                                                class="flex-1 py-1 px-1.5 rounded-md text-[11px] font-bold transition-all flex items-center justify-center gap-1 hover:bg-white text-gray-700">
-                                                <i class="fas fa-sun text-[10px] text-amber-500"></i> Claro
-                                            </button>
-                                            <button type="button" id="btn-aside-mode-brand" onclick="setSidebarStyleMode('brand')"
-                                                class="flex-1 py-1 px-1.5 rounded-md text-[11px] font-bold transition-all flex items-center justify-center gap-1 hover:bg-white text-gray-700">
-                                                <i class="fas fa-wand-magic-sparkles text-[10px] text-purple-500"></i> Marca
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- 2 Columns Grid: Negocio vs Canales y Horarios -->
-                            <div class="grid grid-cols-1 lg:grid-cols-2 mt-5 mb-4 gap-6 lg:gap-8">
-                                <!-- Columna Izquierda: Información del Negocio y Datos Bancarios -->
-                                <div class="space-y-6">
-                                    <!-- Información del Restaurante -->
-                                    <div class="bg-white p-5 rounded-2xl border border-gray-100 shadow-2xs space-y-4">
-                                        <h4 class="font-bold text-gray-800 text-sm flex items-center gap-2 pb-2 border-b border-gray-100">
-                                            <i class="fas fa-store text-gray-400 text-xs"></i>
                                             Información General del Negocio
                                         </h4>
-                                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                             <div>
                                                 <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">Nombre del Restaurante</label>
                                                 <input type="text" id="conf-name" required
-                                                    class="w-full p-2.5 border border-gray-200 rounded-lg outline-none focus:border-blue-500 transition-colors text-xs">
+                                                    class="w-full p-2.5 bg-white border border-gray-200 rounded-lg outline-none focus:border-blue-500 transition-colors text-xs">
                                             </div>
                                             <div>
                                                 <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">Eslogan</label>
                                                 <input type="text" id="conf-slogan"
-                                                    class="w-full p-2.5 border border-gray-200 rounded-lg outline-none focus:border-blue-500 transition-colors text-xs">
+                                                    class="w-full p-2.5 bg-white border border-gray-200 rounded-lg outline-none focus:border-blue-500 transition-colors text-xs">
                                             </div>
                                         </div>
 
-                                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                             <div>
                                                 <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">Teléfono / WhatsApp</label>
                                                 <input type="text" id="conf-phone"
-                                                    class="w-full p-2.5 border border-gray-200 rounded-lg outline-none focus:border-blue-500 transition-colors text-xs">
+                                                    class="w-full p-2.5 bg-white border border-gray-200 rounded-lg outline-none focus:border-blue-500 transition-colors text-xs">
                                             </div>
                                             <div>
                                                 <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">Dirección</label>
                                                 <input type="text" id="conf-address"
-                                                    class="w-full p-2.5 border border-gray-200 rounded-lg outline-none focus:border-blue-500 transition-colors text-xs">
+                                                    class="w-full p-2.5 bg-white border border-gray-200 rounded-lg outline-none focus:border-blue-500 transition-colors text-xs">
                                             </div>
                                         </div>
 
-                                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                             <div>
                                                 <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">NIT</label>
                                                 <input type="text" id="conf-nit" placeholder="Ej: 900.123.456-7"
-                                                    class="w-full p-2.5 border border-gray-200 rounded-lg outline-none focus:border-blue-500 transition-colors text-xs">
+                                                    class="w-full p-2.5 bg-white border border-gray-200 rounded-lg outline-none focus:border-blue-500 transition-colors text-xs">
                                             </div>
                                             <div>
                                                 <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">Correo Electrónico</label>
                                                 <input type="email" id="conf-email" placeholder="Ej: contacto@mirestaurante.com"
-                                                    class="w-full p-2.5 border border-gray-200 rounded-lg outline-none focus:border-blue-500 transition-colors text-xs">
+                                                    class="w-full p-2.5 bg-white border border-gray-200 rounded-lg outline-none focus:border-blue-500 transition-colors text-xs">
                                             </div>
                                         </div>
                                     </div>
 
-                                    <!-- Bank Details (Multiple Accounts) -->
-                                    <div class="bg-white p-5 rounded-2xl border border-gray-100 shadow-2xs space-y-3">
-                                        <div class="flex items-center justify-between pb-2 border-b border-gray-100">
-                                            <div class="flex items-center gap-2">
-                                                <i class="fas fa-university text-gray-400 text-xs"></i>
-                                                <div>
-                                                    <h4 class="font-bold text-gray-800 text-sm">Cuentas Bancarias (Para Transferencias)</h4>
-                                                    <p class="text-[10px] text-gray-400">Agrega las cuentas bancarias donde los clientes puedan transferir</p>
-                                                </div>
-                                            </div>
-                                            <button type="button" id="btn-add-conf-bank" class="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-600 rounded-lg text-xs font-bold transition-colors flex items-center gap-1 cursor-pointer">
-                                                <i class="fas fa-plus text-[10px]"></i> Agregar Banco
-                                            </button>
-                                        </div>
-                                        <div id="conf-banks-container" class="space-y-3">
-                                            <!-- Dynamically rendered bank account cards -->
-                                        </div>
-                                        <!-- Hidden fallback inputs for legacy compatibility -->
-                                        <input type="hidden" id="conf-bank-name">
-                                        <input type="hidden" id="conf-bank-holder">
-                                        <input type="hidden" id="conf-bank-number">
-                                    </div>
-                                </div>
-
-                                <!-- Columna Derecha: Redes, WhatsApp & Horarios -->
-                                <div class="space-y-4">
                                     <!-- Redes Sociales -->
-                                    <div class="bg-white p-5 rounded-2xl border border-gray-100 shadow-2xs">
-                                        <button type="button" onclick="this.nextElementSibling.classList.toggle('hidden');this.querySelector('.accordion-chevron').classList.toggle('rotate-180')" class="w-full flex items-center justify-between cursor-pointer group">
-                                            <div class="flex items-center gap-2">
-                                                <i class="fas fa-share-alt text-gray-400 text-xs"></i>
-                                                <h4 class="font-bold text-gray-700 text-sm group-hover:text-blue-600 transition-colors">Redes Sociales</h4>
+                                    <div class="bg-gray-50/70 p-5 rounded-2xl border border-gray-200/70 shadow-2xs space-y-3">
+                                        <h4 class="font-bold text-gray-800 text-sm flex items-center gap-2 pb-2.5 border-b border-gray-200/70">
+                                            <span class="w-7 h-7 rounded-lg bg-pink-50 text-pink-600 flex items-center justify-center">
+                                                <i class="fas fa-share-alt text-xs"></i>
+                                            </span>
+                                            Redes Sociales
+                                        </h4>
+                                        <div class="relative">
+                                            <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                                <i class="fab fa-instagram text-pink-500"></i>
                                             </div>
-                                            <i class="fas fa-chevron-down accordion-chevron text-gray-400 text-xs transition-transform duration-200"></i>
-                                        </button>
-                                        <div class="accordion-content space-y-3 hidden pt-4 mt-2 border-t border-gray-100">
-                                            <div class="relative">
-                                                <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                                                    <i class="fab fa-instagram text-pink-500"></i>
-                                                </div>
-                                                <input type="url" id="conf-social-instagram"
-                                                    placeholder="URL de Instagram"
-                                                    class="w-full pl-8 p-2.5 border border-gray-200 rounded-lg outline-none focus:border-pink-500 transition-colors text-xs">
+                                            <input type="url" id="conf-social-instagram"
+                                                placeholder="URL de Instagram"
+                                                class="w-full pl-8 p-2.5 bg-white border border-gray-200 rounded-lg outline-none focus:border-pink-500 transition-colors text-xs">
+                                        </div>
+                                        <div class="relative">
+                                            <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                                <i class="fab fa-facebook text-blue-600"></i>
                                             </div>
-                                            <div class="relative">
-                                                <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                                                    <i class="fab fa-facebook text-blue-600"></i>
-                                                </div>
-                                                <input type="url" id="conf-social-facebook"
-                                                    placeholder="URL de Facebook"
-                                                    class="w-full pl-8 p-2.5 border border-gray-200 rounded-lg outline-none focus:border-blue-600 transition-colors text-xs">
+                                            <input type="url" id="conf-social-facebook"
+                                                placeholder="URL de Facebook"
+                                                class="w-full pl-8 p-2.5 bg-white border border-gray-200 rounded-lg outline-none focus:border-blue-600 transition-colors text-xs">
+                                        </div>
+                                        <div class="relative">
+                                            <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                                <i class="fab fa-tiktok text-gray-800"></i>
                                             </div>
-                                            <div class="relative">
-                                                <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                                                    <i class="fab fa-tiktok text-gray-800"></i>
-                                                </div>
-                                                <input type="url" id="conf-social-tiktok" placeholder="URL de TikTok"
-                                                    class="w-full pl-8 p-2.5 border border-gray-200 rounded-lg outline-none focus:border-gray-800 transition-colors text-xs">
+                                            <input type="url" id="conf-social-tiktok" placeholder="URL de TikTok"
+                                                class="w-full pl-8 p-2.5 bg-white border border-gray-200 rounded-lg outline-none focus:border-gray-800 transition-colors text-xs">
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Columna Derecha: Horario de Atención Semanal -->
+                                <div class="lg:col-span-7 bg-gray-50/70 p-5 rounded-2xl border border-gray-200/70 shadow-2xs space-y-3.5">
+                                    <div class="flex items-center justify-between pb-2.5 border-b border-gray-200/70">
+                                        <div class="flex items-center gap-2">
+                                            <span class="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
+                                                <i class="fas fa-clock text-xs"></i>
+                                            </span>
+                                            <div>
+                                                <h4 class="font-bold text-gray-800 text-sm">Horario de Atención Semanal</h4>
+                                                <p class="text-[10px] text-gray-400">También usado por el menú público y el Asistente IA de WhatsApp</p>
                                             </div>
                                         </div>
                                     </div>
-
-                                    <!-- Mensajes WhatsApp -->
-                                    <div class="bg-white p-5 rounded-2xl border border-gray-100 shadow-2xs">
-                                        <button type="button" onclick="this.nextElementSibling.classList.toggle('hidden');this.querySelector('.accordion-chevron').classList.toggle('rotate-180')" class="w-full flex items-center justify-between cursor-pointer group">
-                                            <div class="flex items-center gap-2">
-                                                <i class="fab fa-whatsapp text-green-500 text-sm"></i>
-                                                <h4 class="font-bold text-gray-700 text-sm group-hover:text-blue-600 transition-colors">Mensajes de WhatsApp</h4>
+                                    <div class="space-y-2.5" id="conf-hours-container">
+                                        <!-- Lunes -->
+                                        <div class="flex flex-wrap sm:flex-nowrap items-center justify-between bg-white rounded-xl border py-2 px-3.5 border-gray-200/70 shadow-2xs gap-2.5">
+                                            <div class="flex items-center justify-between w-full sm:w-auto gap-3">
+                                                <span class="w-24 font-bold text-gray-700 text-xs sm:text-sm">Lunes</span>
+                                                <label class="relative inline-flex items-center cursor-pointer">
+                                                    <input type="checkbox" id="conf-hours-mon-active" class="sr-only peer" checked>
+                                                    <div class="relative w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
+                                                </label>
                                             </div>
-                                            <i class="fas fa-chevron-down accordion-chevron text-gray-400 text-xs transition-transform duration-200"></i>
-                                        </button>
-                                        <div class="accordion-content space-y-3 hidden pt-4 mt-2 border-t border-gray-100">
-                                            <p class="text-[10px] text-gray-400 mb-2">Personaliza las plantillas automáticas enviadas a los clientes según el estado del pedido.</p>
-                                            <!-- Recibido -->
-                                            <div>
-                                                <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">Recibido</label>
-                                                <textarea id="conf-wa-recibido" rows="2" class="w-full p-2 border border-gray-200 rounded-lg outline-none focus:border-green-500 transition-colors text-xs resize-none" placeholder="Mensaje para estado Recibido"></textarea>
-                                            </div>
-                                            <!-- En preparación -->
-                                            <div>
-                                                <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">En preparación</label>
-                                                <textarea id="conf-wa-preparacion" rows="2" class="w-full p-2 border border-gray-200 rounded-lg outline-none focus:border-green-500 transition-colors text-xs resize-none" placeholder="Mensaje para estado En preparación"></textarea>
-                                            </div>
-                                            <!-- Terminado - Recoger -->
-                                            <div>
-                                                <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">Terminado (Para recoger)</label>
-                                                <textarea id="conf-wa-terminado-recoger" rows="2" class="w-full p-2 border border-gray-200 rounded-lg outline-none focus:border-green-500 transition-colors text-xs resize-none" placeholder="Mensaje para estado Terminado - Cliente recoge"></textarea>
-                                            </div>
-                                            <!-- Terminado - Domicilio -->
-                                            <div>
-                                                <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">Terminado (A domicilio)</label>
-                                                <textarea id="conf-wa-terminado-domicilio" rows="2" class="w-full p-2 border border-gray-200 rounded-lg outline-none focus:border-green-500 transition-colors text-xs resize-none" placeholder="Mensaje para estado Terminado - Delivery"></textarea>
-                                            </div>
-                                            <!-- En reparto -->
-                                            <div>
-                                                <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">En reparto</label>
-                                                <textarea id="conf-wa-reparto" rows="2" class="w-full p-2 border border-gray-200 rounded-lg outline-none focus:border-green-500 transition-colors text-xs resize-none" placeholder="Mensaje para estado En reparto"></textarea>
-                                            </div>
-                                            <!-- Entregado -->
-                                            <div>
-                                                <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">Entregado</label>
-                                                <textarea id="conf-wa-entregado" rows="2" class="w-full p-2 border border-gray-200 rounded-lg outline-none focus:border-green-500 transition-colors text-xs resize-none" placeholder="Mensaje para estado Entregado"></textarea>
-                                            </div>
-                                            <!-- Anulado -->
-                                            <div>
-                                                <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">Anulado</label>
-                                                <textarea id="conf-wa-anulado" rows="2" class="w-full p-2 border border-gray-200 rounded-lg outline-none focus:border-green-500 transition-colors text-xs resize-none" placeholder="Mensaje para estado Anulado"></textarea>
+                                            <div class="flex items-center justify-between w-full sm:w-auto gap-2">
+                                                <input type="time" id="conf-hours-mon-open" class="py-1.5 px-2.5 border border-gray-200 rounded-lg outline-none text-xs font-semibold text-center w-32 sm:w-36 bg-gray-50/70 focus:bg-white focus:border-[var(--system-primary)] transition-all">
+                                                <span class="text-xs text-gray-400 font-bold">a</span>
+                                                <input type="time" id="conf-hours-mon-close" class="py-1.5 px-2.5 border border-gray-200 rounded-lg outline-none text-xs font-semibold text-center w-32 sm:w-36 bg-gray-50/70 focus:bg-white focus:border-[var(--system-primary)] transition-all">
                                             </div>
                                         </div>
-                                    </div>
-
-                                    <!-- Horario de Atención -->
-                                    <div class="bg-white p-5 rounded-2xl border border-gray-100 shadow-2xs">
-                                        <button type="button" onclick="this.nextElementSibling.classList.toggle('hidden');this.querySelector('.accordion-chevron').classList.toggle('rotate-180')" class="w-full flex items-center justify-between cursor-pointer group">
-                                            <div class="flex items-center gap-2">
-                                                <i class="fas fa-clock text-gray-400 text-xs"></i>
-                                                <h4 class="font-bold text-gray-700 text-sm group-hover:text-blue-600 transition-colors">Horario de Atención Semanal</h4>
+                                        <!-- Martes -->
+                                        <div class="flex flex-wrap sm:flex-nowrap items-center justify-between bg-white rounded-xl border py-2 px-3.5 border-gray-200/70 shadow-2xs gap-2.5">
+                                            <div class="flex items-center justify-between w-full sm:w-auto gap-3">
+                                                <span class="w-24 font-bold text-gray-700 text-xs sm:text-sm">Martes</span>
+                                                <label class="relative inline-flex items-center cursor-pointer">
+                                                    <input type="checkbox" id="conf-hours-tue-active" class="sr-only peer" checked>
+                                                    <div class="relative w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
+                                                </label>
                                             </div>
-                                            <i class="fas fa-chevron-down accordion-chevron text-gray-400 text-xs transition-transform duration-200"></i>
-                                        </button>
-                                        <div class="accordion-content space-y-3.5 sm:space-y-4 hidden pt-4 mt-2 border-t border-gray-100" id="conf-hours-container">
-                                            <!-- Lunes -->
-                                            <div class="flex flex-wrap sm:flex-nowrap items-center justify-between bg-gray-50/90 rounded-2xl border py-2.5 px-4 border-gray-100 shadow-2xs gap-3 sm:gap-4">
-                                                <div class="flex items-center justify-between w-full sm:w-auto gap-3">
-                                                    <span class="w-24 font-bold text-gray-700 text-xs sm:text-sm">Lunes</span>
-                                                    <label class="relative inline-flex items-center cursor-pointer">
-                                                        <input type="checkbox" id="conf-hours-mon-active" class="sr-only peer" checked>
-                                                        <div class="relative w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
-                                                    </label>
-                                                </div>
-                                                <div class="flex items-center justify-between w-full sm:w-auto gap-2">
-                                                    <input type="time" id="conf-hours-mon-open" class="py-2 px-3 border border-gray-200 rounded-xl outline-none text-xs sm:text-sm font-semibold text-center w-36 sm:w-40 bg-white shadow-2xs focus:border-[var(--system-primary)] transition-all">
-                                                    <span class="text-xs text-gray-400 font-bold px-1">a</span>
-                                                    <input type="time" id="conf-hours-mon-close" class="py-2 px-3 border border-gray-200 rounded-xl outline-none text-xs sm:text-sm font-semibold text-center w-36 sm:w-40 bg-white shadow-2xs focus:border-[var(--system-primary)] transition-all">
-                                                </div>
+                                            <div class="flex items-center justify-between w-full sm:w-auto gap-2">
+                                                <input type="time" id="conf-hours-tue-open" class="py-1.5 px-2.5 border border-gray-200 rounded-lg outline-none text-xs font-semibold text-center w-32 sm:w-36 bg-gray-50/70 focus:bg-white focus:border-[var(--system-primary)] transition-all">
+                                                <span class="text-xs text-gray-400 font-bold">a</span>
+                                                <input type="time" id="conf-hours-tue-close" class="py-1.5 px-2.5 border border-gray-200 rounded-lg outline-none text-xs font-semibold text-center w-32 sm:w-36 bg-gray-50/70 focus:bg-white focus:border-[var(--system-primary)] transition-all">
                                             </div>
-                                            <!-- Martes -->
-                                            <div class="flex flex-wrap sm:flex-nowrap items-center justify-between bg-gray-50/90 rounded-2xl border py-2.5 px-4 border-gray-100 shadow-2xs gap-3 sm:gap-4">
-                                                <div class="flex items-center justify-between w-full sm:w-auto gap-3">
-                                                    <span class="w-24 font-bold text-gray-700 text-xs sm:text-sm">Martes</span>
-                                                    <label class="relative inline-flex items-center cursor-pointer">
-                                                        <input type="checkbox" id="conf-hours-tue-active" class="sr-only peer" checked>
-                                                        <div class="relative w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
-                                                    </label>
-                                                </div>
-                                                <div class="flex items-center justify-between w-full sm:w-auto gap-2">
-                                                    <input type="time" id="conf-hours-tue-open" class="py-2 px-3 border border-gray-200 rounded-xl outline-none text-xs sm:text-sm font-semibold text-center w-36 sm:w-40 bg-white shadow-2xs focus:border-[var(--system-primary)] transition-all">
-                                                    <span class="text-xs text-gray-400 font-bold px-1">a</span>
-                                                    <input type="time" id="conf-hours-tue-close" class="py-2 px-3 border border-gray-200 rounded-xl outline-none text-xs sm:text-sm font-semibold text-center w-36 sm:w-40 bg-white shadow-2xs focus:border-[var(--system-primary)] transition-all">
-                                                </div>
+                                        </div>
+                                        <!-- Miércoles -->
+                                        <div class="flex flex-wrap sm:flex-nowrap items-center justify-between bg-white rounded-xl border py-2 px-3.5 border-gray-200/70 shadow-2xs gap-2.5">
+                                            <div class="flex items-center justify-between w-full sm:w-auto gap-3">
+                                                <span class="w-24 font-bold text-gray-700 text-xs sm:text-sm">Miércoles</span>
+                                                <label class="relative inline-flex items-center cursor-pointer">
+                                                    <input type="checkbox" id="conf-hours-wed-active" class="sr-only peer" checked>
+                                                    <div class="relative w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
+                                                </label>
                                             </div>
-                                            <!-- Miércoles -->
-                                            <div class="flex flex-wrap sm:flex-nowrap items-center justify-between bg-gray-50/90 rounded-2xl border py-2.5 px-4 border-gray-100 shadow-2xs gap-3 sm:gap-4">
-                                                <div class="flex items-center justify-between w-full sm:w-auto gap-3">
-                                                    <span class="w-24 font-bold text-gray-700 text-xs sm:text-sm">Miércoles</span>
-                                                    <label class="relative inline-flex items-center cursor-pointer">
-                                                        <input type="checkbox" id="conf-hours-wed-active" class="sr-only peer" checked>
-                                                        <div class="relative w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
-                                                    </label>
-                                                </div>
-                                                <div class="flex items-center justify-between w-full sm:w-auto gap-2">
-                                                    <input type="time" id="conf-hours-wed-open" class="py-2 px-3 border border-gray-200 rounded-xl outline-none text-xs sm:text-sm font-semibold text-center w-36 sm:w-40 bg-white shadow-2xs focus:border-[var(--system-primary)] transition-all">
-                                                    <span class="text-xs text-gray-400 font-bold px-1">a</span>
-                                                    <input type="time" id="conf-hours-wed-close" class="py-2 px-3 border border-gray-200 rounded-xl outline-none text-xs sm:text-sm font-semibold text-center w-36 sm:w-40 bg-white shadow-2xs focus:border-[var(--system-primary)] transition-all">
-                                                </div>
+                                            <div class="flex items-center justify-between w-full sm:w-auto gap-2">
+                                                <input type="time" id="conf-hours-wed-open" class="py-1.5 px-2.5 border border-gray-200 rounded-lg outline-none text-xs font-semibold text-center w-32 sm:w-36 bg-gray-50/70 focus:bg-white focus:border-[var(--system-primary)] transition-all">
+                                                <span class="text-xs text-gray-400 font-bold">a</span>
+                                                <input type="time" id="conf-hours-wed-close" class="py-1.5 px-2.5 border border-gray-200 rounded-lg outline-none text-xs font-semibold text-center w-32 sm:w-36 bg-gray-50/70 focus:bg-white focus:border-[var(--system-primary)] transition-all">
                                             </div>
-                                            <!-- Jueves -->
-                                            <div class="flex flex-wrap sm:flex-nowrap items-center justify-between bg-gray-50/90 rounded-2xl border py-2.5 px-4 border-gray-100 shadow-2xs gap-3 sm:gap-4">
-                                                <div class="flex items-center justify-between w-full sm:w-auto gap-3">
-                                                    <span class="w-24 font-bold text-gray-700 text-xs sm:text-sm">Jueves</span>
-                                                    <label class="relative inline-flex items-center cursor-pointer">
-                                                        <input type="checkbox" id="conf-hours-thu-active" class="sr-only peer" checked>
-                                                        <div class="relative w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
-                                                    </label>
-                                                </div>
-                                                <div class="flex items-center justify-between w-full sm:w-auto gap-2">
-                                                    <input type="time" id="conf-hours-thu-open" class="py-2 px-3 border border-gray-200 rounded-xl outline-none text-xs sm:text-sm font-semibold text-center w-36 sm:w-40 bg-white shadow-2xs focus:border-[var(--system-primary)] transition-all">
-                                                    <span class="text-xs text-gray-400 font-bold px-1">a</span>
-                                                    <input type="time" id="conf-hours-thu-close" class="py-2 px-3 border border-gray-200 rounded-xl outline-none text-xs sm:text-sm font-semibold text-center w-36 sm:w-40 bg-white shadow-2xs focus:border-[var(--system-primary)] transition-all">
-                                                </div>
+                                        </div>
+                                        <!-- Jueves -->
+                                        <div class="flex flex-wrap sm:flex-nowrap items-center justify-between bg-white rounded-xl border py-2 px-3.5 border-gray-200/70 shadow-2xs gap-2.5">
+                                            <div class="flex items-center justify-between w-full sm:w-auto gap-3">
+                                                <span class="w-24 font-bold text-gray-700 text-xs sm:text-sm">Jueves</span>
+                                                <label class="relative inline-flex items-center cursor-pointer">
+                                                    <input type="checkbox" id="conf-hours-thu-active" class="sr-only peer" checked>
+                                                    <div class="relative w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
+                                                </label>
                                             </div>
-                                            <!-- Viernes -->
-                                            <div class="flex flex-wrap sm:flex-nowrap items-center justify-between bg-gray-50/90 rounded-2xl border py-2.5 px-4 border-gray-100 shadow-2xs gap-3 sm:gap-4">
-                                                <div class="flex items-center justify-between w-full sm:w-auto gap-3">
-                                                    <span class="w-24 font-bold text-gray-700 text-xs sm:text-sm">Viernes</span>
-                                                    <label class="relative inline-flex items-center cursor-pointer">
-                                                        <input type="checkbox" id="conf-hours-fri-active" class="sr-only peer" checked>
-                                                        <div class="relative w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
-                                                    </label>
-                                                </div>
-                                                <div class="flex items-center justify-between w-full sm:w-auto gap-2">
-                                                    <input type="time" id="conf-hours-fri-open" class="py-2 px-3 border border-gray-200 rounded-xl outline-none text-xs sm:text-sm font-semibold text-center w-36 sm:w-40 bg-white shadow-2xs focus:border-[var(--system-primary)] transition-all">
-                                                    <span class="text-xs text-gray-400 font-bold px-1">a</span>
-                                                    <input type="time" id="conf-hours-fri-close" class="py-2 px-3 border border-gray-200 rounded-xl outline-none text-xs sm:text-sm font-semibold text-center w-36 sm:w-40 bg-white shadow-2xs focus:border-[var(--system-primary)] transition-all">
-                                                </div>
+                                            <div class="flex items-center justify-between w-full sm:w-auto gap-2">
+                                                <input type="time" id="conf-hours-thu-open" class="py-1.5 px-2.5 border border-gray-200 rounded-lg outline-none text-xs font-semibold text-center w-32 sm:w-36 bg-gray-50/70 focus:bg-white focus:border-[var(--system-primary)] transition-all">
+                                                <span class="text-xs text-gray-400 font-bold">a</span>
+                                                <input type="time" id="conf-hours-thu-close" class="py-1.5 px-2.5 border border-gray-200 rounded-lg outline-none text-xs font-semibold text-center w-32 sm:w-36 bg-gray-50/70 focus:bg-white focus:border-[var(--system-primary)] transition-all">
                                             </div>
-                                            <!-- Sábado -->
-                                            <div class="flex flex-wrap sm:flex-nowrap items-center justify-between bg-gray-50/90 rounded-2xl border py-2.5 px-4 border-gray-100 shadow-2xs gap-3 sm:gap-4">
-                                                <div class="flex items-center justify-between w-full sm:w-auto gap-3">
-                                                    <span class="w-24 font-bold text-gray-700 text-xs sm:text-sm">Sábado</span>
-                                                    <label class="relative inline-flex items-center cursor-pointer">
-                                                        <input type="checkbox" id="conf-hours-sat-active" class="sr-only peer" checked>
-                                                        <div class="relative w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
-                                                    </label>
-                                                </div>
-                                                <div class="flex items-center justify-between w-full sm:w-auto gap-2">
-                                                    <input type="time" id="conf-hours-sat-open" class="py-2 px-3 border border-gray-200 rounded-xl outline-none text-xs sm:text-sm font-semibold text-center w-36 sm:w-40 bg-white shadow-2xs focus:border-[var(--system-primary)] transition-all">
-                                                    <span class="text-xs text-gray-400 font-bold px-1">a</span>
-                                                    <input type="time" id="conf-hours-sat-close" class="py-2 px-3 border border-gray-200 rounded-xl outline-none text-xs sm:text-sm font-semibold text-center w-36 sm:w-40 bg-white shadow-2xs focus:border-[var(--system-primary)] transition-all">
-                                                </div>
+                                        </div>
+                                        <!-- Viernes -->
+                                        <div class="flex flex-wrap sm:flex-nowrap items-center justify-between bg-white rounded-xl border py-2 px-3.5 border-gray-200/70 shadow-2xs gap-2.5">
+                                            <div class="flex items-center justify-between w-full sm:w-auto gap-3">
+                                                <span class="w-24 font-bold text-gray-700 text-xs sm:text-sm">Viernes</span>
+                                                <label class="relative inline-flex items-center cursor-pointer">
+                                                    <input type="checkbox" id="conf-hours-fri-active" class="sr-only peer" checked>
+                                                    <div class="relative w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
+                                                </label>
                                             </div>
-                                            <!-- Domingo -->
-                                            <div class="flex flex-wrap sm:flex-nowrap items-center justify-between bg-gray-50/90 rounded-2xl border py-2.5 px-4 border-gray-100 shadow-2xs gap-3 sm:gap-4">
-                                                <div class="flex items-center justify-between w-full sm:w-auto gap-3">
-                                                    <span class="w-24 font-bold text-gray-700 text-xs sm:text-sm">Domingo</span>
-                                                    <label class="relative inline-flex items-center cursor-pointer">
-                                                        <input type="checkbox" id="conf-hours-sun-active" class="sr-only peer" checked>
-                                                        <div class="relative w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
-                                                    </label>
-                                                </div>
-                                                <div class="flex items-center justify-between w-full sm:w-auto gap-2">
-                                                    <input type="time" id="conf-hours-sun-open" class="py-2 px-3 border border-gray-200 rounded-xl outline-none text-xs sm:text-sm font-semibold text-center w-36 sm:w-40 bg-white shadow-2xs focus:border-[var(--system-primary)] transition-all">
-                                                    <span class="text-xs text-gray-400 font-bold px-1">a</span>
-                                                    <input type="time" id="conf-hours-sun-close" class="py-2 px-3 border border-gray-200 rounded-xl outline-none text-xs sm:text-sm font-semibold text-center w-36 sm:w-40 bg-white shadow-2xs focus:border-[var(--system-primary)] transition-all">
-                                                </div>
+                                            <div class="flex items-center justify-between w-full sm:w-auto gap-2">
+                                                <input type="time" id="conf-hours-fri-open" class="py-1.5 px-2.5 border border-gray-200 rounded-lg outline-none text-xs font-semibold text-center w-32 sm:w-36 bg-gray-50/70 focus:bg-white focus:border-[var(--system-primary)] transition-all">
+                                                <span class="text-xs text-gray-400 font-bold">a</span>
+                                                <input type="time" id="conf-hours-fri-close" class="py-1.5 px-2.5 border border-gray-200 rounded-lg outline-none text-xs font-semibold text-center w-32 sm:w-36 bg-gray-50/70 focus:bg-white focus:border-[var(--system-primary)] transition-all">
+                                            </div>
+                                        </div>
+                                        <!-- Sábado -->
+                                        <div class="flex flex-wrap sm:flex-nowrap items-center justify-between bg-white rounded-xl border py-2 px-3.5 border-gray-200/70 shadow-2xs gap-2.5">
+                                            <div class="flex items-center justify-between w-full sm:w-auto gap-3">
+                                                <span class="w-24 font-bold text-gray-700 text-xs sm:text-sm">Sábado</span>
+                                                <label class="relative inline-flex items-center cursor-pointer">
+                                                    <input type="checkbox" id="conf-hours-sat-active" class="sr-only peer" checked>
+                                                    <div class="relative w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
+                                                </label>
+                                            </div>
+                                            <div class="flex items-center justify-between w-full sm:w-auto gap-2">
+                                                <input type="time" id="conf-hours-sat-open" class="py-1.5 px-2.5 border border-gray-200 rounded-lg outline-none text-xs font-semibold text-center w-32 sm:w-36 bg-gray-50/70 focus:bg-white focus:border-[var(--system-primary)] transition-all">
+                                                <span class="text-xs text-gray-400 font-bold">a</span>
+                                                <input type="time" id="conf-hours-sat-close" class="py-1.5 px-2.5 border border-gray-200 rounded-lg outline-none text-xs font-semibold text-center w-32 sm:w-36 bg-gray-50/70 focus:bg-white focus:border-[var(--system-primary)] transition-all">
+                                            </div>
+                                        </div>
+                                        <!-- Domingo -->
+                                        <div class="flex flex-wrap sm:flex-nowrap items-center justify-between bg-white rounded-xl border py-2 px-3.5 border-gray-200/70 shadow-2xs gap-2.5">
+                                            <div class="flex items-center justify-between w-full sm:w-auto gap-3">
+                                                <span class="w-24 font-bold text-gray-700 text-xs sm:text-sm">Domingo</span>
+                                                <label class="relative inline-flex items-center cursor-pointer">
+                                                    <input type="checkbox" id="conf-hours-sun-active" class="sr-only peer" checked>
+                                                    <div class="relative w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
+                                                </label>
+                                            </div>
+                                            <div class="flex items-center justify-between w-full sm:w-auto gap-2">
+                                                <input type="time" id="conf-hours-sun-open" class="py-1.5 px-2.5 border border-gray-200 rounded-lg outline-none text-xs font-semibold text-center w-32 sm:w-36 bg-gray-50/70 focus:bg-white focus:border-[var(--system-primary)] transition-all">
+                                                <span class="text-xs text-gray-400 font-bold">a</span>
+                                                <input type="time" id="conf-hours-sun-close" class="py-1.5 px-2.5 border border-gray-200 rounded-lg outline-none text-xs font-semibold text-center w-32 sm:w-36 bg-gray-50/70 focus:bg-white focus:border-[var(--system-primary)] transition-all">
                                             </div>
                                         </div>
                                     </div>
                                 </div>
                             </div>
 
-                            <!-- 5. PERMISOS Y SEGURIDAD OPERACIONAL (ANULACIÓN Y EDICIÓN) -->
-                            <div class="mb-3 bg-gray-50/70 p-5 sm:p-6 rounded-2xl border border-gray-200/70 shadow-xs">
-                                <div class="flex items-center gap-2.5 mb-2">
-                                    <span class="w-8 h-8 rounded-lg bg-red-100 flex items-center justify-center text-red-700 shadow-sm">
-                                        <i class="fas fa-shield-alt text-sm"></i>
-                                    </span>
-                                    <div>
-                                        <h4 class="font-bold text-gray-800 text-sm">Permisos de Caja y Operaciones</h4>
-                                        <p class="text-[11px] text-gray-500">Controla si los cajeros pueden anular o editar pedidos directamente o si requieren autorización</p>
-                                    </div>
-                                </div>
-
-                                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                    <!-- Switch Anulación -->
-                                    <div class="bg-white p-4 rounded-xl border border-gray-200/70 shadow-2xs flex items-start justify-between gap-3">
-                                        <div class="space-y-1">
-                                            <div class="flex items-center gap-2">
-                                                <i class="fas fa-trash-alt text-red-500 text-xs"></i>
-                                                <h5 class="font-bold text-gray-800 text-xs">Anular pedidos sin clave de admin</h5>
-                                            </div>
-                                            <p class="text-[10px] text-gray-400 leading-relaxed">
-                                                <strong>Activado:</strong> El cajero anula pedidos inmediatamente indicando el motivo. (Recomendado para horas pico)<br>
-                                                <strong>Desactivado:</strong> Se exigirá PIN de administrador/supervisor o solicitud remota en tiempo real.
-                                            </p>
+                            <!-- PESTAÑA 2: APARIENCIA Y MARCA -->
+                            <div data-config-pane="branding" class="hidden space-y-5">
+                                <div class="bg-gray-50/70 p-5 sm:p-6 rounded-2xl border border-gray-200/70 shadow-2xs space-y-5">
+                                    <div class="flex items-center gap-2.5 pb-2.5 border-b border-gray-200/70">
+                                        <span class="w-8 h-8 rounded-lg bg-[var(--system-primary)] flex items-center justify-center text-[var(--system-secondary)] shadow-sm">
+                                            <i class="fas fa-palette text-sm"></i>
+                                        </span>
+                                        <div>
+                                            <h4 class="font-bold text-gray-800 text-sm">Identidad Visual &amp; Apariencia</h4>
+                                            <p class="text-[11px] text-gray-500">Logo, banner y paleta de colores para el panel administrativo y carta pública</p>
                                         </div>
-                                        <label class="relative inline-flex items-center cursor-pointer shrink-0 mt-1">
-                                            <input type="checkbox" id="conf-cajero-can-cancel" class="sr-only peer" checked>
-                                            <div class="relative w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--system-primary)]"></div>
-                                        </label>
                                     </div>
 
-                                    <!-- Switch Edición -->
-                                    <div class="bg-white p-4 rounded-xl border border-gray-200/70 shadow-2xs flex items-start justify-between gap-3">
-                                        <div class="space-y-1">
-                                            <div class="flex items-center gap-2">
-                                                <i class="fas fa-edit text-blue-500 text-xs"></i>
-                                                <h5 class="font-bold text-gray-800 text-xs">Editar pedidos sin clave de admin</h5>
+                                    <!-- 4 Balanced Cards Grid -->
+                                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                                        <!-- Card 1: Logo -->
+                                        <div class="bg-white p-4 rounded-xl border border-gray-200/70 shadow-2xs flex items-center gap-4">
+                                            <div class="w-16 h-16 rounded-full bg-gray-50 border border-gray-200 overflow-hidden flex items-center justify-center relative group shrink-0 shadow-inner">
+                                                <img id="conf-logo-preview" src="" alt="Vista previa del logo" class="w-full h-full object-cover hidden">
+                                                <i id="conf-logo-placeholder" class="fas fa-store text-2xl text-gray-300"></i>
+                                                <div class="absolute inset-0 bg-black/50 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer" onclick="document.getElementById('conf-logo').click()">
+                                                    <i class="fas fa-camera text-white text-xs"></i>
+                                                </div>
                                             </div>
-                                            <p class="text-[10px] text-gray-400 leading-relaxed">
-                                                <strong>Activado:</strong> El cajero puede modificar platos, precios o notas de pedidos directamente.<br>
-                                                <strong>Desactivado:</strong> Se requerirá autorización previa de un administrador o supervisor para editar.
-                                            </p>
+                                            <div class="flex-1 min-w-0">
+                                                <h5 class="font-bold text-gray-700 text-xs">Logo del Restaurante</h5>
+                                                <p class="text-[10px] text-gray-400 mb-2">500x500px, PNG o JPG</p>
+                                                <input type="file" id="conf-logo" accept="image/*" class="hidden">
+                                                <button type="button" onclick="document.getElementById('conf-logo').click()"
+                                                    class="text-xs bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer">
+                                                    Cambiar Logo
+                                                </button>
+                                            </div>
                                         </div>
-                                        <label class="relative inline-flex items-center cursor-pointer shrink-0 mt-1">
-                                            <input type="checkbox" id="conf-cajero-can-edit" class="sr-only peer" checked>
-                                            <div class="relative w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--system-primary)]"></div>
-                                        </label>
+
+                                        <!-- Card 2: Banner Principal -->
+                                        <div class="bg-white p-4 rounded-xl border border-gray-200/70 shadow-2xs flex items-center gap-4">
+                                            <div class="w-16 h-16 bg-gray-100 rounded-xl border border-gray-200 overflow-hidden flex items-center justify-center relative shrink-0 shadow-inner">
+                                                <img id="conf-banner-preview" src="" alt="Vista previa del banner" class="w-full h-full object-cover hidden">
+                                                <i id="conf-banner-placeholder" class="fas fa-image text-gray-400 text-xl"></i>
+                                            </div>
+                                            <div class="flex-1 min-w-0">
+                                                <h5 class="font-bold text-gray-700 text-xs">Banner Principal</h5>
+                                                <p class="text-[10px] text-gray-400 mb-2">Fondo de bienvenida</p>
+                                                <input type="file" id="conf-banner" accept="image/*" class="hidden">
+                                                <div class="flex items-center gap-2">
+                                                    <button type="button" onclick="document.getElementById('conf-banner').click()"
+                                                        class="text-xs bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg font-medium transition-colors whitespace-nowrap cursor-pointer">
+                                                        Subir Banner
+                                                    </button>
+                                                    <button type="button" id="btn-delete-banner" onclick="removeBanner()"
+                                                        class="text-xs bg-red-50 hover:bg-red-100 text-red-600 px-2.5 py-1.5 rounded-lg font-medium transition-colors whitespace-nowrap hidden cursor-pointer">
+                                                        Eliminar
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <!-- Card 3: Color de Marca (Acento) -->
+                                        <div class="bg-white p-4 rounded-xl border border-gray-200/70 shadow-2xs flex flex-col justify-between gap-3">
+                                            <div class="flex items-center justify-between gap-2">
+                                                <div class="flex items-center gap-3 min-w-0">
+                                                    <div class="relative w-10 h-10 rounded-xl border border-gray-200 flex items-center justify-center overflow-hidden shrink-0 shadow-inner group">
+                                                        <input type="color" id="conf-primary-color" value="#f59e0b"
+                                                            class="absolute -inset-2 w-14 h-14 cursor-pointer border-0 p-0 bg-transparent" title="Seleccionar color personalizado">
+                                                    </div>
+                                                    <div class="min-w-0">
+                                                        <h5 class="font-bold text-gray-800 text-xs truncate">Color de Marca</h5>
+                                                        <p class="text-[10px] text-gray-400 leading-tight truncate">Acentos y botones</p>
+                                                    </div>
+                                                </div>
+                                                <span id="brand-color-preview-btn" class="px-2.5 py-1 rounded-lg text-[11px] font-bold shadow-2xs transition-all flex items-center gap-1 shrink-0"
+                                                    style="background-color: var(--system-primary); color: var(--system-primary-contrast-text); border: var(--system-primary-border);">
+                                                    <i class="fas fa-check text-[9px]"></i> Activo
+                                                </span>
+                                            </div>
+                                            <div class="flex items-center justify-between gap-1 pt-2 border-t border-gray-100">
+                                                <button type="button" data-brand-color="#f59e0b" onclick="selectBrandColor('#f59e0b')" title="Ámbar Dorado" class="brand-palette-dot w-5 h-5 rounded-full border border-gray-300 shadow-2xs transition-transform hover:scale-110 cursor-pointer shrink-0" style="background-color: #f59e0b;"></button>
+                                                <button type="button" data-brand-color="#ea580c" onclick="selectBrandColor('#ea580c')" title="Naranja Fuego" class="brand-palette-dot w-5 h-5 rounded-full border border-gray-300 shadow-2xs transition-transform hover:scale-110 cursor-pointer shrink-0" style="background-color: #ea580c;"></button>
+                                                <button type="button" data-brand-color="#dc2626" onclick="selectBrandColor('#dc2626')" title="Rojo Carmesí" class="brand-palette-dot w-5 h-5 rounded-full border border-gray-300 shadow-2xs transition-transform hover:scale-110 cursor-pointer shrink-0" style="background-color: #dc2626;"></button>
+                                                <button type="button" data-brand-color="#059669" onclick="selectBrandColor('#059669')" title="Verde Esmeralda" class="brand-palette-dot w-5 h-5 rounded-full border border-gray-300 shadow-2xs transition-transform hover:scale-110 cursor-pointer shrink-0" style="background-color: #059669;"></button>
+                                                <button type="button" data-brand-color="#0284c7" onclick="selectBrandColor('#0284c7')" title="Azul Océano" class="brand-palette-dot w-5 h-5 rounded-full border border-gray-300 shadow-2xs transition-transform hover:scale-110 cursor-pointer shrink-0" style="background-color: #0284c7;"></button>
+                                                <button type="button" data-brand-color="#7c3aed" onclick="selectBrandColor('#7c3aed')" title="Púrpura Real" class="brand-palette-dot w-5 h-5 rounded-full border border-gray-300 shadow-2xs transition-transform hover:scale-110 cursor-pointer shrink-0" style="background-color: #7c3aed;"></button>
+                                                <button type="button" data-brand-color="#78350f" onclick="selectBrandColor('#78350f')" title="Café Espresso" class="brand-palette-dot w-5 h-5 rounded-full border border-gray-300 shadow-2xs transition-transform hover:scale-110 cursor-pointer shrink-0" style="background-color: #78350f;"></button>
+                                                <button type="button" data-brand-color="#334155" onclick="selectBrandColor('#334155')" title="Grafito Carbón" class="brand-palette-dot w-5 h-5 rounded-full border border-gray-300 shadow-2xs transition-transform hover:scale-110 cursor-pointer shrink-0" style="background-color: #334155;"></button>
+                                            </div>
+                                        </div>
+
+                                        <!-- Card 4: Menú Lateral (Aside) -->
+                                        <div class="bg-white p-4 rounded-xl border border-gray-200/70 shadow-2xs flex flex-col justify-between gap-3">
+                                            <div class="flex items-center justify-between gap-2">
+                                                <div class="flex items-center gap-3 min-w-0">
+                                                    <div class="relative w-10 h-10 rounded-xl border border-gray-200 flex items-center justify-center overflow-hidden shrink-0 shadow-inner group">
+                                                        <input type="color" id="conf-sidebar-color" value="#0b1329"
+                                                            class="absolute -inset-2 w-14 h-14 cursor-pointer border-0 p-0 bg-transparent" title="Seleccionar color personalizado del menú">
+                                                    </div>
+                                                    <div class="min-w-0">
+                                                        <h5 class="font-bold text-gray-800 text-xs truncate">Menú Lateral (Aside)</h5>
+                                                        <p class="text-[10px] text-gray-400 leading-tight truncate">Estilo de navegación</p>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <div class="flex items-center bg-gray-100 p-0.5 rounded-lg border border-gray-200 text-xs gap-1">
+                                                <button type="button" id="btn-aside-mode-dark" onclick="setSidebarStyleMode('dark')"
+                                                    class="flex-1 py-1 px-1.5 rounded-md text-[11px] font-bold transition-all flex items-center justify-center gap-1 hover:bg-white text-gray-700 cursor-pointer">
+                                                    <i class="fas fa-moon text-[10px] text-indigo-600"></i> Oscuro
+                                                </button>
+                                                <button type="button" id="btn-aside-mode-light" onclick="setSidebarStyleMode('light')"
+                                                    class="flex-1 py-1 px-1.5 rounded-md text-[11px] font-bold transition-all flex items-center justify-center gap-1 hover:bg-white text-gray-700 cursor-pointer">
+                                                    <i class="fas fa-sun text-[10px] text-amber-500"></i> Claro
+                                                </button>
+                                                <button type="button" id="btn-aside-mode-brand" onclick="setSidebarStyleMode('brand')"
+                                                    class="flex-1 py-1 px-1.5 rounded-md text-[11px] font-bold transition-all flex items-center justify-center gap-1 hover:bg-white text-gray-700 cursor-pointer">
+                                                    <i class="fas fa-wand-magic-sparkles text-[10px] text-purple-500"></i> Marca
+                                                </button>
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
                             </div>
 
-                            <!-- 6. GESTIÓN Y MODELO DE RECAUDO DE DOMICILIOS -->
-                            <div class="mb-3 bg-gray-50/70 p-5 sm:p-6 rounded-2xl border border-gray-200/70 shadow-xs space-y-4">
-                                <div class="flex items-center gap-2.5">
-                                    <span class="w-8 h-8 rounded-lg bg-orange-500 flex items-center justify-center text-white shadow-sm">
-                                        <i class="fas fa-motorcycle text-sm"></i>
-                                    </span>
-                                    <div>
-                                        <h4 class="font-bold text-gray-800 text-sm">Modelo de Recaudo por Domicilios</h4>
-                                        <p class="text-[11px] text-gray-500">Define cómo se contabiliza el cobro de domicilios en el cierre de caja y reportes</p>
+                            <!-- PESTAÑA 3: PAGOS, CAJA, DOMICILIOS Y NOTIFICACIONES -->
+                            <div data-config-pane="operations" class="hidden space-y-5">
+                                <!-- Cuentas Bancarias -->
+                                <div class="bg-gray-50/70 p-5 rounded-2xl border border-gray-200/70 shadow-2xs space-y-3">
+                                    <div class="flex items-center justify-between pb-2.5 border-b border-gray-200/70">
+                                        <div class="flex items-center gap-2.5">
+                                            <span class="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                                                <i class="fas fa-university text-xs"></i>
+                                            </span>
+                                            <div>
+                                                <h4 class="font-bold text-gray-800 text-sm">Cuentas Bancarias (Para Transferencias)</h4>
+                                                <p class="text-[10px] text-gray-400">Agrega las cuentas bancarias donde los clientes puedan transferir</p>
+                                            </div>
+                                        </div>
+                                        <button type="button" id="btn-add-conf-bank" class="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-600 rounded-lg text-xs font-bold transition-colors flex items-center gap-1 cursor-pointer">
+                                            <i class="fas fa-plus text-[10px]"></i> Agregar Banco
+                                        </button>
+                                    </div>
+                                    <div id="conf-banks-container" class="space-y-3">
+                                        <!-- Dynamically rendered bank account cards -->
+                                    </div>
+                                    <input type="hidden" id="conf-bank-name">
+                                    <input type="hidden" id="conf-bank-holder">
+                                    <input type="hidden" id="conf-bank-number">
+                                </div>
+
+                                <!-- Permisos de Caja & Domicilios -->
+                                <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                                    <!-- Permisos de Caja -->
+                                    <div class="bg-gray-50/70 p-5 rounded-2xl border border-gray-200/70 shadow-2xs space-y-3">
+                                        <div class="flex items-center gap-2.5 pb-2 border-b border-gray-200/70">
+                                            <span class="w-7 h-7 rounded-lg bg-red-100 flex items-center justify-center text-red-700">
+                                                <i class="fas fa-shield-alt text-xs"></i>
+                                            </span>
+                                            <div>
+                                                <h4 class="font-bold text-gray-800 text-sm">Permisos de Caja y Operaciones</h4>
+                                                <p class="text-[10px] text-gray-500">Controla autorizaciones para cajeros al anular o editar pedidos</p>
+                                            </div>
+                                        </div>
+                                        <div class="space-y-3">
+                                            <div class="bg-white p-3.5 rounded-xl border border-gray-200/70 shadow-2xs flex items-start justify-between gap-3">
+                                                <div class="space-y-1">
+                                                    <div class="flex items-center gap-2">
+                                                        <i class="fas fa-trash-alt text-red-500 text-xs"></i>
+                                                        <h5 class="font-bold text-gray-800 text-xs">Anular pedidos sin clave de admin</h5>
+                                                    </div>
+                                                    <p class="text-[10px] text-gray-400 leading-relaxed">
+                                                        <strong>Activado:</strong> anula indicando motivo. <strong>Desactivado:</strong> exige PIN/aprobación de admin.
+                                                    </p>
+                                                </div>
+                                                <label class="relative inline-flex items-center cursor-pointer shrink-0 mt-1">
+                                                    <input type="checkbox" id="conf-cajero-can-cancel" class="sr-only peer" checked>
+                                                    <div class="relative w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--system-primary)]"></div>
+                                                </label>
+                                            </div>
+                                            <div class="bg-white p-3.5 rounded-xl border border-gray-200/70 shadow-2xs flex items-start justify-between gap-3">
+                                                <div class="space-y-1">
+                                                    <div class="flex items-center gap-2">
+                                                        <i class="fas fa-edit text-blue-500 text-xs"></i>
+                                                        <h5 class="font-bold text-gray-800 text-xs">Editar pedidos sin clave de admin</h5>
+                                                    </div>
+                                                    <p class="text-[10px] text-gray-400 leading-relaxed">
+                                                        <strong>Activado:</strong> edita platos/notas libremente. <strong>Desactivado:</strong> exige autorización.
+                                                    </p>
+                                                </div>
+                                                <label class="relative inline-flex items-center cursor-pointer shrink-0 mt-1">
+                                                    <input type="checkbox" id="conf-cajero-can-edit" class="sr-only peer" checked>
+                                                    <div class="relative w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--system-primary)]"></div>
+                                                </label>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <!-- Modelo de Recaudo por Domicilios -->
+                                    <div class="bg-gray-50/70 p-5 rounded-2xl border border-gray-200/70 shadow-2xs space-y-3">
+                                        <div class="flex items-center gap-2.5 pb-2 border-b border-gray-200/70">
+                                            <span class="w-7 h-7 rounded-lg bg-orange-500 flex items-center justify-center text-white">
+                                                <i class="fas fa-motorcycle text-xs"></i>
+                                            </span>
+                                            <div>
+                                                <h4 class="font-bold text-gray-800 text-sm">Modelo de Recaudo por Domicilios</h4>
+                                                <p class="text-[10px] text-gray-500">Define cómo se contabiliza el domicilio en el cierre de caja</p>
+                                            </div>
+                                        </div>
+                                        <div class="space-y-3">
+                                            <label class="cursor-pointer bg-white p-3.5 rounded-xl border border-gray-200/80 hover:border-orange-400 shadow-2xs transition-all flex items-start gap-3 has-[:checked]:border-orange-500 has-[:checked]:bg-orange-50/40 has-[:checked]:ring-2 has-[:checked]:ring-orange-400/30">
+                                                <input type="radio" name="conf-delivery-fee-model" value="driver" class="mt-1 text-orange-600 focus:ring-orange-500 cursor-pointer" checked>
+                                                <div class="space-y-1">
+                                                    <div class="flex items-center gap-1.5">
+                                                        <span class="font-bold text-xs text-gray-900">Domiciliarios Tercerizados / Independientes</span>
+                                                        <span class="text-[9px] bg-orange-100 text-orange-700 font-bold px-1.5 py-0.5 rounded-full border border-orange-200">Recomendado</span>
+                                                    </div>
+                                                    <p class="text-[10px] text-gray-500 leading-relaxed">
+                                                        El domicilio pertenece al repartidor. En el cierre se liquida como <strong>egreso de caja</strong> sin inflar la venta neta.
+                                                    </p>
+                                                </div>
+                                            </label>
+                                            <label class="cursor-pointer bg-white p-3.5 rounded-xl border border-gray-200/80 hover:border-blue-400 shadow-2xs transition-all flex items-start gap-3 has-[:checked]:border-blue-500 has-[:checked]:bg-blue-50/40 has-[:checked]:ring-2 has-[:checked]:ring-blue-400/30">
+                                                <input type="radio" name="conf-delivery-fee-model" value="restaurant" class="mt-1 text-blue-600 focus:ring-blue-500 cursor-pointer">
+                                                <div class="space-y-1">
+                                                    <div class="flex items-center gap-1.5">
+                                                        <span class="font-bold text-xs text-gray-900">Domiciliarios Propios / Nómina Fija</span>
+                                                        <span class="text-[9px] bg-blue-100 text-blue-700 font-bold px-1.5 py-0.5 rounded-full border border-blue-200">Operativo</span>
+                                                    </div>
+                                                    <p class="text-[10px] text-gray-500 leading-relaxed">
+                                                        El restaurante asume nómina de entrega; el recaudo del domicilio ingresa como <strong>venta neta</strong>.
+                                                    </p>
+                                                </div>
+                                            </label>
+                                        </div>
                                     </div>
                                 </div>
 
-                                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                    <!-- Opción: Domiciliarios Tercerizados -->
-                                    <label class="cursor-pointer bg-white p-4 rounded-xl border border-gray-200/80 hover:border-orange-400 shadow-2xs transition-all flex items-start gap-3.5 has-[:checked]:border-orange-500 has-[:checked]:bg-orange-50/40 has-[:checked]:ring-2 has-[:checked]:ring-orange-400/30">
-                                        <input type="radio" name="conf-delivery-fee-model" value="driver" class="mt-1 text-orange-600 focus:ring-orange-500 cursor-pointer" checked>
-                                        <div class="space-y-1">
-                                            <div class="flex items-center gap-1.5">
-                                                <span class="font-bold text-xs text-gray-900">Domiciliarios Tercerizados / Independientes</span>
-                                                <span class="text-[9px] bg-orange-100 text-orange-700 font-bold px-1.5 py-0.5 rounded-full border border-orange-200">Recomendado</span>
-                                            </div>
-                                            <p class="text-[10px] text-gray-500 leading-relaxed">
-                                                El dinero del domicilio pertenece al repartidor. En el cierre de caja se desglosa por repartidor y se liquida formalmente registrando un <strong>egreso de caja</strong>, cuadrando el dinero físico al centavo sin inflar la venta neta del restaurante.
-                                            </p>
+                                <!-- Mensajes de WhatsApp (Notificaciones Manuales por Estado) -->
+                                <div class="bg-gray-50/70 p-5 rounded-2xl border border-gray-200/70 shadow-2xs space-y-3">
+                                    <div class="flex items-center gap-2.5 pb-2 border-b border-gray-200/70">
+                                        <span class="w-7 h-7 rounded-lg bg-green-100 text-green-600 flex items-center justify-center">
+                                            <i class="fab fa-whatsapp text-sm"></i>
+                                        </span>
+                                        <div>
+                                            <h4 class="font-bold text-gray-800 text-sm">Plantillas de Mensajes WhatsApp (Envío Manual)</h4>
+                                            <p class="text-[10px] text-gray-400">Personaliza los textos prellenados al notificar por WhatsApp Web según el estado del pedido.</p>
                                         </div>
-                                    </label>
-
-                                    <!-- Opción: Domiciliarios Propios -->
-                                    <label class="cursor-pointer bg-white p-4 rounded-xl border border-gray-200/80 hover:border-blue-400 shadow-2xs transition-all flex items-start gap-3.5 has-[:checked]:border-blue-500 has-[:checked]:bg-blue-50/40 has-[:checked]:ring-2 has-[:checked]:ring-blue-400/30">
-                                        <input type="radio" name="conf-delivery-fee-model" value="restaurant" class="mt-1 text-blue-600 focus:ring-blue-500 cursor-pointer">
-                                        <div class="space-y-1">
-                                            <div class="flex items-center gap-1.5">
-                                                <span class="font-bold text-xs text-gray-900">Domiciliarios Propios / Nómina Fija</span>
-                                                <span class="text-[9px] bg-blue-100 text-blue-700 font-bold px-1.5 py-0.5 rounded-full border border-blue-200">Operativo</span>
-                                            </div>
-                                            <p class="text-[10px] text-gray-500 leading-relaxed">
-                                                El restaurante asume sueldo o costos fijos de entrega. El recaudo del domicilio ingresa como <strong>venta neta y beneficio operativo</strong> del restaurante.
-                                            </p>
+                                    </div>
+                                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                        <div>
+                                            <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">Recibido</label>
+                                            <textarea id="conf-wa-recibido" rows="2" class="w-full p-2 bg-white border border-gray-200 rounded-lg outline-none focus:border-green-500 transition-colors text-xs resize-none" placeholder="Mensaje para estado Recibido"></textarea>
                                         </div>
-                                    </label>
+                                        <div>
+                                            <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">En preparación</label>
+                                            <textarea id="conf-wa-preparacion" rows="2" class="w-full p-2 bg-white border border-gray-200 rounded-lg outline-none focus:border-green-500 transition-colors text-xs resize-none" placeholder="Mensaje para estado En preparación"></textarea>
+                                        </div>
+                                        <div>
+                                            <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">Terminado (Para recoger)</label>
+                                            <textarea id="conf-wa-terminado-recoger" rows="2" class="w-full p-2 bg-white border border-gray-200 rounded-lg outline-none focus:border-green-500 transition-colors text-xs resize-none" placeholder="Mensaje para estado Terminado - Cliente recoge"></textarea>
+                                        </div>
+                                        <div>
+                                            <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">Terminado (A domicilio)</label>
+                                            <textarea id="conf-wa-terminado-domicilio" rows="2" class="w-full p-2 bg-white border border-gray-200 rounded-lg outline-none focus:border-green-500 transition-colors text-xs resize-none" placeholder="Mensaje para estado Terminado - Delivery"></textarea>
+                                        </div>
+                                        <div>
+                                            <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">En reparto</label>
+                                            <textarea id="conf-wa-reparto" rows="2" class="w-full p-2 bg-white border border-gray-200 rounded-lg outline-none focus:border-green-500 transition-colors text-xs resize-none" placeholder="Mensaje para estado En reparto"></textarea>
+                                        </div>
+                                        <div>
+                                            <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">Entregado</label>
+                                            <textarea id="conf-wa-entregado" rows="2" class="w-full p-2 bg-white border border-gray-200 rounded-lg outline-none focus:border-green-500 transition-colors text-xs resize-none" placeholder="Mensaje para estado Entregado"></textarea>
+                                        </div>
+                                        <div class="md:col-span-2">
+                                            <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">Anulado</label>
+                                            <textarea id="conf-wa-anulado" rows="2" class="w-full p-2 bg-white border border-gray-200 rounded-lg outline-none focus:border-green-500 transition-colors text-xs resize-none" placeholder="Mensaje para estado Anulado"></textarea>
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
 
-                            <!-- Botones Inferiores -->
-                            <div class="pt-6 mt-6 border-t border-gray-100 flex flex-col items-center justify-center gap-3 w-full">
+                            <!-- Barra de Guardado del Formulario -->
+                            <div id="config-save-bar" class="pt-5 mt-2 border-t border-gray-100 flex items-center justify-center w-full">
                                 <button type="submit" id="btn-save-config"
-                                    class="btn-system-primary px-3 py-3 rounded-xl font-bold shadow-lg transition-all active:scale-95 flex items-center gap-2 text-sm">
+                                    class="btn-system-primary px-6 py-3 rounded-xl font-bold shadow-lg transition-all active:scale-95 flex items-center gap-2 text-sm cursor-pointer">
                                     <i class="fas fa-save"></i> Guardar Cambios
-                                </button>
-                                <button type="button" id="btn-reset-counters" aria-label="Reiniciar contadores"
-                                    class="text-[11px] text-gray-400 hover:text-gray-600 transition-colors flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-gray-50 font-medium">
-                                    <i class="fas fa-rotate-right text-[10px]"></i>
-                                    Restablecer contadores de pedidos
                                 </button>
                             </div>
                         </form>
-                    </div>
 
-                    <!-- Mantenimiento y Reportes del Sistema -->
-                    <div class="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
-                        <div class="flex items-center gap-3 mb-6 border-b pb-4">
-                            <div class="w-10 h-10 rounded-xl bg-[var(--system-primary)] text-[var(--system-primary-contrast-text)] flex items-center justify-center text-lg shadow-sm">
-                                <i class="fas fa-sliders-h text-[var(--system-primary-contrast-text)]"></i>
-                            </div>
-                            <div>
-                                <h3 class="font-bold text-lg text-gray-800">Mantenimiento y Reportes del Sistema</h3>
-                                <p class="text-xs text-gray-400">Consultas avanzadas, historial de pedidos y optimización de base de datos</p>
-                            </div>
-                        </div>
-
-                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <!-- Historial de Pedidos -->
-                            <div class="p-5 rounded-2xl border border-gray-100 bg-gray-50/50 flex flex-col justify-between hover:border-[var(--system-primary)]/40 transition-all group">
-                                <div class="flex items-start gap-3.5 mb-4">
-                                    <div class="w-10 h-10 rounded-xl bg-[var(--system-primary)] text-[var(--system-primary-contrast-text)] flex items-center justify-center shrink-0 text-base group-hover:scale-105 transition-transform shadow-sm">
-                                        <i class="fas fa-calendar-alt text-[var(--system-primary-contrast-text)]"></i>
+                        <!-- PESTAÑA 4: MANTENIMIENTO, AUDITORÍA Y CONTADORES -->
+                        <div data-config-pane="system" class="hidden space-y-5">
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <!-- Historial de Pedidos -->
+                                <div class="p-5 rounded-2xl border border-gray-200/70 bg-gray-50/70 flex flex-col justify-between hover:border-[var(--system-primary)]/40 transition-all group">
+                                    <div class="flex items-start gap-3.5 mb-4">
+                                        <div class="w-10 h-10 rounded-xl bg-[var(--system-primary)] text-[var(--system-primary-contrast-text)] flex items-center justify-center shrink-0 text-base group-hover:scale-105 transition-transform shadow-sm">
+                                            <i class="fas fa-calendar-alt text-[var(--system-primary-contrast-text)]"></i>
+                                        </div>
+                                        <div>
+                                            <h4 class="font-bold text-gray-800 text-sm">Historial Completo de Pedidos</h4>
+                                            <p class="text-xs text-gray-500 mt-1">Consulta y genera reportes filtrando por rango de fechas de todos los pedidos históricos del restaurante.</p>
+                                        </div>
                                     </div>
-                                    <div>
-                                        <h4 class="font-bold text-gray-800 text-sm">Historial Completo de Pedidos</h4>
-                                        <p class="text-xs text-gray-500 mt-1">Consulta y genera reportes filtrando por rango de fechas de todos los pedidos históricos del restaurante.</p>
-                                    </div>
+                                    <button type="button" id="btn-history-report" class="w-full py-2.5 px-4 rounded-xl btn-system-primary text-xs shadow-sm flex items-center justify-center gap-2 transition-all active:scale-95 cursor-pointer">
+                                        <i class="fas fa-file-invoice"></i>
+                                        <span>Abrir Historial de Pedidos</span>
+                                    </button>
                                 </div>
-                                <button type="button" id="btn-history-report" class="w-full py-2.5 px-4 rounded-xl btn-system-primary text-xs shadow-sm flex items-center justify-center gap-2 transition-all active:scale-95 cursor-pointer">
-                                    <i class="fas fa-file-invoice"></i>
-                                    <span>Abrir Historial de Pedidos</span>
-                                </button>
+
+                                <!-- Eliminación y Depuración de Registros -->
+                                <div class="p-5 rounded-2xl border border-gray-200/70 bg-gray-50/70 flex flex-col justify-between hover:border-[var(--system-primary)]/40 transition-all group">
+                                    <div class="flex items-start gap-3.5 mb-4">
+                                        <div class="w-10 h-10 rounded-xl bg-[var(--system-primary)] text-[var(--system-primary-contrast-text)] flex items-center justify-center shrink-0 text-base group-hover:scale-105 transition-transform shadow-sm">
+                                            <i class="fas fa-bolt text-[var(--system-primary-contrast-text)]"></i>
+                                        </div>
+                                        <div>
+                                            <h4 class="font-bold text-gray-800 text-sm">Eliminación y Depuración de Registros</h4>
+                                            <p class="text-xs text-gray-500 mt-1">Limpia pedidos antiguos, optimiza el tamaño de la base de datos y libera espacio del servidor.</p>
+                                        </div>
+                                    </div>
+                                    <button type="button" id="btn-open-optimization" aria-label="Optimizar base de datos" class="w-full py-2.5 px-4 rounded-xl btn-system-primary text-xs shadow-sm flex items-center justify-center gap-2 transition-all active:scale-95 cursor-pointer">
+                                        <i class="fas fa-trash-alt"></i>
+                                        <span>Eliminación y Optimización</span>
+                                    </button>
+                                </div>
+
+                                <!-- Copia de Seguridad de Base de Datos (Backup SQLite) -->
+                                <div class="p-5 rounded-2xl border border-gray-200/70 bg-gray-50/70 flex flex-col justify-between hover:border-[var(--system-primary)]/40 transition-all group">
+                                    <div class="flex items-start gap-3.5 mb-4">
+                                        <div class="w-10 h-10 rounded-xl bg-[var(--system-primary)] text-[var(--system-primary-contrast-text)] flex items-center justify-center shrink-0 text-base group-hover:scale-105 transition-transform shadow-sm">
+                                            <i class="fas fa-database text-[var(--system-primary-contrast-text)]"></i>
+                                        </div>
+                                        <div>
+                                            <h4 class="font-bold text-gray-800 text-sm">Copia de Seguridad de Datos</h4>
+                                            <p class="text-xs text-gray-500 mt-1">Descarga un respaldo instantáneo completo (.sqlite) con ventas, inventario, clientes y cierres de caja.</p>
+                                        </div>
+                                    </div>
+                                    <button type="button" id="btn-download-backup" aria-label="Descargar copia de seguridad" class="w-full py-2.5 px-4 rounded-xl btn-system-primary text-xs shadow-sm flex items-center justify-center gap-2 transition-all active:scale-95 cursor-pointer">
+                                        <i class="fas fa-download"></i>
+                                        <span>Descargar Copia de Seguridad (.sqlite)</span>
+                                    </button>
+                                </div>
+
+                                <!-- Registro de Auditoría y Trazabilidad Antifraude -->
+                                <div class="p-5 rounded-2xl border border-gray-200/70 bg-gray-50/70 flex flex-col justify-between hover:border-[var(--system-primary)]/40 transition-all group">
+                                    <div class="flex items-start gap-3.5 mb-4">
+                                        <div class="w-10 h-10 rounded-xl bg-[var(--system-primary)] text-[var(--system-primary-contrast-text)] flex items-center justify-center shrink-0 text-base group-hover:scale-105 transition-transform shadow-sm">
+                                            <i class="fas fa-shield-alt text-[var(--system-primary-contrast-text)]"></i>
+                                        </div>
+                                        <div>
+                                            <h4 class="font-bold text-gray-800 text-sm">Registro de Auditoría Antifraude</h4>
+                                            <p class="text-xs text-gray-500 mt-1">Supervisa en tiempo real quién anuló pedidos, borró registros, reinició contadores o cerró la caja.</p>
+                                        </div>
+                                    </div>
+                                    <button type="button" id="btn-open-audit-logs" aria-label="Ver registro de auditoría" class="w-full py-2.5 px-4 rounded-xl btn-system-primary text-xs shadow-sm flex items-center justify-center gap-2 transition-all active:scale-95 cursor-pointer">
+                                        <i class="fas fa-clipboard-list"></i>
+                                        <span>Ver Registro de Auditoría</span>
+                                    </button>
+                                </div>
                             </div>
 
-                            <!-- Eliminación y Depuración de Registros -->
-                            <div class="p-5 rounded-2xl border border-gray-100 bg-gray-50/50 flex flex-col justify-between hover:border-[var(--system-primary)]/40 transition-all group">
-                                <div class="flex items-start gap-3.5 mb-4">
-                                    <div class="w-10 h-10 rounded-xl bg-[var(--system-primary)] text-[var(--system-primary-contrast-text)] flex items-center justify-center shrink-0 text-base group-hover:scale-105 transition-transform shadow-sm">
-                                        <i class="fas fa-bolt text-[var(--system-primary-contrast-text)]"></i>
-                                    </div>
-                                    <div>
-                                        <h4 class="font-bold text-gray-800 text-sm">Eliminación y Depuración de Registros</h4>
-                                        <p class="text-xs text-gray-500 mt-1">Limpia pedidos antiguos, optimiza el tamaño de la base de datos y libera espacio del servidor.</p>
-                                    </div>
+                            <!-- Zona de Reinicio de Contadores -->
+                            <div class="p-4 rounded-2xl border border-dashed border-gray-300 bg-gray-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                <div>
+                                    <h4 class="font-bold text-gray-700 text-xs flex items-center gap-1.5">
+                                        <i class="fas fa-rotate-right text-gray-400"></i>
+                                        Reiniciar Numeración de Pedidos (PG / PL)
+                                    </h4>
+                                    <p class="text-[11px] text-gray-500 mt-0.5">Útil al iniciar una nueva jornada o temporada para volver los tickets consecutivos a PG1 / PL1.</p>
                                 </div>
-                                <button type="button" id="btn-open-optimization" aria-label="Optimizar base de datos" class="w-full py-2.5 px-4 rounded-xl btn-system-primary text-xs shadow-sm flex items-center justify-center gap-2 transition-all active:scale-95 cursor-pointer">
-                                    <i class="fas fa-trash-alt"></i>
-                                    <span>Eliminación y Optimización</span>
-                                </button>
-                            </div>
-
-                            <!-- Copia de Seguridad de Base de Datos (Backup SQLite) -->
-                            <div class="p-5 rounded-2xl border border-gray-100 bg-gray-50/50 flex flex-col justify-between hover:border-[var(--system-primary)]/40 transition-all group">
-                                <div class="flex items-start gap-3.5 mb-4">
-                                    <div class="w-10 h-10 rounded-xl bg-[var(--system-primary)] text-[var(--system-primary-contrast-text)] flex items-center justify-center shrink-0 text-base group-hover:scale-105 transition-transform shadow-sm">
-                                        <i class="fas fa-database text-[var(--system-primary-contrast-text)]"></i>
-                                    </div>
-                                    <div>
-                                        <h4 class="font-bold text-gray-800 text-sm">Copia de Seguridad de Datos</h4>
-                                        <p class="text-xs text-gray-500 mt-1">Descarga un respaldo instantáneo completo (.sqlite) con ventas, inventario, clientes y cierres de caja.</p>
-                                    </div>
-                                </div>
-                                <button type="button" id="btn-download-backup" aria-label="Descargar copia de seguridad" class="w-full py-2.5 px-4 rounded-xl btn-system-primary text-xs shadow-sm flex items-center justify-center gap-2 transition-all active:scale-95 cursor-pointer">
-                                    <i class="fas fa-download"></i>
-                                    <span>Descargar Copia de Seguridad (.sqlite)</span>
-                                </button>
-                            </div>
-
-                            <!-- Registro de Auditoría y Trazabilidad Antifraude -->
-                            <div class="p-5 rounded-2xl border border-gray-100 bg-gray-50/50 flex flex-col justify-between hover:border-[var(--system-primary)]/40 transition-all group">
-                                <div class="flex items-start gap-3.5 mb-4">
-                                    <div class="w-10 h-10 rounded-xl bg-[var(--system-primary)] text-[var(--system-primary-contrast-text)] flex items-center justify-center shrink-0 text-base group-hover:scale-105 transition-transform shadow-sm">
-                                        <i class="fas fa-shield-alt text-[var(--system-primary-contrast-text)]"></i>
-                                    </div>
-                                    <div>
-                                        <h4 class="font-bold text-gray-800 text-sm">Registro de Auditoría Antifraude</h4>
-                                        <p class="text-xs text-gray-500 mt-1">Supervisa en tiempo real quién anuló pedidos, borró registros, reinició contadores o cerró la caja.</p>
-                                    </div>
-                                </div>
-                                <button type="button" id="btn-open-audit-logs" aria-label="Ver registro de auditoría" class="w-full py-2.5 px-4 rounded-xl btn-system-primary text-xs shadow-sm flex items-center justify-center gap-2 transition-all active:scale-95 cursor-pointer">
-                                    <i class="fas fa-clipboard-list"></i>
-                                    <span>Ver Registro de Auditoría</span>
+                                <button type="button" id="btn-reset-counters" aria-label="Reiniciar contadores"
+                                    class="px-4 py-2 rounded-xl border border-gray-200 bg-white hover:bg-gray-100 text-gray-700 text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer shrink-0">
+                                    <i class="fas fa-rotate-right text-[11px]"></i>
+                                    Restablecer contadores de pedidos
                                 </button>
                             </div>
                         </div>
@@ -2008,6 +2023,9 @@
 
                 <!-- TAB: FLUJO DE CAJA -->
                 <div id="panel-flujocaja" class="admin-panel hidden space-y-4 fade-in"></div>
+
+                <!-- TAB: WHATSAPP & IA (CRM OFICIAL META) -->
+                <div id="panel-ai-crm" class="admin-panel hidden space-y-6 fade-in"></div>
 
                 <!-- TAB: GESTIÓN DE RESERVAS -->
                 <div id="panel-reservations" class="admin-panel hidden space-y-6 fade-in">
@@ -2076,6 +2094,9 @@
 
             </div> <!-- End of Main Content Flex -->
         </div> <!-- End of Admin View Flex -->
+
+        <!-- CRM INBOX POPOUT VIEW (Independent browser window) -->
+        <div id="crm-inbox-popout-view" class="hidden min-h-screen w-full p-3 sm:p-4 max-w-[1600px] mx-auto fade-in"></div>
     </main>
 
     <!-- USER MODAL -->
@@ -5420,6 +5441,9 @@
 
     <!-- SaaS Modal: Novedades y Anuncios (admin, 1 vez al día) -->
     <div id="modal-novedades"></div>
+
+    <!-- Master Role Switcher Modal (digidanMasterAdmin) -->
+    <div id="master-role-switcher-mount"></div>
 
     <!-- Modal Cambiar Contraseña Maestro (digidanMasterAdmin) -->
     <div id="modal-master-password" class="fixed inset-0 bg-black/60 z-[99999] hidden flex justify-center items-center p-3 sm:p-4 backdrop-blur-sm">

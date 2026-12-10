@@ -347,6 +347,27 @@ function createOrderCard(order) {
         `;
 }
 
+function resolveFlowType(order) {
+    const raw = String(order?.type || '').trim();
+    if (STATUS_FLOWS[raw]) return raw;
+    const lower = raw.toLowerCase();
+    if (lower === 'para llevar' || lower === 'para recoger' || lower === 'pickup') return 'Recoger';
+    if (!raw && (order?.address === 'Recoge en tienda' || !order?.address)) return 'Recoger';
+    return 'Domicilio';
+}
+
+function resolveFlowStatus(flowMap, status) {
+    if (!flowMap || !status) return null;
+    if (flowMap[status]) return flowMap[status];
+    const target = String(status).trim().toLowerCase();
+    for (const [k, v] of Object.entries(flowMap)) {
+        if (k.toLowerCase() === target) return v;
+    }
+    if (target === 'en cocina') return flowMap['En preparación'] || null;
+    if (target === 'en camino') return flowMap['En Reparto'] || flowMap['En ruta'] || null;
+    return null;
+}
+
 function getSliderConfig(order) {
     const status = order.status;
 
@@ -357,7 +378,8 @@ function getSliderConfig(order) {
         </div>`;
     }
 
-    const flow = STATUS_FLOWS[order.type]?.[status];
+    const flowType = resolveFlowType(order);
+    const flow = resolveFlowStatus(STATUS_FLOWS[flowType], status);
 
     if (!flow) {
         // Fallback: unknown status or status outside the flow map → passive badge

@@ -1,7 +1,8 @@
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { state } from '@/legacy/core/state.js';
 import { ApiClient } from '@/legacy/services/api-client.js';
+import { getSocket } from '@/legacy/services/order-service.js';
 import { toast, showConfirmModal } from '@/legacy/components/ui.js';
 
 const reservations = ref([]);
@@ -50,6 +51,17 @@ onMounted(() => {
     if (ApiClient.token || localStorage.getItem('pos_token')) {
         load();
     }
+    const sock = getSocket();
+    if (sock) {
+        sock.on('reservation_created', load);
+    }
+});
+
+onUnmounted(() => {
+    const sock = getSocket();
+    if (sock) {
+        sock.off('reservation_created', load);
+    }
 });
 
 watch(() => state.user, (u) => {
@@ -63,9 +75,12 @@ watch(() => state.user, (u) => {
     <div v-if="sorted.length === 0" class="text-center text-gray-400 text-xs py-6">No hay reservas registradas</div>
     <div v-for="r in sorted" :key="r.id"
         class="p-3.5 bg-white border border-gray-100 rounded-xl shadow-sm hover:shadow-md hover:border-emerald-200 transition-all relative group">
-        <div class="flex justify-between items-start mb-1 pr-7">
+        <div class="flex justify-between items-start mb-1 pr-7 gap-2">
             <h4 class="font-bold text-gray-800 text-sm leading-tight">{{ r.client_name }}</h4>
-            <span class="text-[10px] bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-full font-semibold shrink-0">{{ r.pax || '?' }} pers.</span>
+            <div class="flex items-center gap-1.5 shrink-0">
+                <span v-if="String(r.status || '').toLowerCase() === 'pendiente'" class="text-[10px] bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full font-bold">Pendiente</span>
+                <span class="text-[10px] bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-full font-semibold">{{ r.pax || '?' }} pers.</span>
+            </div>
         </div>
         <div class="text-xs text-emerald-600 flex items-center gap-1 mb-0.5"><i class="fas fa-clock text-[10px]"></i> {{ dateStr(r) }}</div>
         <div v-if="r.table_num" class="text-[10px] text-gray-500"><i class="fas fa-chair mr-1 text-gray-400"></i>Mesa {{ r.table_num }}</div>

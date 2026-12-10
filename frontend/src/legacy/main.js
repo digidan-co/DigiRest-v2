@@ -628,7 +628,42 @@ async function loadAdminUsers() {
     }
 }
 
+let _configTabsInitialized = false;
+function switchConfigTab(tabKey = 'business') {
+    const allowed = new Set(['business', 'branding', 'operations', 'system']);
+    const target = allowed.has(tabKey) ? tabKey : 'business';
+    document.querySelectorAll('#panel-config .config-tab-btn').forEach(btn => {
+        const isActive = btn.dataset.configTab === target;
+        btn.classList.toggle('btn-system-primary', isActive);
+        btn.classList.toggle('shadow-xs', isActive);
+        btn.classList.toggle('text-gray-600', !isActive);
+        btn.classList.toggle('hover:bg-white', !isActive);
+    });
+    document.querySelectorAll('#panel-config [data-config-pane]').forEach(pane => {
+        pane.classList.toggle('hidden', pane.dataset.configPane !== target);
+    });
+    const saveBar = $('config-save-bar');
+    if (saveBar) {
+        saveBar.classList.toggle('hidden', target === 'system');
+    }
+}
+
+function initConfigTabs() {
+    if (!_configTabsInitialized) {
+        _configTabsInitialized = true;
+        document.querySelectorAll('#panel-config .config-tab-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                switchConfigTab(btn.dataset.configTab || 'business');
+            });
+        });
+    }
+    const activeBtn = document.querySelector('#panel-config .config-tab-btn.btn-system-primary');
+    switchConfigTab(activeBtn?.dataset?.configTab || 'business');
+}
+window.switchConfigTab = switchConfigTab;
+
 function loadAdminConfig() {
+    initConfigTabs();
     if ($('conf-name')) $('conf-name').value = state.restaurantData.name || state.config.nombreRestaurante || "";
     if ($('conf-slogan')) $('conf-slogan').value = state.restaurantData.slogan || state.config.sloganRestaurante || "";
     if ($('conf-phone')) $('conf-phone').value = state.restaurantData.phone || "";
@@ -1058,19 +1093,26 @@ async function init() {
         };
 
         // Session
+        const initialUrlParams = new URLSearchParams(window.location.search);
+        const initialViewParam = initialUrlParams.get('view');
+        const initialTrackId = initialUrlParams.get('track');
+        const hasDedicatedInitialView = Boolean(initialTrackId) || ['crm-inbox', 'tracker', 'display'].includes(initialViewParam);
+
         const savedUser = localStorage.getItem('pos_user');
         if (savedUser) {
             state.user = JSON.parse(savedUser);
             // Authenticate socket immediately with restored session
             if (window.authenticateSocket) window.authenticateSocket();
 
-            const lastView = localStorage.getItem('pos_last_view');
-            const defaultView = getDefaultViewForRole(state.user.role);
-            switchView(lastView && lastView === defaultView ? lastView : defaultView);
+            if (!hasDedicatedInitialView) {
+                const lastView = localStorage.getItem('pos_last_view');
+                const defaultView = getDefaultViewForRole(state.user.role);
+                switchView(lastView && lastView === defaultView ? lastView : defaultView);
+            }
 
             // Proactively verify session with backend
             verifyActiveSession();
-        } else {
+        } else if (!hasDedicatedInitialView) {
             renderClientView();
         }
 
@@ -1224,6 +1266,8 @@ async function init() {
             window.switchView('tracker');
         } else if (viewParam === 'display') {
             window.switchView('display');
+        } else if (viewParam === 'crm-inbox') {
+            window.switchView('crm-inbox');
         }
 
         // --- PWA: iOS Foreground Refresh Data ---
@@ -1516,14 +1560,22 @@ window.switchView = (viewName) => {
         document.body.classList.remove('view-display');
     }
 
-    ['client-view', 'status-view', 'chef-view', 'delivery-view', 'admin-view', 'waiter-view', 'display-view'].forEach(v => {
+    ['client-view', 'status-view', 'chef-view', 'delivery-view', 'admin-view', 'waiter-view', 'display-view', 'crm-inbox-popout-view'].forEach(v => {
         const el = $(v);
         if (el) el.classList.add('hidden');
     });
     $('cart-float')?.classList.add('hidden');
     $('admin-sidebar-container')?.classList.add('hidden');
+    if (viewName === 'crm-inbox') {
+        $('main-container')?.classList.remove('pb-24');
+    } else {
+        $('main-container')?.classList.add('pb-24');
+    }
 
-    if (viewName === 'client') {
+    if (viewName === 'crm-inbox') {
+        $('crm-inbox-popout-view')?.classList.remove('hidden');
+        authenticateSocket();
+    } else if (viewName === 'client') {
         $('client-view').classList.remove('hidden');
         $('main-container').classList.remove('bg-gray-50', 'bg-white');
         // Vue ClientView owns the menu rendering (categories, featured, grid).
@@ -1632,7 +1684,7 @@ window.switchView = (viewName) => {
         updateReturnToPanelButton();
     }
 
-    if (state.user) localStorage.setItem('pos_last_view', viewName);
+    if (state.user && viewName !== 'crm-inbox') localStorage.setItem('pos_last_view', viewName);
     updateOnlineIndicator();
 
     // Update URL for sharing/navigating
@@ -1945,6 +1997,9 @@ window.handleLogoutUser = () => {
             // Call backend to blacklist token, then clear local session
             await logoutUser();
             state.user = null;
+            if (typeof sessionStorage !== 'undefined') {
+                sessionStorage.removeItem('digirest_master_preview_role');
+            }
 
             // Cleanup Admin Sidebar
             document.getElementById('admin-sidebar-container')?.remove();

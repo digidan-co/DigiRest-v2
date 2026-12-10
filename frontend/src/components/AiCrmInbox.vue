@@ -1,0 +1,963 @@
+<script setup>
+import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } from 'vue';
+import { ApiClient } from '@/legacy/services/api-client.js';
+import { getSocket } from '@/legacy/services/order-service.js';
+import { toast } from '@/legacy/components/ui.js';
+import { useUiStore } from '@/stores/ui.js';
+
+const props = defineProps({
+    templates: {
+        type: Array,
+        default: () => [],
+    },
+    isAdmin: {
+        type: Boolean,
+        default: true,
+    },
+    popout: {
+        type: Boolean,
+        default: false,
+    },
+});
+
+function openInboxPopout() {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('view', 'crm-inbox');
+    url.searchParams.delete('track');
+    const win = window.open(
+        url.toString(),
+        'digirest_crm_inbox_popout',
+        'popup=yes,width=1180,height=780,resizable=yes,scrollbars=yes'
+    );
+    if (!win) {
+        toast('Tu navegador bloqueó la ventana emergente. Permite ventanas emergentes para DigiRest.', 'warning');
+    } else {
+        win.focus();
+    }
+}
+
+const emit = defineEmits(['open-templates']);
+const uiStore = useUiStore();
+
+const conversations = ref([]);
+const selectedId = ref(null);
+const selectedConv = ref(null);
+const selectedCustomer = ref(null);
+const recentOrders = ref([]);
+const messages = ref([]);
+
+const statusFilter = ref('all');
+const searchQuery = ref('');
+const isLoadingList = ref(false);
+const isLoadingThread = ref(false);
+const isSending = ref(false);
+const isUpdatingMode = ref(false);
+
+const draftMessage = ref('');
+const simComposerRole = ref('customer');
+const useTemplateComposer = ref(false);
+const selectedTemplateKey = ref('');
+const templateParam1 = ref('');
+const templateParam2 = ref('');
+const threadEl = ref(null);
+
+// Simulator & Context Inspector Drawer
+const showSimulator = ref(false);
+const simPhone = ref('573000000000');
+const simMessage = ref('');
+const simSaveToInbox = ref(true);
+const isRunningSim = ref(false);
+const simResult = ref(null);
+const showContextPreview = ref(false);
+const contextPreviewText = ref('');
+const isLoadingContext = ref(false);
+
+const statusTabs = [
+    { key: 'all', label: 'Todos' },
+    { key: 'bot', label: 'Bot IA' },
+    { key: 'human', label: 'Humano' },
+    { key: 'closed', label: 'Cerrados' },
+    { key: 'opted_out', label: 'Opt-Out' },
+];
+
+const approvedTemplates = computed(() =>
+    (props.templates || []).filter((t) => !t.status || String(t.status).toUpperCase() === 'APPROVED')
+);
+
+const totalUnread = computed(() =>
+    conversations.value.reduce((acc, c) => acc + (Number(c.unread_count) || 0), 0)
+);
+
+function extractError(err, fallback = 'Ocurrió un error inesperado.') {
+    if (!err) return fallback;
+    const raw = err.message || String(err);
+    try {
+        const parsed = JSON.parse(raw);
+        return parsed.error || parsed.message || fallback;
+    } catch {
+        return raw || fallback;
+    }
+}
+
+function scrollToBottom() {
+    nextTick(() => {
+        if (threadEl.value) {
+            threadEl.value.scrollTop = threadEl.value.scrollHeight;
+        }
+    });
+}
+
+function parseDateSafe(val) {
+    if (!val) return null;
+    const str = String(val).trim();
+    const iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(str) ? str.replace(' ', 'T') + 'Z' : str;
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function formatTime(val) {
+    const d = parseDateSafe(val);
+    if (!d) return '';
+    return d.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
+}
+
+function formatDateTime(val) {
+    const d = parseDateSafe(val);
+    if (!d) return '—';
+    return d.toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' });
+}
+
+function formatCop(val) {
+    return `$${Math.round(Number(val) || 0).toLocaleString('es-CO')}`;
+}
+
+function convBadge(conv) {
+    if (!conv) return { text: '—', classes: 'bg-gray-100 text-gray-600' };
+    if (conv.optedOut || conv.opted_out) return { text: 'Opt-Out', classes: 'bg-red-50 text-red-700 border-red-200' };
+    if (conv.status === 'human') return { text: 'Asesor Humano', classes: 'bg-indigo-50 text-indigo-700 border-indigo-200' };
+    if (conv.status === 'closed') return { text: 'Cerrado', classes: 'bg-gray-100 text-gray-600 border-gray-200' };
+    return { text: 'Bot IA', classes: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+}
+
+function msgStatusIcon(status) {
+    const s = String(status || '').toLowerCase();
+    if (s === 'read') return 'fas fa-check-double text-sky-400';
+    if (s === 'delivered') return 'fas fa-check-double text-gray-400';
+    if (s === 'failed') return 'fas fa-exclamation-circle text-red-400';
+    if (s === 'simulated') return 'fas fa-flask text-amber-300';
+    return 'fas fa-check text-gray-400';
+}
+
+async function loadConversations() {
+    isLoadingList.value = true;
+    try {
+        const params = new URLSearchParams();
+        if (statusFilter.value && statusFilter.value !== 'all') params.set('status', statusFilter.value);
+        if (searchQuery.value.trim()) params.set('q', searchQuery.value.trim());
+        const res = await ApiClient.get(`/ai-crm/conversations?${params.toString()}`);
+        conversations.value = Array.isArray(res?.data) ? res.data : [];
+    } catch (err) {
+        toast(extractError(err, 'No se pudieron cargar las conversaciones.'), 'error');
+    } finally {
+        isLoadingList.value = false;
+    }
+}
+
+async function selectConversation(conv) {
+    if (!conv?.id) return;
+    selectedId.value = conv.id;
+    useTemplateComposer.value = false;
+    simComposerRole.value = 'customer';
+    isLoadingThread.value = true;
+    try {
+        const res = await ApiClient.get(`/ai-crm/conversations/${encodeURIComponent(conv.id)}/messages`);
+        selectedConv.value = res?.conversation || conv;
+        selectedCustomer.value = res?.customer || null;
+        recentOrders.value = Array.isArray(res?.recentOrders) ? res.recentOrders : [];
+        messages.value = Array.isArray(res?.messages) ? res.messages : [];
+        // Update unread badge in list
+        const idx = conversations.value.findIndex((c) => c.id === conv.id);
+        if (idx >= 0) conversations.value[idx].unread_count = 0;
+        scrollToBottom();
+    } catch (err) {
+        toast(extractError(err, 'No se pudo cargar el historial del chat.'), 'error');
+    } finally {
+        isLoadingThread.value = false;
+    }
+}
+
+function makeClientReqId() {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+    }
+    return `req_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+async function sendTextMessage() {
+    if (!selectedConv.value?.id || isSending.value) return;
+    const text = draftMessage.value.trim();
+    if (!text) return;
+
+    const isSim = Boolean(selectedConv.value.isSimulated || selectedConv.value.is_simulated);
+    const asCustomer = isSim && simComposerRole.value === 'customer';
+    const clientRequestId = makeClientReqId();
+
+    isSending.value = true;
+    try {
+        const res = await ApiClient.post(
+            `/ai-crm/conversations/${encodeURIComponent(selectedConv.value.id)}/messages`,
+            { content: text, asCustomer, clientRequestId },
+            { timeoutMs: 45000 }
+        );
+        draftMessage.value = '';
+        if (res?.conversation) {
+            selectedConv.value = res.conversation;
+            upsertConversationInList(res.conversation);
+        }
+        const incomingList = Array.isArray(res?.messages)
+            ? res.messages
+            : (res?.message ? [res.message] : []);
+        for (const item of incomingList) {
+            if (item && !messages.value.some((m) => m.id === item.id)) {
+                messages.value.push(item);
+            }
+        }
+        scrollToBottom();
+    } catch (err) {
+        if (err?.name === 'AbortError') {
+            toast('La consulta tardó demasiado en responder. Actualizando el chat para verificar si ya fue procesada...', 'warning');
+            await selectConversation(selectedConv.value);
+        } else {
+            toast(extractError(err, 'Error enviando mensaje.'), 'error');
+        }
+    } finally {
+        isSending.value = false;
+    }
+}
+
+async function deleteSimulatedChat() {
+    if (!selectedConv.value?.id || !selectedConv.value?.isSimulated) return;
+    try {
+        const id = selectedConv.value.id;
+        await ApiClient.delete(`/ai-crm/conversations/${encodeURIComponent(id)}`);
+        conversations.value = conversations.value.filter((c) => c.id !== id);
+        selectedId.value = null;
+        selectedConv.value = null;
+        messages.value = [];
+        toast('Conversación de simulación eliminada.', 'success');
+    } catch (err) {
+        toast(extractError(err, 'No se pudo eliminar la simulación.'), 'error');
+    }
+}
+
+async function sendTemplateMessage() {
+    if (!selectedConv.value?.id || isSending.value) return;
+    const tpl = approvedTemplates.value.find((t) => `${t.name}::${t.language}` === selectedTemplateKey.value);
+    if (!tpl) {
+        toast('Selecciona una plantilla Meta aprobada.', 'error');
+        return;
+    }
+
+    const bodyParams = [templateParam1.value.trim(), templateParam2.value.trim()].filter(Boolean);
+    isSending.value = true;
+    try {
+        const res = await ApiClient.post(`/ai-crm/conversations/${encodeURIComponent(selectedConv.value.id)}/template`, {
+            templateName: tpl.name,
+            languageCode: tpl.language || 'es',
+            bodyParams,
+        });
+        templateParam1.value = '';
+        templateParam2.value = '';
+        useTemplateComposer.value = false;
+        if (res?.conversation) {
+            selectedConv.value = res.conversation;
+            upsertConversationInList(res.conversation);
+        }
+        if (res?.message && !messages.value.some((m) => m.id === res.message.id)) {
+            messages.value.push(res.message);
+            scrollToBottom();
+        }
+        toast('Plantilla enviada correctamente.', 'success');
+    } catch (err) {
+        toast(extractError(err, 'Error enviando plantilla Meta.'), 'error');
+    } finally {
+        isSending.value = false;
+    }
+}
+
+async function changeMode(status, resetOptOut = false) {
+    if (!selectedConv.value?.id || isUpdatingMode.value) return;
+    isUpdatingMode.value = true;
+    try {
+        const res = await ApiClient.patch(`/ai-crm/conversations/${encodeURIComponent(selectedConv.value.id)}/mode`, {
+            status,
+            resetOptOut,
+        });
+        if (res?.conversation) {
+            selectedConv.value = res.conversation;
+            upsertConversationInList(res.conversation);
+        }
+        toast(
+            status === 'bot'
+                ? 'Bot IA reactivado en esta conversación.'
+                : status === 'human'
+                    ? 'Control humano activado (Bot en pausa).'
+                    : 'Conversación marcada como cerrada.',
+            'success'
+        );
+    } catch (err) {
+        toast(extractError(err, 'No se pudo cambiar el modo de atención.'), 'error');
+    } finally {
+        isUpdatingMode.value = false;
+    }
+}
+
+async function loadContextPreview() {
+    isLoadingContext.value = true;
+    try {
+        const phone = encodeURIComponent(simPhone.value.trim());
+        const res = await ApiClient.get(`/ai-crm/context-preview?phone=${phone}`);
+        contextPreviewText.value = res?.contextText || '';
+        showContextPreview.value = true;
+    } catch (err) {
+        toast(extractError(err, 'No se pudo cargar el contexto del restaurante.'), 'error');
+    } finally {
+        isLoadingContext.value = false;
+    }
+}
+
+async function runSimulation() {
+    const text = simMessage.value.trim();
+    if (!text || isRunningSim.value) return;
+    isRunningSim.value = true;
+    simResult.value = null;
+    try {
+        const res = await ApiClient.post('/ai-crm/simulator', {
+            phone: simPhone.value.trim() || '573000000000',
+            message: text,
+            saveToInbox: simSaveToInbox.value,
+            clientRequestId: makeClientReqId(),
+        }, { timeoutMs: 45000 });
+        simResult.value = res;
+        simMessage.value = '';
+        if (simSaveToInbox.value) {
+            await loadConversations();
+            if (res?.conversationId) {
+                await selectConversation({ id: res.conversationId });
+            }
+        }
+    } catch (err) {
+        if (err?.name === 'AbortError') {
+            toast('La IA tardó demasiado; actualizando conversaciones para verificar el resultado...', 'warning');
+            await loadConversations();
+        } else {
+            toast(extractError(err, 'No se pudo ejecutar el simulador IA.'), 'error');
+        }
+    } finally {
+        isRunningSim.value = false;
+    }
+}
+
+function upsertConversationInList(conv) {
+    if (!conv?.id) return;
+    const idx = conversations.value.findIndex((c) => c.id === conv.id);
+    if (idx >= 0) {
+        conversations.value.splice(idx, 1);
+    }
+    conversations.value.unshift(conv);
+}
+
+// Socket.IO live handlers
+function onSocketConversationUpdated(conv) {
+    if (!conv?.id) return;
+    upsertConversationInList(conv);
+    if (selectedConv.value?.id === conv.id) {
+        selectedConv.value = { ...selectedConv.value, ...conv };
+    }
+}
+
+function onSocketMessageCreated(payload) {
+    const conv = payload?.conversation;
+    const msg = payload?.message;
+    if (conv) onSocketConversationUpdated(conv);
+    if (msg && selectedConv.value?.id === msg.conversation_id) {
+        if (!messages.value.some((m) => m.id === msg.id)) {
+            messages.value.push(msg);
+            scrollToBottom();
+        }
+    }
+}
+
+function onSocketMessageStatus(payload) {
+    if (!payload?.waMessageId) return;
+    const target = messages.value.find((m) => m.wa_message_id === payload.waMessageId);
+    if (target) {
+        target.status = payload.status;
+        if (payload.errorMessage) target.error_message = payload.errorMessage;
+    }
+}
+
+let searchDebounce = null;
+watch(searchQuery, () => {
+    clearTimeout(searchDebounce);
+    searchDebounce = setTimeout(loadConversations, 280);
+});
+
+watch(statusFilter, () => {
+    loadConversations();
+});
+
+function handleTabRefresh() {
+    loadConversations();
+    if (selectedConv.value?.id) {
+        selectConversation(selectedConv.value);
+    }
+}
+
+onMounted(() => {
+    loadConversations();
+    const sock = getSocket() || window.socket;
+    if (sock) {
+        sock.on('crm_conversation_updated', onSocketConversationUpdated);
+        sock.on('crm_message_created', onSocketMessageCreated);
+        sock.on('crm_message_status', onSocketMessageStatus);
+    }
+    window.addEventListener('digirest:ai-crm-tab-opened', handleTabRefresh);
+});
+
+onUnmounted(() => {
+    clearTimeout(searchDebounce);
+    const sock = window.socket;
+    if (sock) {
+        sock.off('crm_conversation_updated', onSocketConversationUpdated);
+        sock.off('crm_message_created', onSocketMessageCreated);
+        sock.off('crm_message_status', onSocketMessageStatus);
+    }
+    window.removeEventListener('digirest:ai-crm-tab-opened', handleTabRefresh);
+});
+</script>
+
+<template>
+    <div class="space-y-4">
+        <!-- Top Utility Bar -->
+        <div class="bg-white px-4 py-3 rounded-2xl shadow-sm border border-gray-100 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-2">
+                <button
+                    v-for="tab in statusTabs"
+                    :key="tab.key"
+                    type="button"
+                    @click="statusFilter = tab.key"
+                    :class="[
+                        'px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer',
+                        statusFilter === tab.key
+                            ? 'bg-gray-900 text-white shadow-xs'
+                            : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                    ]"
+                >
+                    {{ tab.label }}
+                </button>
+                <span v-if="totalUnread > 0" class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+                    {{ totalUnread }} sin leer
+                </span>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+                <button
+                    v-if="isAdmin && uiStore.hasFeature('aiCrmBot')"
+                    type="button"
+                    @click="showSimulator = !showSimulator"
+                    :class="[
+                        'px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 border transition-all cursor-pointer',
+                        showSimulator
+                            ? 'bg-indigo-600 text-white border-indigo-600'
+                            : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                    ]"
+                >
+                    <i class="fas fa-flask"></i>
+                    {{ showSimulator ? 'Ocultar Simulador IA' : 'Simulador IA (Menú en Vivo)' }}
+                </button>
+                <button
+                    type="button"
+                    @click="loadConversations"
+                    :disabled="isLoadingList"
+                    class="px-3 py-2 rounded-xl border border-gray-200 text-gray-700 hover:bg-gray-50 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                    <i :class="['fas fa-sync-alt', isLoadingList ? 'fa-spin' : '']"></i>
+                    Actualizar
+                </button>
+                <button
+                    v-if="!popout"
+                    type="button"
+                    @click="openInboxPopout"
+                    class="px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                    title="Abrir la lista de chats y conversaciones en una ventana independiente"
+                >
+                    <i class="fas fa-up-right-from-square"></i>
+                    <span class="hidden sm:inline">Ventana aparte</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Local AI Simulator & Live Context Drawer -->
+        <div v-if="isAdmin && showSimulator && uiStore.hasFeature('aiCrmBot')" class="bg-white p-5 rounded-2xl shadow-sm border border-indigo-100 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                    <h3 class="text-sm font-bold text-gray-800 flex items-center gap-2">
+                        <i class="fas fa-robot text-indigo-600"></i>
+                        Simulador Local de Respuestas IA (Conectado a tu Menú y Horarios Reales)
+                    </h3>
+                    <p class="text-xs text-gray-500 mt-0.5">
+                        Prueba cómo responde el bot con los platos, precios, domicilios y reglas actuales sin gastar mensajes en Meta.
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    @click="loadContextPreview"
+                    :disabled="isLoadingContext"
+                    class="px-3 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold cursor-pointer shrink-0"
+                >
+                    <i class="fas fa-eye mr-1"></i>
+                    {{ isLoadingContext ? 'Cargando...' : 'Ver Contexto que lee la IA' }}
+                </button>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+                <div>
+                    <label class="block text-[11px] font-bold text-gray-600 mb-1">Teléfono cliente prueba</label>
+                    <input
+                        v-model="simPhone"
+                        type="text"
+                        placeholder="573000000000"
+                        class="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs font-mono"
+                    />
+                </div>
+                <div class="md:col-span-2">
+                    <label class="block text-[11px] font-bold text-gray-600 mb-1">Mensaje simulado del cliente</label>
+                    <input
+                        v-model="simMessage"
+                        @keyup.enter="runSimulation"
+                        type="text"
+                        placeholder="Ej: Hola, ¿qué platos tienen hoy y cuánto vale el domicilio?"
+                        class="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs"
+                    />
+                </div>
+                <div class="flex items-center gap-2">
+                    <button
+                        type="button"
+                        @click="runSimulation"
+                        :disabled="isRunningSim || !simMessage.trim()"
+                        class="w-full btn-system-primary px-4 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                    >
+                        <i :class="['fas', isRunningSim ? 'fa-spinner fa-spin' : 'fa-paper-plane']"></i>
+                        {{ isRunningSim ? 'Generando...' : 'Probar IA' }}
+                    </button>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <label class="inline-flex items-center gap-2 text-gray-600 cursor-pointer">
+                    <input v-model="simSaveToInbox" type="checkbox" class="accent-gray-900 rounded" />
+                    Guardar conversación simulada en la Bandeja En Vivo
+                </label>
+                <span v-if="simResult" class="text-[11px] font-semibold text-indigo-700">
+                    Acción detectada: <code class="font-mono bg-indigo-50 px-1.5 py-0.5 rounded">{{ simResult.action }}</code>
+                    <span v-if="simResult.reason"> ({{ simResult.reason }})</span>
+                </span>
+            </div>
+
+            <div v-if="simResult?.reply" class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 whitespace-pre-line">
+                <strong class="block text-[11px] uppercase tracking-wider text-emerald-700 mb-1">Respuesta generada por la IA:</strong>
+                {{ simResult.reply }}
+            </div>
+
+            <div v-if="showContextPreview" class="p-3.5 rounded-xl bg-gray-900 text-gray-100 text-[11px] font-mono max-h-64 overflow-y-auto whitespace-pre-wrap relative">
+                <button
+                    type="button"
+                    @click="showContextPreview = false"
+                    class="sticky top-0 float-right px-2 py-1 rounded bg-gray-700 hover:bg-gray-600 text-white text-[10px] cursor-pointer"
+                >
+                    Cerrar
+                </button>
+                {{ contextPreviewText }}
+            </div>
+        </div>
+
+        <!-- Main Split Inbox -->
+        <div
+            :class="[
+                'bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden grid grid-cols-1 lg:grid-cols-12',
+                popout ? 'h-[calc(100vh-8.5rem)] min-h-[480px]' : 'min-h-[540px]'
+            ]"
+        >
+            <!-- Left Pane: Conversations List -->
+            <div
+                :class="[
+                    'lg:col-span-4 border-b lg:border-b-0 lg:border-r border-gray-100 flex flex-col',
+                    popout ? 'h-full overflow-hidden' : 'max-h-[640px]'
+                ]"
+            >
+                <div class="p-3 border-b border-gray-100">
+                    <div class="relative">
+                        <i class="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs"></i>
+                        <input
+                            v-model="searchQuery"
+                            type="text"
+                            placeholder="Buscar cliente, teléfono o mensaje..."
+                            class="w-full pl-8 pr-3 py-2 rounded-xl bg-gray-50 border border-gray-200 text-xs focus:outline-none focus:ring-2 focus:ring-gray-900/10"
+                        />
+                    </div>
+                </div>
+
+                <div v-if="conversations.length === 0" class="flex-1 flex flex-col items-center justify-center p-6 text-center text-gray-400">
+                    <i class="fab fa-whatsapp text-3xl mb-2 text-gray-300"></i>
+                    <p class="text-xs font-bold text-gray-600">Sin conversaciones todavía</p>
+                    <p class="text-[11px] mt-1">
+                        Cuando recibas mensajes de WhatsApp por Meta o uses el <strong>Simulador IA</strong> aparecerán aquí en tiempo real.
+                    </p>
+                </div>
+
+                <div v-else class="flex-1 overflow-y-auto divide-y divide-gray-100">
+                    <button
+                        v-for="conv in conversations"
+                        :key="conv.id"
+                        type="button"
+                        @click="selectConversation(conv)"
+                        :class="[
+                            'w-full text-left p-3.5 transition-all hover:bg-gray-50 flex items-start justify-between gap-2 cursor-pointer',
+                            selectedId === conv.id ? 'bg-gray-100/90' : ''
+                        ]"
+                    >
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5">
+                                <span class="text-xs font-bold text-gray-800 truncate">
+                                    {{ conv.customer_name || conv.wa_phone }}
+                                </span>
+                                <span
+                                    v-if="conv.unread_count > 0"
+                                    class="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold"
+                                >
+                                    {{ conv.unread_count }}
+                                </span>
+                            </div>
+                            <p class="text-[10px] font-mono text-gray-400 mt-0.5">{{ conv.wa_phone }}</p>
+                            <p class="text-[11px] text-gray-600 truncate mt-1">
+                                {{ conv.last_message_preview || 'Sin mensajes' }}
+                            </p>
+                            <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
+                                <span :class="['px-1.5 py-0.5 rounded-md text-[10px] font-bold border', convBadge(conv).classes]">
+                                    {{ convBadge(conv).text }}
+                                </span>
+                                <span
+                                    v-if="conv.isSimulated || conv.is_simulated"
+                                    class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                >
+                                    Simulador
+                                </span>
+                                <span
+                                    v-else
+                                    :class="[
+                                        'px-1.5 py-0.5 rounded-md text-[10px] font-semibold',
+                                        conv.within24h ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+                                    ]"
+                                >
+                                    {{ conv.within24h ? '24h OK' : '>24h Plantilla' }}
+                                </span>
+                            </div>
+                        </div>
+                        <span class="text-[10px] text-gray-400 shrink-0">{{ formatTime(conv.last_message_at) }}</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Right Pane: Active Thread & Customer Mini-CRM -->
+            <div :class="['lg:col-span-8 flex flex-col', popout ? 'h-full overflow-hidden' : 'max-h-[640px]']">
+                <div v-if="!selectedConv" class="flex-1 flex flex-col items-center justify-center p-8 text-center text-gray-400">
+                    <div class="w-14 h-14 rounded-2xl bg-gray-100 text-gray-400 flex items-center justify-center text-2xl mb-3">
+                        <i class="fas fa-comments"></i>
+                    </div>
+                    <p class="text-sm font-bold text-gray-700">Selecciona una conversación</p>
+                    <p class="text-xs text-gray-400 mt-1 max-w-sm">
+                        Podrás leer el historial, tomar el control humano en 1 clic, ver sus pedidos en DigiRest o responder cumpliendo la ventana de 24 horas de Meta.
+                    </p>
+                </div>
+
+                <template v-else>
+                    <!-- Conversation Header -->
+                    <div class="p-4 border-b border-gray-100 bg-gray-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <h4 class="text-sm font-bold text-gray-800">{{ selectedConv.customer_name || selectedConv.wa_phone }}</h4>
+                                <span class="text-[11px] font-mono text-gray-500">{{ selectedConv.wa_phone }}</span>
+                                <span :class="['px-2 py-0.5 rounded-full text-[10px] font-bold border', convBadge(selectedConv).classes]">
+                                    {{ convBadge(selectedConv).text }}
+                                </span>
+                                <span
+                                    v-if="selectedConv.isSimulated || selectedConv.is_simulated"
+                                    class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                >
+                                    Simulador Local
+                                </span>
+                            </div>
+                            <div v-if="selectedCustomer || recentOrders.length > 0" class="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-gray-600">
+                                <span v-if="selectedCustomer">
+                                    <i class="fas fa-shopping-bag text-gray-400 mr-1"></i>
+                                    {{ selectedCustomer.total_orders || 0 }} pedidos ({{ formatCop(selectedCustomer.total_spent) }})
+                                </span>
+                                <span v-if="selectedCustomer?.address">· {{ selectedCustomer.address }}</span>
+                                <span v-if="recentOrders[0]" class="px-2 py-0.5 rounded-md bg-white border border-gray-200 font-semibold">
+                                    Último #{{ recentOrders[0].id }}: {{ recentOrders[0].status }}
+                                </span>
+                            </div>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <button
+                                v-if="selectedConv.optedOut || selectedConv.opted_out"
+                                type="button"
+                                @click="changeMode('bot', true)"
+                                :disabled="isUpdatingMode"
+                                class="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                                Quitar Opt-Out
+                            </button>
+                            <button
+                                v-else-if="selectedConv.status !== 'human'"
+                                type="button"
+                                @click="changeMode('human')"
+                                :disabled="isUpdatingMode"
+                                class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                                <i class="fas fa-user-headset mr-1"></i>Tomar Control
+                            </button>
+                            <button
+                                v-else
+                                type="button"
+                                @click="changeMode('bot')"
+                                :disabled="isUpdatingMode"
+                                class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                                <i class="fas fa-robot mr-1"></i>Reactivar Bot IA
+                            </button>
+                            <button
+                                v-if="selectedConv.status !== 'closed'"
+                                type="button"
+                                @click="changeMode('closed')"
+                                :disabled="isUpdatingMode"
+                                class="px-3 py-1.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-100 text-gray-700 text-[11px] font-bold cursor-pointer"
+                            >
+                                Cerrar
+                            </button>
+                            <button
+                                v-if="isAdmin && (selectedConv.isSimulated || selectedConv.is_simulated)"
+                                type="button"
+                                @click="deleteSimulatedChat"
+                                class="px-2.5 py-1.5 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-red-600 text-[11px] font-bold cursor-pointer"
+                                title="Eliminar chat simulado"
+                            >
+                                <i class="fas fa-trash-alt"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Messages Thread -->
+                    <div ref="threadEl" class="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50">
+                        <div v-if="isLoadingThread" class="text-center py-8 text-xs text-gray-400">
+                            <i class="fas fa-spinner fa-spin mr-1"></i>Cargando mensajes...
+                        </div>
+
+                        <div
+                            v-for="msg in messages"
+                            :key="msg.id"
+                            :class="['flex', msg.direction === 'inbound' ? 'justify-start' : 'justify-end']"
+                        >
+                            <div
+                                :class="[
+                                    'max-w-[82%] sm:max-w-[70%] rounded-2xl px-3.5 py-2.5 text-xs shadow-xs',
+                                    msg.direction === 'inbound'
+                                        ? 'bg-white text-gray-800 border border-gray-200 rounded-tl-xs'
+                                        : msg.sender_type === 'bot'
+                                            ? 'bg-emerald-700 text-white rounded-tr-xs'
+                                            : 'bg-gray-900 text-white rounded-tr-xs'
+                                ]"
+                            >
+                                <div v-if="msg.direction === 'outbound'" class="flex items-center justify-between gap-2 mb-1 opacity-80 text-[10px] font-bold">
+                                    <span>
+                                        <i :class="['fas mr-1', msg.sender_type === 'bot' ? 'fa-robot' : 'fa-user-tie']"></i>
+                                        {{ msg.sender_type === 'bot' ? 'Asistente IA' : 'Asesor Humano' }}
+                                        <span v-if="msg.message_type === 'template'"> · Plantilla</span>
+                                    </span>
+                                </div>
+
+                                <a v-if="msg.media_url" :href="msg.media_url" target="_blank" rel="noopener noreferrer" class="block mb-2">
+                                    <img :src="msg.media_url" alt="Comprobante adjunto" class="max-h-48 rounded-xl border border-black/10 object-cover" />
+                                </a>
+                                <p class="whitespace-pre-wrap leading-relaxed">{{ msg.content }}</p>
+
+                                <p v-if="msg.error_message" class="mt-1.5 text-[10px] text-red-200 bg-red-900/40 px-2 py-1 rounded">
+                                    <i class="fas fa-exclamation-triangle mr-1"></i>{{ msg.error_message }}
+                                </p>
+
+                                <div class="flex items-center justify-end gap-1.5 mt-1 text-[10px] opacity-75">
+                                    <span>{{ formatDateTime(msg.created_at) }}</span>
+                                    <i v-if="msg.direction === 'outbound'" :class="msgStatusIcon(msg.status)"></i>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Composer Footer (With Simulated Mode, 24h Meta Window & Opt-Out Guards) -->
+                    <div class="p-3.5 border-t border-gray-100 bg-white space-y-2.5">
+                        <div v-if="(selectedConv.optedOut || selectedConv.opted_out) && !(selectedConv.isSimulated && simComposerRole === 'customer')" class="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 flex items-center justify-between gap-2">
+                            <span>
+                                <i class="fas fa-ban mr-1.5"></i>
+                                Este cliente solicitó darse de baja (Opt-Out). El envío está bloqueado para evitar reportes de spam.
+                            </span>
+                        </div>
+
+                        <template v-else-if="selectedConv.isSimulated || selectedConv.is_simulated">
+                            <div class="flex flex-wrap items-center justify-between gap-2 bg-indigo-50/70 border border-indigo-100 px-3 py-2 rounded-xl">
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                    <button
+                                        type="button"
+                                        @click="simComposerRole = 'customer'"
+                                        :class="[
+                                            'px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer',
+                                            simComposerRole === 'customer'
+                                                ? 'bg-indigo-600 text-white shadow-xs'
+                                                : 'bg-white text-gray-600 border border-gray-200 hover:bg-gray-50'
+                                        ]"
+                                    >
+                                        <i class="fas fa-user mr-1"></i>Escribir como Cliente (Probar IA)
+                                    </button>
+                                    <button
+                                        type="button"
+                                        @click="simComposerRole = 'human'"
+                                        :class="[
+                                            'px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer',
+                                            simComposerRole === 'human'
+                                                ? 'bg-gray-900 text-white shadow-xs'
+                                                : 'bg-white text-gray-600 border border-gray-200 hover:bg-gray-50'
+                                        ]"
+                                    >
+                                        <i class="fas fa-user-tie mr-1"></i>Responder como Asesor (Local)
+                                    </button>
+                                </div>
+                                <span v-if="simComposerRole === 'customer' && selectedConv.status === 'human'" class="text-[10px] font-semibold text-amber-700">
+                                    Bot en pausa humana · Reactiva el Bot IA arriba si quieres que responda.
+                                </span>
+                            </div>
+
+                            <div class="flex items-center gap-2">
+                                <input
+                                    v-model="draftMessage"
+                                    @keyup.enter="sendTextMessage"
+                                    type="text"
+                                    :placeholder="simComposerRole === 'customer' ? 'Escribe aquí como si fueras el cliente para probar la IA...' : 'Escribe una respuesta simulada como asesor humano...'"
+                                    class="flex-1 px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs focus:outline-none focus:ring-2 focus:ring-gray-900/10"
+                                />
+                                <button
+                                    type="button"
+                                    @click="sendTextMessage"
+                                    :disabled="isSending || !draftMessage.trim()"
+                                    class="btn-system-primary px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                                >
+                                    <i :class="['fas', isSending ? 'fa-spinner fa-spin' : 'fa-paper-plane']"></i>
+                                    {{ isSending ? 'Generando...' : (simComposerRole === 'customer' ? 'Simular Cliente' : 'Enviar Local') }}
+                                </button>
+                            </div>
+                        </template>
+
+                        <template v-else-if="!selectedConv.within24h || useTemplateComposer">
+                            <div class="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800 flex flex-wrap items-center justify-between gap-2">
+                                <span>
+                                    <i class="fas fa-clock mr-1"></i>
+                                    {{ selectedConv.within24h ? 'Envío manual de Plantilla Aprobada Meta.' : 'Ventana de 24h cerrada. Solo puedes contactar usando una Plantilla Meta aprobada.' }}
+                                </span>
+                                <button
+                                    v-if="selectedConv.within24h"
+                                    type="button"
+                                    @click="useTemplateComposer = false"
+                                    class="font-bold underline cursor-pointer"
+                                >
+                                    Volver a mensaje libre
+                                </button>
+                            </div>
+
+                            <div v-if="approvedTemplates.length === 0" class="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-dashed border-gray-300 text-xs text-gray-500">
+                                <span>No hay plantillas aprobadas sincronizadas.</span>
+                                <button
+                                    type="button"
+                                    @click="emit('open-templates')"
+                                    class="font-bold text-indigo-600 hover:underline cursor-pointer"
+                                >
+                                    Ir a Plantillas Meta
+                                </button>
+                            </div>
+
+                            <div v-else class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                                <select
+                                    v-model="selectedTemplateKey"
+                                    class="sm:col-span-2 px-3 py-2 rounded-xl border border-gray-200 text-xs"
+                                >
+                                    <option value="">Selecciona plantilla...</option>
+                                    <option
+                                        v-for="tpl in approvedTemplates"
+                                        :key="`${tpl.name}::${tpl.language}`"
+                                        :value="`${tpl.name}::${tpl.language}`"
+                                    >
+                                        {{ tpl.name }} ({{ tpl.language }})
+                                    </option>
+                                </select>
+                                <input
+                                    v-model="templateParam1"
+                                    type="text"
+                                    placeholder="Variable {{1}} (opcional)"
+                                    class="px-3 py-2 rounded-xl border border-gray-200 text-xs"
+                                />
+                                <button
+                                    type="button"
+                                    @click="sendTemplateMessage"
+                                    :disabled="isSending || !selectedTemplateKey"
+                                    class="btn-system-primary px-4 py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
+                                >
+                                    {{ isSending ? 'Enviando...' : 'Enviar Plantilla' }}
+                                </button>
+                            </div>
+                        </template>
+
+                        <template v-else>
+                            <div class="flex items-center gap-2">
+                                <input
+                                    v-model="draftMessage"
+                                    @keyup.enter="sendTextMessage"
+                                    type="text"
+                                    placeholder="Escribe una respuesta como asesor (pausará el Bot IA automáticamente)..."
+                                    class="flex-1 px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs focus:outline-none focus:ring-2 focus:ring-gray-900/10"
+                                />
+                                <button
+                                    v-if="uiStore.hasFeature('aiCrmTemplates')"
+                                    type="button"
+                                    @click="useTemplateComposer = true"
+                                    class="px-3 py-2.5 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-600 text-xs font-bold cursor-pointer"
+                                    title="Enviar plantilla Meta"
+                                >
+                                    <i class="fas fa-file-signature"></i>
+                                </button>
+                                <button
+                                    type="button"
+                                    @click="sendTextMessage"
+                                    :disabled="isSending || !draftMessage.trim()"
+                                    class="btn-system-primary px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                                >
+                                    <i :class="['fas', isSending ? 'fa-spinner fa-spin' : 'fa-paper-plane']"></i>
+                                    Enviar
+                                </button>
+                            </div>
+                        </template>
+                    </div>
+                </template>
+            </div>
+        </div>
+    </div>
+</template>

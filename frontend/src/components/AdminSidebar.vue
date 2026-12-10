@@ -3,7 +3,9 @@ import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import { state } from '@/legacy/core/state.js';
 import { changePassword } from '@/legacy/services/auth-service.js';
 import { toast } from '@/legacy/components/ui.js';
+import { useUiStore } from '@/stores/ui.js';
 
+const uiStore = useUiStore();
 const activeTab = ref('dashboard');
 const collapsedSections = ref(new Set());
 
@@ -27,6 +29,7 @@ const sections = [
         { tab: 'cierrecaja', icon: 'fa-file-invoice-dollar', label: 'Arqueos y Cierres' },
     ]},
     { name: 'Sistema', tabs: [
+        { tab: 'ai-crm', icon: 'fa-robot', label: 'WhatsApp & IA', feature: 'aiCrm' },
         { tab: 'users', icon: 'fa-users', label: 'Usuarios' },
         { tab: 'config', icon: 'fa-cog', label: 'Configuración' },
     ]},
@@ -47,6 +50,14 @@ const userRole = computed(() => {
 
 function isForbidden(tab) {
     const role = userRole.value;
+    if (tab === 'ai-crm') {
+        if (!uiStore.hasFeature('aiCrm')) return true;
+        if (role === 'admin') return false;
+        if (role === 'cajero' || role === 'supervisor') {
+            return !uiStore.hasFeature('aiCrmInbox');
+        }
+        return true;
+    }
     if (role === 'cajero' && forbiddenForCajero.includes(tab)) return true;
     if (role === 'supervisor' && forbiddenForSupervisor.includes(tab)) return true;
     return false;
@@ -60,7 +71,7 @@ const logoUrl = computed(() => state.config.logo || '/img/icon.png');
 const visibleSections = computed(() => {
     return sections.map(s => ({
         ...s,
-        tabs: s.tabs.filter(t => !isForbidden(t.tab))
+        tabs: s.tabs.filter(t => !isForbidden(t.tab) && (!t.feature || uiStore.hasFeature(t.feature)))
     })).filter(s => s.tabs.length > 0);
 });
 
@@ -124,6 +135,8 @@ function switchTab(tab, event) {
         if (window._reloadCouponsDiscounts) window._reloadCouponsDiscounts();
     } else if (tab === 'config') {
         if (window.loadAdminConfig) window.loadAdminConfig();
+    } else if (tab === 'ai-crm') {
+        window.dispatchEvent(new CustomEvent('digirest:ai-crm-tab-opened'));
     }
 
     resetAllScrolls();
@@ -263,16 +276,28 @@ function handleKeydown(e) {
     }
 }
 
-onMounted(() => {
+function handleMasterRoleChanged() {
+    const saved = localStorage.getItem('adminActiveTab') || 'dashboard';
+    if (isForbidden(activeTab.value)) {
+        switchTab('dashboard');
+    } else if (!isForbidden(saved) && activeTab.value !== saved) {
+        switchTab(saved);
+    }
+}
+
+onMounted(async () => {
+    await uiStore.loadFeatures();
     let saved = localStorage.getItem('adminActiveTab') || 'dashboard';
     if (isForbidden(saved)) saved = 'dashboard';
     switchTab(saved);
 
     window.addEventListener('keydown', handleKeydown);
+    window.addEventListener('digirest:master-role-changed', handleMasterRoleChanged);
 });
 
 onUnmounted(() => {
     window.removeEventListener('keydown', handleKeydown);
+    window.removeEventListener('digirest:master-role-changed', handleMasterRoleChanged);
 });
 </script>
 

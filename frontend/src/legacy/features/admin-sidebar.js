@@ -13,7 +13,8 @@ export function initAdminSidebar() {
     const greeting = document.getElementById('sidebar-user-greeting');
     const nameSpan = document.getElementById('sidebar-user-name');
     const masterPwdBtn = document.getElementById('btn-master-change-pwd');
-    const isMasterAdmin = (state.user?.name === 'digidanMasterAdmin' || state.user?.username === 'digidanMasterAdmin' || state.user?.id === 'digidan_master_admin');
+    const masterRoleBtn = document.getElementById('btn-master-role-switcher');
+    const isMasterAdmin = (state.user?.name === 'digidanMasterAdmin' || state.user?.username === 'digidanMasterAdmin' || state.user?.id === 'digidan_master_admin' || state.user?._isMasterAdmin);
 
     if (greeting && nameSpan) {
         const userName = state.user?.name;
@@ -30,6 +31,14 @@ export function initAdminSidebar() {
             masterPwdBtn.classList.remove('hidden');
         } else {
             masterPwdBtn.classList.add('hidden');
+        }
+    }
+
+    if (masterRoleBtn) {
+        if (isMasterAdmin) {
+            masterRoleBtn.classList.remove('hidden');
+        } else {
+            masterRoleBtn.classList.add('hidden');
         }
     }
 
@@ -166,6 +175,15 @@ function setupListeners() {
         openModal('modal-reservations');
     });
 
+    // Master Role Switcher (only digidanMasterAdmin)
+    $('btn-master-role-switcher')?.addEventListener('click', () => {
+        if (typeof window.openMasterRoleModal === 'function') {
+            window.openMasterRoleModal();
+        } else {
+            window.dispatchEvent(new CustomEvent('digirest:open-master-role-modal'));
+        }
+    });
+
     // Rapid Management Mode
     $('btn-sb-gr')?.addEventListener('click', async () => {
         try {
@@ -175,6 +193,15 @@ function setupListeners() {
             }
         } catch (e) {
             console.error("Failed to load Rapid Management module", e);
+            if (String(e?.message || '').includes('dynamically imported module') || String(e?.name || '') === 'TypeError') {
+                if (!sessionStorage.getItem('gr_chunk_reload')) {
+                    sessionStorage.setItem('gr_chunk_reload', '1');
+                    window.location.reload();
+                    return;
+                }
+                sessionStorage.removeItem('gr_chunk_reload');
+            }
+            toast('La aplicación se actualizó en segundo plano. Recarga la página (F5) para abrir Modo GR.', 'warning');
         }
     });
 

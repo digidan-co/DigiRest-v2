@@ -76,6 +76,12 @@ function isOfflineQueueable(endpoint) {
     return typeof endpoint === 'string' && endpoint.startsWith('/orders');
 }
 
+function resolveTimeoutMs(endpoint, options = {}) {
+    if (Number(options?.timeoutMs) > 0) return Number(options.timeoutMs);
+    if (typeof endpoint === 'string' && endpoint.startsWith('/ai-crm/')) return 45000;
+    return 8000;
+}
+
 export const ApiClient = {
     token: (typeof localStorage !== 'undefined' ? localStorage.getItem('pos_token') : null),
     _isSyncing: false,
@@ -194,8 +200,9 @@ export const ApiClient = {
         }
     },
 
-    async post(endpoint, body) {
+    async post(endpoint, body, options = {}) {
         const isFormData = body instanceof FormData;
+        const timeoutMs = resolveTimeoutMs(endpoint, options);
 
         if (!navigator.onLine) {
             if (isOfflineQueueable(endpoint)) {
@@ -215,7 +222,7 @@ export const ApiClient = {
 
         try {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 8000);
+            const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
             const res = await fetch(`${API_URL}${endpoint}`, {
                 method: 'POST',
@@ -253,8 +260,9 @@ export const ApiClient = {
         }
     },
 
-    async put(endpoint, body) {
+    async put(endpoint, body, options = {}) {
         const isFormData = body instanceof FormData;
+        const timeoutMs = resolveTimeoutMs(endpoint, options);
 
         if (!navigator.onLine) {
             if (isOfflineQueueable(endpoint)) {
@@ -270,7 +278,7 @@ export const ApiClient = {
 
         try {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 8000);
+            const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
             const res = await fetch(`${API_URL}${endpoint}`, {
                 method: 'PUT',
@@ -304,7 +312,8 @@ export const ApiClient = {
         }
     },
 
-    async patch(endpoint, body) {
+    async patch(endpoint, body, options = {}) {
+        const timeoutMs = resolveTimeoutMs(endpoint, options);
         if (!navigator.onLine) {
             if (isOfflineQueueable(endpoint)) {
                 await OfflineDB.enqueueRequest({ url: endpoint, method: 'PATCH', body });
@@ -315,7 +324,7 @@ export const ApiClient = {
 
         try {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 8000);
+            const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
             const res = await fetch(`${API_URL}${endpoint}`, {
                 method: 'PATCH',
@@ -349,7 +358,8 @@ export const ApiClient = {
         }
     },
 
-    async delete(endpoint, body = undefined) {
+    async delete(endpoint, body = undefined, options = {}) {
+        const timeoutMs = resolveTimeoutMs(endpoint, options);
         if (!navigator.onLine) {
             if (isOfflineQueueable(endpoint)) {
                 await OfflineDB.enqueueRequest({ url: endpoint, method: 'DELETE', body });
@@ -368,7 +378,7 @@ export const ApiClient = {
 
         try {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 8000);
+            const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
             fetchOptions.signal = controller.signal;
 
             const res = await fetch(`${API_URL}${endpoint}`, fetchOptions);

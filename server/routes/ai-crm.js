@@ -1,7 +1,1039 @@
 const express = require('express');
+const axios = require('axios');
+const crypto = require('crypto');
+const db = require('../db');
+const { verifyToken, requireRole } = require('./auth');
+const checkFeature = require('../middleware/checkFeature');
+const { getFeatures } = require('../config/features');
+const { encryptSecret, decryptSecret, maskSecret } = require('../utils/cryptoHelper');
+const { logAudit } = require('../utils/auditLogger');
+const {
+    GRAPH_VERSION,
+    CRM_INBOX_ROOMS,
+    DEFAULT_GEMINI_MODEL,
+    DEFAULT_SYSTEM_INSTRUCTIONS,
+    ALLOWED_AI_PROVIDERS,
+    normalizePhone,
+    isWithin24Hours,
+    validateAiEndpoint,
+    parseOrderNotifyStatuses,
+    ensureConfigRow,
+    buildRestaurantContext,
+    sendWhatsAppTemplate,
+    sendAndRecordOutboundText,
+    isSimulatedConversation,
+    getOrCreateConversation,
+    saveAndEmitMessage,
+    evaluateAndGenerateBotReply,
+    processWebhookPayload,
+    getRecentCustomerOrders,
+    matchCustomerByPhone,
+    getCrmMetricsSummary,
+} = require('../services/aiCrmService');
 
-// AI functionality disabled
-module.exports = function() {
+const ALLOWED_PROVIDERS = new Set(['direct', 'tech_provider']);
+const ALLOWED_CONV_MODES = new Set(['bot', 'human', 'closed']);
+
+const getAsync = (sql, params = []) =>
+    new Promise((resolve, reject) => db.get(sql, params, (err, row) => (err ? reject(err) : resolve(row))));
+
+const allAsync = (sql, params = []) =>
+    new Promise((resolve, reject) => db.all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows || []))));
+
+const runAsync = (sql, params = []) =>
+    new Promise((resolve, reject) =>
+        db.run(sql, params, function (err) {
+            if (err) reject(err);
+            else resolve(this);
+        })
+    );
+
+function buildWebhookUrl(req) {
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3000').split(',')[0].trim();
+    return `${proto}://${host}/api/ai-crm/webhook`;
+}
+
+function sanitizeConfigForClient(row, req) {
+    const plainAccess = decryptSecret(row.access_token_enc);
+    const plainSecret = decryptSecret(row.app_secret_enc);
+    const plainAiKey = decryptSecret(row.ai_api_key_enc);
+
+    return {
+        providerMode: row.provider_mode || 'direct',
+        phoneNumberId: row.phone_number_id || '',
+        wabaId: row.waba_id || '',
+        displayPhone: row.display_phone || '',
+        verifiedName: row.verified_name || '',
+        qualityRating: row.quality_rating || '',
+        verifyToken: row.verify_token || '',
+        webhookUrl: buildWebhookUrl(req),
+        hasAccessToken: Boolean(plainAccess),
+        accessTokenMask: maskSecret(plainAccess),
+        hasAppSecret: Boolean(plainSecret),
+        appSecretMask: maskSecret(plainSecret),
+        metaAppId: row.meta_app_id || '',
+        embeddedConfigId: row.embedded_config_id || '',
+        aiEnabled: Boolean(row.ai_enabled),
+        aiProvider: row.ai_provider || 'gemini',
+        aiModel: row.ai_model || DEFAULT_GEMINI_MODEL,
+        hasAiApiKey: Boolean(plainAiKey),
+        aiApiKeyMask: maskSecret(plainAiKey),
+        aiCustomEndpoint: row.ai_custom_endpoint || '',
+        botName: row.bot_name || 'Asistente Virtual',
+        systemInstructions: row.system_instructions || DEFAULT_SYSTEM_INSTRUCTIONS,
+        defaultSystemInstructions: DEFAULT_SYSTEM_INSTRUCTIONS,
+        welcomeDisclaimer: row.welcome_disclaimer || '',
+        humanHandoffMinutes: Number(row.human_handoff_minutes) || 45,
+        activeHoursOnly: Boolean(row.active_hours_only),
+        optOutKeywords: row.opt_out_keywords || 'STOP,NO MAS,NO MÁS,CANCELAR,BAJA',
+        aiAllowOrderCreation: Boolean(row.ai_allow_order_creation),
+        orderNotifyEnabled: Boolean(row.order_notify_enabled),
+        orderNotifyStatuses: parseOrderNotifyStatuses(row.order_notify_statuses_json),
+        maxAiRepliesPerHour: Number(row.max_ai_replies_per_hour) || 25,
+        connectionStatus: row.connection_status || 'disconnected',
+        lastVerifiedAt: row.last_verified_at || null,
+        updatedAt: row.updated_at || null,
+        features: getFeatures(),
+    };
+}
+
+function timingSafeTextEqual(a, b) {
+    const bufA = Buffer.from(String(a || ''), 'utf8');
+    const bufB = Buffer.from(String(b || ''), 'utf8');
+    if (bufA.length === 0 || bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
+}
+
+module.exports = function (io) {
     const router = express.Router();
+
+    // ============================================================
+    // 1. META WEBHOOK ENDPOINTS (Challenge GET & Events POST)
+    // ============================================================
+    router.get('/webhook', async (req, res) => {
+        try {
+            const mode = req.query['hub.mode'];
+            const token = req.query['hub.verify_token'];
+            const challenge = req.query['hub.challenge'];
+            const row = await ensureConfigRow();
+
+            if (mode === 'subscribe' && timingSafeTextEqual(token, row.verify_token)) {
+                return res.status(200).send(String(challenge || ''));
+            }
+            return res.status(403).send('Verification failed');
+        } catch (err) {
+            return res.status(500).send('Webhook error');
+        }
+    });
+
+    router.post('/webhook', async (req, res) => {
+        try {
+            const row = await ensureConfigRow();
+            const appSecret = decryptSecret(row.app_secret_enc);
+
+            // Meta signs webhook payloads with X-Hub-Signature-256 = sha256=<hmac>
+            if (appSecret) {
+                const sig = String(req.headers['x-hub-signature-256'] || '');
+                const rawPayload = req.rawBody || Buffer.from(JSON.stringify(req.body || {}), 'utf8');
+                const expected = `sha256=${crypto.createHmac('sha256', appSecret).update(rawPayload).digest('hex')}`;
+                if (!timingSafeTextEqual(sig, expected)) {
+                    return res.status(401).json({ error: 'Firma Meta X-Hub-Signature-256 inválida' });
+                }
+            }
+
+            // Always acknowledge Meta within 200ms–5s to avoid retries
+            res.status(200).send('EVENT_RECEIVED');
+
+            if (io && req.body?.object === 'whatsapp_business_account') {
+                io.to('admin').emit('crm_webhook_ping', {
+                    timestamp: new Date().toISOString(),
+                    entries: Array.isArray(req.body.entry) ? req.body.entry.length : 0,
+                });
+            }
+
+            if (req.body?.object === 'whatsapp_business_account') {
+                const feat = getFeatures();
+                setImmediate(() => {
+                    processWebhookPayload(req.body, io, feat.aiCrmBot).catch((err) => {
+                        console.error('❌ [AI-CRM Async Webhook Error]:', err.message);
+                    });
+                });
+            }
+        } catch (err) {
+            console.error('❌ [AI-CRM Webhook Error]:', err.message);
+            if (!res.headersSent) res.status(200).send('EVENT_RECEIVED');
+        }
+    });
+
+    // ============================================================
+    // 2. ADMIN VISUAL CONFIGURATION & COMPLIANCE SETTINGS
+    // ============================================================
+    router.get('/config', verifyToken, requireRole(['admin']), async (req, res) => {
+        try {
+            const row = await ensureConfigRow();
+            return res.json({ success: true, data: sanitizeConfigForClient(row, req) });
+        } catch (err) {
+            return res.status(500).json({ error: 'Error cargando configuración CRM & IA' });
+        }
+    });
+
+    router.put('/config', verifyToken, requireRole(['admin']), async (req, res) => {
+        try {
+            const current = await ensureConfigRow();
+            const body = req.body || {};
+
+            const providerMode = ALLOWED_PROVIDERS.has(body.providerMode) ? body.providerMode : current.provider_mode;
+            const aiProvider = ALLOWED_AI_PROVIDERS.has(body.aiProvider) ? body.aiProvider : current.ai_provider;
+            const phoneNumberId = String(body.phoneNumberId ?? current.phone_number_id ?? '').trim().slice(0, 64);
+            const wabaId = String(body.wabaId ?? current.waba_id ?? '').trim().slice(0, 64);
+            const metaAppId = String(body.metaAppId ?? current.meta_app_id ?? '').trim().slice(0, 64);
+            const embeddedConfigId = String(body.embeddedConfigId ?? current.embedded_config_id ?? '').trim().slice(0, 64);
+            const aiModel = String(body.aiModel ?? current.ai_model ?? DEFAULT_GEMINI_MODEL).trim().slice(0, 80) || DEFAULT_GEMINI_MODEL;
+            const aiCustomEndpoint = aiProvider === 'custom'
+                ? validateAiEndpoint(body.aiCustomEndpoint ?? current.ai_custom_endpoint ?? '')
+                : '';
+
+            const botName = String(body.botName ?? current.bot_name ?? 'Asistente Virtual').trim().slice(0, 80);
+            const rawInstructions = String(body.systemInstructions ?? current.system_instructions ?? '').trim();
+            const systemInstructions = (rawInstructions || DEFAULT_SYSTEM_INSTRUCTIONS).slice(0, 3000);
+            const welcomeDisclaimer = String(body.welcomeDisclaimer ?? current.welcome_disclaimer ?? '').trim().slice(0, 600);
+            const optOutKeywords = String(body.optOutKeywords ?? current.opt_out_keywords ?? 'STOP,NO MAS,NO MÁS,CANCELAR,BAJA').trim().slice(0, 200);
+            const humanHandoffMinutes = Math.max(5, Math.min(1440, parseInt(body.humanHandoffMinutes, 10) || current.human_handoff_minutes || 45));
+
+            const aiEnabled = body.aiEnabled !== undefined ? (body.aiEnabled ? 1 : 0) : current.ai_enabled;
+            const activeHoursOnly = body.activeHoursOnly !== undefined ? (body.activeHoursOnly ? 1 : 0) : current.active_hours_only;
+            const aiAllowOrderCreation = body.aiAllowOrderCreation !== undefined
+                ? (body.aiAllowOrderCreation ? 1 : 0)
+                : (current.ai_allow_order_creation ? 1 : 0);
+            const orderNotifyEnabled = body.orderNotifyEnabled !== undefined
+                ? (body.orderNotifyEnabled ? 1 : 0)
+                : (current.order_notify_enabled ? 1 : 0);
+            const orderNotifyStatusesJson = body.orderNotifyStatuses !== undefined
+                ? JSON.stringify(parseOrderNotifyStatuses(body.orderNotifyStatuses))
+                : (current.order_notify_statuses_json || JSON.stringify(parseOrderNotifyStatuses(null)));
+            const maxAiRepliesPerHour = Math.max(5, Math.min(200, parseInt(body.maxAiRepliesPerHour, 10) || current.max_ai_replies_per_hour || 25));
+
+            // Secrets: encrypt only if a new non-empty value is submitted
+            const accessTokenEnc = (typeof body.accessToken === 'string' && body.accessToken.trim())
+                ? encryptSecret(body.accessToken.trim())
+                : current.access_token_enc;
+            const appSecretEnc = (typeof body.appSecret === 'string' && body.appSecret.trim())
+                ? encryptSecret(body.appSecret.trim())
+                : current.app_secret_enc;
+            const aiApiKeyEnc = (typeof body.aiApiKey === 'string' && body.aiApiKey.trim())
+                ? encryptSecret(body.aiApiKey.trim())
+                : current.ai_api_key_enc;
+
+            await runAsync(
+                `UPDATE crm_whatsapp_config SET
+                    provider_mode = ?, phone_number_id = ?, waba_id = ?,
+                    meta_app_id = ?, embedded_config_id = ?,
+                    access_token_enc = ?, app_secret_enc = ?,
+                    ai_enabled = ?, ai_provider = ?, ai_model = ?,
+                    ai_api_key_enc = ?, ai_custom_endpoint = ?,
+                    bot_name = ?, system_instructions = ?, welcome_disclaimer = ?,
+                    human_handoff_minutes = ?, active_hours_only = ?, opt_out_keywords = ?,
+                    ai_allow_order_creation = ?, order_notify_enabled = ?,
+                    order_notify_statuses_json = ?, max_ai_replies_per_hour = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                 WHERE id = 'default'`,
+                [
+                    providerMode, phoneNumberId || null, wabaId || null,
+                    metaAppId || null, embeddedConfigId || null,
+                    accessTokenEnc, appSecretEnc,
+                    aiEnabled, aiProvider, aiModel,
+                    aiApiKeyEnc, aiCustomEndpoint || null,
+                    botName, systemInstructions || null, welcomeDisclaimer || null,
+                    humanHandoffMinutes, activeHoursOnly, optOutKeywords,
+                    aiAllowOrderCreation, orderNotifyEnabled,
+                    orderNotifyStatusesJson, maxAiRepliesPerHour,
+                ]
+            );
+
+            logAudit('CRM_AI_CONFIG_UPDATE', req.user?.id || 'admin', req.ip, {
+                providerMode,
+                aiProvider,
+                aiEnabled: Boolean(aiEnabled),
+            });
+
+            const updated = await ensureConfigRow();
+            return res.json({
+                success: true,
+                message: 'Configuración de WhatsApp & IA guardada de forma segura',
+                data: sanitizeConfigForClient(updated, req),
+            });
+        } catch (err) {
+            return res.status(400).json({ error: err.message || 'Error guardando configuración CRM & IA' });
+        }
+    });
+
+    router.post('/regenerate-verify-token', verifyToken, requireRole(['admin']), async (req, res) => {
+        try {
+            const nextToken = `dg_wa_${crypto.randomBytes(16).toString('hex')}`;
+            await ensureConfigRow();
+            await runAsync(
+                `UPDATE crm_whatsapp_config SET verify_token = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 'default'`,
+                [nextToken]
+            );
+            logAudit('CRM_VERIFY_TOKEN_REGENERATED', req.user?.id || 'admin', req.ip, {});
+            const updated = await ensureConfigRow();
+            return res.json({ success: true, data: sanitizeConfigForClient(updated, req) });
+        } catch (err) {
+            return res.status(500).json({ error: 'No se pudo regenerar el Verify Token' });
+        }
+    });
+
+    // ============================================================
+    // 3. LIVE META CLOUD API & AI PROVIDER CONNECTION TESTS
+    // ============================================================
+    router.post('/test-meta-connection', verifyToken, requireRole(['admin']), async (req, res) => {
+        try {
+            const current = await ensureConfigRow();
+            const phoneNumberId = String(req.body?.phoneNumberId || current.phone_number_id || '').trim();
+            const rawToken = String(req.body?.accessToken || '').trim() || decryptSecret(current.access_token_enc);
+
+            if (!phoneNumberId || !rawToken) {
+                return res.status(400).json({ error: 'Debes ingresar el Phone Number ID y el Token de acceso de Meta' });
+            }
+            if (!/^[0-9]{5,30}$/.test(phoneNumberId)) {
+                return res.status(400).json({ error: 'El Phone Number ID debe contener solo dígitos' });
+            }
+
+            const metaRes = await axios.get(
+                `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(phoneNumberId)}`,
+                {
+                    params: { fields: 'display_phone_number,verified_name,quality_rating,code_verification_status,name_status' },
+                    headers: { Authorization: `Bearer ${rawToken}` },
+                    timeout: 10000,
+                    maxRedirects: 0,
+                    validateStatus: () => true,
+                }
+            );
+
+            if (metaRes.status < 200 || metaRes.status >= 300) {
+                const metaErr = metaRes.data?.error?.message || `Meta respondió con estado ${metaRes.status}`;
+                await runAsync(
+                    `UPDATE crm_whatsapp_config SET connection_status = 'error', updated_at = CURRENT_TIMESTAMP WHERE id = 'default'`
+                );
+                return res.status(400).json({ error: `Error de Meta Cloud API: ${metaErr}` });
+            }
+
+            const info = metaRes.data || {};
+            const phoneToSave = String(req.body?.phoneNumberId || '').trim() || current.phone_number_id;
+            const accessToSave = String(req.body?.accessToken || '').trim()
+                ? encryptSecret(String(req.body.accessToken).trim())
+                : current.access_token_enc;
+
+            await runAsync(
+                `UPDATE crm_whatsapp_config SET
+                    phone_number_id = ?, access_token_enc = ?,
+                    display_phone = ?, verified_name = ?, quality_rating = ?,
+                    connection_status = 'connected', last_verified_at = CURRENT_TIMESTAMP,
+                    updated_at = CURRENT_TIMESTAMP
+                 WHERE id = 'default'`,
+                [phoneToSave || null, accessToSave, info.display_phone_number || null, info.verified_name || null, info.quality_rating || null]
+            );
+
+            const updated = await ensureConfigRow();
+            return res.json({
+                success: true,
+                message: 'Conexión oficial verificada con Meta Cloud API',
+                meta: info,
+                data: sanitizeConfigForClient(updated, req),
+            });
+        } catch (err) {
+            return res.status(502).json({ error: err.message || 'No se pudo conectar con Meta Graph API' });
+        }
+    });
+
+    router.post('/test-ai-connection', verifyToken, requireRole(['admin']), checkFeature('aiCrmBot'), async (req, res) => {
+        try {
+            const current = await ensureConfigRow();
+            const provider = ALLOWED_AI_PROVIDERS.has(req.body?.aiProvider) ? req.body.aiProvider : (current.ai_provider || 'gemini');
+            const model = String(req.body?.aiModel || current.ai_model || DEFAULT_GEMINI_MODEL).trim();
+            const apiKey = String(req.body?.aiApiKey || '').trim() || decryptSecret(current.ai_api_key_enc);
+            const customEndpoint = provider === 'custom'
+                ? validateAiEndpoint(req.body?.aiCustomEndpoint || current.ai_custom_endpoint || '')
+                : '';
+
+            if (!apiKey && provider !== 'custom') {
+                return res.status(400).json({ error: 'Ingresa la API Key del proveedor de IA para probar' });
+            }
+            if (provider === 'custom' && !customEndpoint) {
+                return res.status(400).json({ error: 'Ingresa la URL del endpoint de IA personalizado' });
+            }
+
+            const startedAt = Date.now();
+            let replyText = '';
+
+            if (provider === 'gemini') {
+                const r = await axios.post(
+                    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+                    {
+                        contents: [{ parts: [{ text: 'Responde únicamente con la palabra: OK' }] }],
+                        generationConfig: { maxOutputTokens: 16, temperature: 0 },
+                    },
+                    {
+                        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+                        timeout: 12000,
+                        maxRedirects: 0,
+                        validateStatus: () => true,
+                    }
+                );
+                if (r.status < 200 || r.status >= 300) {
+                    const msg = r.data?.error?.message || `Estado ${r.status}`;
+                    return res.status(400).json({ error: `Gemini respondió error: ${msg}` });
+                }
+                replyText = r.data?.candidates?.[0]?.content?.parts?.[0]?.text || 'OK';
+            } else {
+                const baseUrl = provider === 'openai' ? 'https://api.openai.com/v1' : customEndpoint;
+                const headers = { 'Content-Type': 'application/json' };
+                if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+                const r = await axios.post(
+                    `${baseUrl}/chat/completions`,
+                    {
+                        model,
+                        messages: [{ role: 'user', content: 'Responde únicamente con la palabra: OK' }],
+                        max_tokens: 16,
+                        temperature: 0,
+                    },
+                    {
+                        headers,
+                        timeout: 12000,
+                        maxRedirects: 0,
+                        validateStatus: () => true,
+                    }
+                );
+                if (r.status < 200 || r.status >= 300) {
+                    const msg = r.data?.error?.message || `Estado ${r.status}`;
+                    return res.status(400).json({ error: `El proveedor de IA respondió error: ${msg}` });
+                }
+                replyText = r.data?.choices?.[0]?.message?.content || 'OK';
+            }
+
+            if (req.body?.autoSave) {
+                const encKey = String(req.body?.aiApiKey || '').trim()
+                    ? encryptSecret(String(req.body.aiApiKey).trim())
+                    : current.ai_api_key_enc;
+                await runAsync(
+                    `UPDATE crm_whatsapp_config SET
+                        ai_provider = ?, ai_model = ?, ai_api_key_enc = ?, ai_custom_endpoint = ?,
+                        updated_at = CURRENT_TIMESTAMP
+                     WHERE id = 'default'`,
+                    [provider, model, encKey, customEndpoint || null]
+                );
+            }
+
+            const updated = await ensureConfigRow();
+            return res.json({
+                success: true,
+                message: `Conexión con ${provider.toUpperCase()} (${model}) exitosa en ${Date.now() - startedAt} ms`,
+                sampleReply: String(replyText).trim().slice(0, 40),
+                data: req.body?.autoSave ? sanitizeConfigForClient(updated, req) : undefined,
+            });
+        } catch (err) {
+            return res.status(502).json({ error: err.message || 'No se pudo contactar al servicio de IA' });
+        }
+    });
+
+    // ============================================================
+    // 4. META MESSAGE TEMPLATES SYNC
+    // ============================================================
+    router.get('/templates', verifyToken, requireRole(['admin', 'cajero']), checkFeature('aiCrmTemplates'), async (_req, res) => {
+        try {
+            const rows = await allAsync('SELECT * FROM crm_templates ORDER BY name ASC');
+            return res.json({ success: true, data: rows });
+        } catch (err) {
+            return res.status(500).json({ error: 'Error cargando plantillas sincronizadas' });
+        }
+    });
+
+    router.post('/templates/sync', verifyToken, requireRole(['admin']), checkFeature('aiCrmTemplates'), async (req, res) => {
+        try {
+            const current = await ensureConfigRow();
+            const wabaId = String(req.body?.wabaId || current.waba_id || '').trim();
+            const rawToken = decryptSecret(current.access_token_enc);
+
+            if (!wabaId || !rawToken) {
+                return res.status(400).json({ error: 'Configura primero el WABA ID y el Token permanente de Meta' });
+            }
+            if (!/^[0-9]{5,30}$/.test(wabaId)) {
+                return res.status(400).json({ error: 'WABA ID inválido' });
+            }
+
+            const metaRes = await axios.get(
+                `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(wabaId)}/message_templates`,
+                {
+                    params: { fields: 'id,name,category,language,status,components', limit: 50 },
+                    headers: { Authorization: `Bearer ${rawToken}` },
+                    timeout: 12000,
+                    maxRedirects: 0,
+                    validateStatus: () => true,
+                }
+            );
+
+            if (metaRes.status < 200 || metaRes.status >= 300) {
+                const metaErr = metaRes.data?.error?.message || `Estado ${metaRes.status}`;
+                return res.status(400).json({ error: `Error sincronizando plantillas de Meta: ${metaErr}` });
+            }
+
+            const templates = Array.isArray(metaRes.data?.data) ? metaRes.data.data : [];
+            await runAsync('DELETE FROM crm_templates');
+            for (const tpl of templates) {
+                const bodyComp = (tpl.components || []).find((c) => c.type === 'BODY');
+                await runAsync(
+                    `INSERT INTO crm_templates (id, meta_template_id, name, category, language, status, body_text, components_json, synced_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+                    [
+                        crypto.randomUUID(),
+                        tpl.id || null,
+                        tpl.name || 'sin_nombre',
+                        tpl.category || 'UTILITY',
+                        tpl.language || 'es',
+                        tpl.status || 'PENDING',
+                        bodyComp?.text || '',
+                        JSON.stringify(tpl.components || []),
+                    ]
+                );
+            }
+
+            const rows = await allAsync('SELECT * FROM crm_templates ORDER BY name ASC');
+            return res.json({
+                success: true,
+                message: `${rows.length} plantilla(s) sincronizada(s) desde Meta`,
+                data: rows,
+            });
+        } catch (err) {
+            return res.status(502).json({ error: err.message || 'Error de red sincronizando plantillas' });
+        }
+    });
+
+    // ============================================================
+    // 5. PHASE 1: OMNICHANNEL INBOX, REPLY, TEMPLATES & SIMULATOR
+    // ============================================================
+    router.get('/metrics', verifyToken, requireRole(['admin', 'cajero']), checkFeature('aiCrmInbox'), async (_req, res) => {
+        try {
+            const metrics = await getCrmMetricsSummary();
+            return res.json({ success: true, data: metrics });
+        } catch (err) {
+            return res.status(500).json({ error: 'Error calculando métricas del CRM' });
+        }
+    });
+
+    router.get('/conversations', verifyToken, requireRole(['admin', 'cajero']), checkFeature('aiCrmInbox'), async (req, res) => {
+        try {
+            const status = String(req.query.status || 'all').trim();
+            const q = String(req.query.q || '').trim().toLowerCase();
+
+            const conditions = [];
+            const params = [];
+
+            if (status === 'opted_out') {
+                conditions.push('c.opted_out = 1');
+            } else if (status && status !== 'all' && ALLOWED_CONV_MODES.has(status)) {
+                conditions.push('c.status = ? AND COALESCE(c.opted_out, 0) = 0');
+                params.push(status);
+            }
+
+            if (q) {
+                conditions.push('(LOWER(COALESCE(c.customer_name, \'\')) LIKE ? OR c.wa_phone LIKE ? OR LOWER(COALESCE(c.last_message_preview, \'\')) LIKE ?)');
+                const like = `%${q}%`;
+                params.push(like, like, like);
+            }
+
+            const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+            const rows = await allAsync(
+                `SELECT c.*,
+                        cu.total_orders AS customer_total_orders,
+                        cu.total_spent AS customer_total_spent,
+                        cu.address AS customer_address
+                 FROM crm_conversations c
+                 LEFT JOIN customers cu ON cu.phone = c.customer_id
+                 ${whereClause}
+                 ORDER BY COALESCE(c.last_message_at, c.created_at) DESC
+                 LIMIT 100`,
+                params
+            );
+
+            const data = await Promise.all(
+                rows.map(async (row) => ({
+                    ...row,
+                    optedOut: Boolean(row.opted_out),
+                    isSimulated: await isSimulatedConversation(row),
+                    within24h: isWithin24Hours(row.last_customer_msg_at),
+                }))
+            );
+
+            return res.json({ success: true, data });
+        } catch (err) {
+            return res.status(500).json({ error: 'Error cargando conversaciones del CRM' });
+        }
+    });
+
+    router.get('/conversations/:id/messages', verifyToken, requireRole(['admin', 'cajero']), checkFeature('aiCrmInbox'), async (req, res) => {
+        try {
+            const { id } = req.params;
+            const conv = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [id]);
+            if (!conv) {
+                return res.status(404).json({ error: 'Conversación no encontrada' });
+            }
+
+            const simulated = await isSimulatedConversation(conv);
+            if (conv.unread_count > 0) {
+                await runAsync('UPDATE crm_conversations SET unread_count = 0 WHERE id = ?', [id]);
+                conv.unread_count = 0;
+                if (io) {
+                    io.to(CRM_INBOX_ROOMS).emit('crm_conversation_updated', {
+                        ...conv,
+                        optedOut: Boolean(conv.opted_out),
+                        isSimulated: simulated,
+                        within24h: isWithin24Hours(conv.last_customer_msg_at),
+                    });
+                }
+            }
+
+            const [messages, customer, recentOrders] = await Promise.all([
+                allAsync(
+                    `SELECT * FROM crm_messages
+                     WHERE conversation_id = ?
+                     ORDER BY created_at ASC, rowid ASC
+                     LIMIT 200`,
+                    [id]
+                ),
+                matchCustomerByPhone(conv.wa_phone),
+                getRecentCustomerOrders(conv.wa_phone),
+            ]);
+
+            return res.json({
+                success: true,
+                conversation: {
+                    ...conv,
+                    optedOut: Boolean(conv.opted_out),
+                    isSimulated: simulated,
+                    within24h: isWithin24Hours(conv.last_customer_msg_at),
+                },
+                customer,
+                recentOrders,
+                messages,
+            });
+        } catch (err) {
+            return res.status(500).json({ error: 'Error cargando historial de mensajes' });
+        }
+    });
+
+    router.post('/conversations/:id/messages', verifyToken, requireRole(['admin', 'cajero']), checkFeature('aiCrmInbox'), async (req, res) => {
+        try {
+            const { id } = req.params;
+            const content = String(req.body?.content || '').trim();
+            const asCustomer = Boolean(req.body?.asCustomer);
+            const clientReqId = String(req.body?.clientRequestId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+            if (!content) {
+                return res.status(400).json({ error: 'Escribe un mensaje antes de enviar' });
+            }
+
+            const conv = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [id]);
+            if (!conv) {
+                return res.status(404).json({ error: 'Conversación no encontrada' });
+            }
+
+            const simulated = await isSimulatedConversation(conv);
+
+            if (simulated) {
+                const configRow = await ensureConfigRow();
+                if (asCustomer) {
+                    const inbound = await saveAndEmitMessage({
+                        conversationId: conv.id,
+                        waMessageId: `sim_in_${clientReqId || crypto.randomUUID()}`,
+                        direction: 'inbound',
+                        senderType: 'customer',
+                        messageType: 'text',
+                        content,
+                        status: 'received',
+                        isCustomerMessage: true,
+                        io,
+                    });
+                    if (inbound.duplicated) {
+                        const latestConv = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [conv.id]);
+                        return res.json({
+                            success: true,
+                            simulated: true,
+                            duplicated: true,
+                            messages: [],
+                            conversation: {
+                                ...latestConv,
+                                optedOut: Boolean(latestConv?.opted_out),
+                                isSimulated: true,
+                                within24h: true,
+                            },
+                        });
+                    }
+                    await runAsync('UPDATE crm_conversations SET unread_count = 0 WHERE id = ?', [conv.id]);
+
+                    const freshConv = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [conv.id]);
+                    const result = await evaluateAndGenerateBotReply({
+                        configRow,
+                        conversation: freshConv,
+                        incomingText: content,
+                        skipMetaSend: true,
+                        io,
+                    });
+
+                    const createdMessages = [inbound.message].filter(Boolean);
+                    let latestConv = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [conv.id]);
+
+                    if (result.reply) {
+                        const outbound = await saveAndEmitMessage({
+                            conversationId: conv.id,
+                            waMessageId: `sim_out_${crypto.randomUUID()}`,
+                            direction: 'outbound',
+                            senderType: 'bot',
+                            messageType: 'text',
+                            content: result.reply,
+                            status: 'simulated',
+                            isCustomerMessage: false,
+                            io,
+                        });
+                        if (outbound.message) createdMessages.push(outbound.message);
+                        latestConv = outbound.conversation || latestConv;
+                    }
+
+                    const enrichedConv = {
+                        ...latestConv,
+                        optedOut: Boolean(latestConv?.opted_out),
+                        isSimulated: true,
+                        within24h: true,
+                    };
+                    if (io) io.to(CRM_INBOX_ROOMS).emit('crm_conversation_updated', enrichedConv);
+
+                    return res.json({
+                        success: true,
+                        simulated: true,
+                        action: result.action,
+                        reason: result.reason || null,
+                        messages: createdMessages,
+                        message: createdMessages[createdMessages.length - 1] || null,
+                        conversation: enrichedConv,
+                    });
+                }
+
+                // Simulated human operator reply (local sandbox, no Meta call)
+                const mins = Math.max(5, Number(configRow.human_handoff_minutes) || 45);
+                const handoffUntil = new Date(Date.now() + mins * 60 * 1000).toISOString();
+                await runAsync(
+                    `UPDATE crm_conversations
+                     SET status = 'human', assigned_user_id = ?, human_handoff_until = ?, unread_count = 0, is_simulated = 1, updated_at = CURRENT_TIMESTAMP
+                     WHERE id = ?`,
+                    [req.user?.id || null, handoffUntil, id]
+                );
+                const saved = await saveAndEmitMessage({
+                    conversationId: conv.id,
+                    waMessageId: `sim_human_${crypto.randomUUID()}`,
+                    direction: 'outbound',
+                    senderType: 'human',
+                    messageType: 'text',
+                    content,
+                    status: 'simulated',
+                    isCustomerMessage: false,
+                    io,
+                });
+                return res.json({
+                    success: true,
+                    simulated: true,
+                    message: saved.message,
+                    messages: saved.message ? [saved.message] : [],
+                    conversation: {
+                        ...saved.conversation,
+                        optedOut: Boolean(saved.conversation?.opted_out),
+                        isSimulated: true,
+                        within24h: true,
+                    },
+                });
+            }
+
+            if (conv.opted_out) {
+                return res.status(400).json({ error: 'Este cliente solicitó no recibir más mensajes automáticos o comerciales (Opt-Out).' });
+            }
+            if (!isWithin24Hours(conv.last_customer_msg_at)) {
+                return res.status(400).json({
+                    error: 'Han pasado más de 24 horas desde el último mensaje del cliente. Por política de Meta debes enviar una Plantilla Aprobada.',
+                    code: 'WINDOW_24H_EXPIRED',
+                });
+            }
+
+            const configRow = await ensureConfigRow();
+            const mins = Math.max(5, Number(configRow.human_handoff_minutes) || 45);
+            const handoffUntil = new Date(Date.now() + mins * 60 * 1000).toISOString();
+
+            await runAsync(
+                `UPDATE crm_conversations
+                 SET status = 'human', assigned_user_id = ?, human_handoff_until = ?, unread_count = 0, updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ?`,
+                [req.user?.id || null, handoffUntil, id]
+            );
+
+            const updatedConv = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [id]);
+            const saved = await sendAndRecordOutboundText({
+                configRow,
+                conversation: updatedConv,
+                content,
+                senderType: 'human',
+                io,
+            });
+
+            return res.json({
+                success: true,
+                message: saved.message,
+                conversation: {
+                    ...saved.conversation,
+                    optedOut: Boolean(saved.conversation?.opted_out),
+                    isSimulated: false,
+                    within24h: isWithin24Hours(saved.conversation?.last_customer_msg_at),
+                },
+            });
+        } catch (err) {
+            return res.status(400).json({ error: err.message || 'No se pudo enviar el mensaje por Meta Cloud API' });
+        }
+    });
+
+    router.delete('/conversations/:id', verifyToken, requireRole(['admin']), checkFeature('aiCrmInbox'), async (req, res) => {
+        try {
+            const { id } = req.params;
+            const conv = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [id]);
+            if (!conv) {
+                return res.status(404).json({ error: 'Conversación no encontrada' });
+            }
+            if (!(await isSimulatedConversation(conv))) {
+                return res.status(400).json({ error: 'Solo se pueden eliminar conversaciones de simulación local' });
+            }
+            await runAsync('DELETE FROM crm_messages WHERE conversation_id = ?', [id]);
+            await runAsync('DELETE FROM crm_conversations WHERE id = ?', [id]);
+            return res.json({ success: true });
+        } catch (err) {
+            return res.status(500).json({ error: 'No se pudo eliminar la conversación simulada' });
+        }
+    });
+
+    router.post('/conversations/:id/template', verifyToken, requireRole(['admin', 'cajero']), checkFeature('aiCrmInbox'), checkFeature('aiCrmTemplates'), async (req, res) => {
+        try {
+            const { id } = req.params;
+            const templateName = String(req.body?.templateName || '').trim();
+            const languageCode = String(req.body?.languageCode || 'es').trim();
+            const bodyParams = Array.isArray(req.body?.bodyParams) ? req.body.bodyParams : [];
+
+            if (!templateName) {
+                return res.status(400).json({ error: 'Selecciona una plantilla aprobada de Meta' });
+            }
+
+            const conv = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [id]);
+            if (!conv) {
+                return res.status(404).json({ error: 'Conversación no encontrada' });
+            }
+            if (conv.opted_out) {
+                return res.status(400).json({ error: 'Este cliente solicitó Opt-Out y no debe recibir plantillas' });
+            }
+
+            const tpl = await getAsync('SELECT * FROM crm_templates WHERE name = ? AND language = ?', [templateName, languageCode]);
+            const configRow = await ensureConfigRow();
+
+            let waMessageId = null;
+            let status = 'sent';
+            let errorMessage = null;
+
+            try {
+                const sent = await sendWhatsAppTemplate(configRow, conv.wa_phone, templateName, languageCode, bodyParams);
+                waMessageId = sent.waMessageId;
+            } catch (err) {
+                status = 'failed';
+                errorMessage = err.message || 'Error enviando plantilla por Meta';
+            }
+
+            const renderedBody = tpl?.body_text
+                ? tpl.body_text.replace(/\{\{(\d+)\}\}/g, (_, n) => String(bodyParams[Number(n) - 1] ?? `{{${n}}}`))
+                : `[Plantilla Meta: ${templateName}]`;
+
+            const saved = await saveAndEmitMessage({
+                conversationId: conv.id,
+                waMessageId,
+                direction: 'outbound',
+                senderType: 'human',
+                messageType: 'template',
+                content: renderedBody,
+                templateName,
+                status,
+                errorMessage,
+                isCustomerMessage: false,
+                io,
+            });
+
+            if (status === 'failed') {
+                return res.status(400).json({ error: errorMessage, message: saved.message });
+            }
+
+            return res.json({
+                success: true,
+                message: saved.message,
+                conversation: {
+                    ...saved.conversation,
+                    optedOut: Boolean(saved.conversation?.opted_out),
+                    within24h: isWithin24Hours(saved.conversation?.last_customer_msg_at),
+                },
+            });
+        } catch (err) {
+            return res.status(500).json({ error: err.message || 'Error enviando plantilla de Meta' });
+        }
+    });
+
+    router.patch('/conversations/:id/mode', verifyToken, requireRole(['admin', 'cajero']), checkFeature('aiCrmInbox'), async (req, res) => {
+        try {
+            const { id } = req.params;
+            const nextStatus = String(req.body?.status || '').trim();
+            const resetOptOut = Boolean(req.body?.resetOptOut);
+
+            if (!ALLOWED_CONV_MODES.has(nextStatus)) {
+                return res.status(400).json({ error: 'Estado de conversación inválido (usa bot, human o closed)' });
+            }
+
+            const conv = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [id]);
+            if (!conv) {
+                return res.status(404).json({ error: 'Conversación no encontrada' });
+            }
+
+            const configRow = await ensureConfigRow();
+            const mins = Math.max(5, Number(configRow.human_handoff_minutes) || 45);
+            const handoffUntil = nextStatus === 'human'
+                ? new Date(Date.now() + mins * 60 * 1000).toISOString()
+                : null;
+
+            await runAsync(
+                `UPDATE crm_conversations
+                 SET status = ?,
+                     human_handoff_until = ?,
+                     opted_out = CASE WHEN ? = 1 THEN 0 ELSE opted_out END,
+                     opted_out_at = CASE WHEN ? = 1 THEN NULL ELSE opted_out_at END,
+                     updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ?`,
+                [nextStatus, handoffUntil, resetOptOut ? 1 : 0, resetOptOut ? 1 : 0, id]
+            );
+
+            const updated = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [id]);
+            const enriched = {
+                ...updated,
+                optedOut: Boolean(updated.opted_out),
+                isSimulated: await isSimulatedConversation(updated),
+                within24h: isWithin24Hours(updated.last_customer_msg_at),
+            };
+            if (io) io.to(CRM_INBOX_ROOMS).emit('crm_conversation_updated', enriched);
+
+            return res.json({ success: true, conversation: enriched });
+        } catch (err) {
+            return res.status(500).json({ error: 'Error actualizando modo de conversación' });
+        }
+    });
+
+    router.get('/context-preview', verifyToken, requireRole(['admin']), checkFeature('aiCrmBot'), async (req, res) => {
+        try {
+            const phone = normalizePhone(req.query.phone || '');
+            const ctx = await buildRestaurantContext(phone);
+            return res.json({ success: true, contextText: ctx.contextText });
+        } catch (err) {
+            return res.status(500).json({ error: 'Error generando contexto en tiempo real' });
+        }
+    });
+
+    router.post('/simulator', verifyToken, requireRole(['admin']), checkFeature('aiCrmBot'), async (req, res) => {
+        try {
+            const messageText = String(req.body?.message || '').trim();
+            const phone = normalizePhone(req.body?.phone || '573000000000') || '573000000000';
+            const saveToInbox = Boolean(req.body?.saveToInbox);
+            const clientReqId = String(req.body?.clientRequestId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+
+            if (!messageText) {
+                return res.status(400).json({ error: 'Escribe un mensaje de cliente para simular' });
+            }
+
+            const configRow = await ensureConfigRow();
+            let conv;
+
+            if (saveToInbox) {
+                conv = await getOrCreateConversation(phone, 'Cliente Simulador', true);
+                const inbound = await saveAndEmitMessage({
+                    conversationId: conv.id,
+                    waMessageId: `sim_in_${clientReqId || crypto.randomUUID()}`,
+                    direction: 'inbound',
+                    senderType: 'customer',
+                    messageType: 'text',
+                    content: messageText,
+                    status: 'received',
+                    isCustomerMessage: true,
+                    io,
+                });
+                if (inbound.duplicated) {
+                    return res.json({
+                        success: true,
+                        action: 'duplicated',
+                        reply: '',
+                        conversationId: conv.id,
+                    });
+                }
+                await runAsync('UPDATE crm_conversations SET unread_count = 0 WHERE id = ?', [conv.id]);
+                conv = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [conv.id]);
+            } else {
+                conv = {
+                    id: `sim_${phone}`,
+                    wa_phone: phone,
+                    status: 'bot',
+                    opted_out: 0,
+                    human_handoff_until: null,
+                };
+            }
+
+            const result = await evaluateAndGenerateBotReply({
+                configRow,
+                conversation: conv,
+                incomingText: messageText,
+                skipMetaSend: true,
+                io,
+            });
+
+            if (saveToInbox && result.reply) {
+                await saveAndEmitMessage({
+                    conversationId: conv.id,
+                    waMessageId: `sim_out_${crypto.randomUUID()}`,
+                    direction: 'outbound',
+                    senderType: 'bot',
+                    messageType: 'text',
+                    content: result.reply,
+                    status: 'simulated',
+                    isCustomerMessage: false,
+                    io,
+                });
+            }
+
+            return res.json({
+                success: true,
+                action: result.action,
+                reason: result.reason || null,
+                reply: result.reply || '',
+                createdOrder: result.createdOrder || null,
+                createdReservation: result.createdReservation || null,
+                conversationId: saveToInbox ? conv.id : null,
+            });
+        } catch (err) {
+            return res.status(400).json({ error: err.message || 'No se pudo ejecutar la simulación de IA' });
+        }
+    });
+
+    // ============================================================
+    // 6. EMBEDDED SIGNUP CALLBACK STUB (Phase 2 — Tech Provider)
+    // ============================================================
+    router.post('/embedded-signup/exchange', verifyToken, requireRole(['admin']), checkFeature('aiCrmEmbeddedSignup'), async (req, res) => {
+        return res.status(501).json({
+            error: 'Embedded Signup se activará en Fase 2 una vez aprobado el App Review de Tech Provider.',
+            code: 'TECH_PROVIDER_PHASE_2',
+        });
+    });
+
     return router;
 };

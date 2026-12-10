@@ -10,6 +10,7 @@ const { processProof } = require('../utils/imageProcessor');
 const { logAudit } = require('../utils/auditLogger');
 const { isSameDayOrder } = require('../utils/date-helper');
 const { verifyAdminCode, consumeAdminVerification } = require('../utils/admin-verifier');
+const { notifyOrderStatusViaWhatsApp } = require('../services/aiCrmService');
 
 const STAFF_ORDER_ROOMS = ['admin', 'cajero', 'supervisor', 'chef', 'cocinero', 'mesero', 'waiter'];
 
@@ -168,6 +169,14 @@ module.exports = (io) => {
                 // Si el pedido se actualizó a Cobrado, emitir cashflow_updated para sincronizar arqueos y saldos
                 if (status === 'Cobrado') {
                     io.to(['admin', 'cajero', 'supervisor']).emit('cashflow_updated', { type: 'order_updated', orderId: id });
+                }
+
+                if (status && status !== currentOrder.status) {
+                    setImmediate(() => {
+                        notifyOrderStatusViaWhatsApp({ id, client, phone, type }, status, io).catch((nErr) => {
+                            console.warn('⚠️ [AI-CRM Status Notify]:', nErr.message);
+                        });
+                    });
                 }
 
                 // Log audit for order edit

@@ -2,8 +2,10 @@ const sqlite3 = require('sqlite3');
 const path = require('path');
 const fs = require('fs');
 
-// Ensure data directory exists
-const dataDir = path.resolve(__dirname, 'data');
+// Ensure data directory exists (supports DATA_DIR override for isolated tests)
+const dataDir = process.env.DATA_DIR
+    ? path.resolve(process.env.DATA_DIR)
+    : path.resolve(__dirname, 'data');
 if (!fs.existsSync(dataDir)) {
     fs.mkdirSync(dataDir, { recursive: true });
 }
@@ -483,6 +485,90 @@ function initSchema() {
         active INTEGER DEFAULT 1,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
+
+    -- =============================================
+    -- CRM WHATSAPP OFICIAL (META CLOUD API) + IA
+    -- =============================================
+    CREATE TABLE IF NOT EXISTS crm_whatsapp_config (
+        id TEXT PRIMARY KEY DEFAULT 'default',
+        provider_mode TEXT DEFAULT 'direct',
+        phone_number_id TEXT,
+        waba_id TEXT,
+        display_phone TEXT,
+        verified_name TEXT,
+        quality_rating TEXT,
+        verify_token TEXT,
+        access_token_enc TEXT,
+        app_secret_enc TEXT,
+        meta_app_id TEXT,
+        embedded_config_id TEXT,
+        ai_enabled INTEGER DEFAULT 0,
+        ai_provider TEXT DEFAULT 'gemini',
+        ai_model TEXT DEFAULT 'gemini-3.5-flash-lite',
+        ai_api_key_enc TEXT,
+        ai_custom_endpoint TEXT,
+        bot_name TEXT DEFAULT 'Asistente Virtual',
+        system_instructions TEXT,
+        welcome_disclaimer TEXT DEFAULT 'Hola, soy el asistente virtual del restaurante. Puedo ayudarte con menú, precios, domicilios o el estado de tu pedido. Si prefieres, escribe "asesor" para hablar con una persona.',
+        human_handoff_minutes INTEGER DEFAULT 45,
+        active_hours_only INTEGER DEFAULT 0,
+        opt_out_keywords TEXT DEFAULT 'STOP,NO MAS,NO MÁS,CANCELAR,BAJA',
+        ai_allow_order_creation INTEGER DEFAULT 0,
+        order_notify_enabled INTEGER DEFAULT 0,
+        order_notify_statuses_json TEXT,
+        max_ai_replies_per_hour INTEGER DEFAULT 25,
+        connection_status TEXT DEFAULT 'disconnected',
+        last_verified_at DATETIME,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS crm_conversations (
+        id TEXT PRIMARY KEY,
+        customer_id TEXT,
+        wa_phone TEXT NOT NULL UNIQUE,
+        customer_name TEXT,
+        status TEXT DEFAULT 'bot',
+        assigned_user_id TEXT,
+        human_handoff_until DATETIME,
+        last_customer_msg_at DATETIME,
+        last_message_at DATETIME,
+        last_message_preview TEXT,
+        unread_count INTEGER DEFAULT 0,
+        opted_out INTEGER DEFAULT 0,
+        opted_out_at DATETIME,
+        is_simulated INTEGER DEFAULT 0,
+        pending_proof_path TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS crm_messages (
+        id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL,
+        wa_message_id TEXT UNIQUE,
+        direction TEXT NOT NULL,
+        sender_type TEXT NOT NULL,
+        message_type TEXT DEFAULT 'text',
+        content TEXT,
+        media_url TEXT,
+        template_name TEXT,
+        status TEXT DEFAULT 'sent',
+        error_message TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (conversation_id) REFERENCES crm_conversations(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS crm_templates (
+        id TEXT PRIMARY KEY,
+        meta_template_id TEXT,
+        name TEXT NOT NULL,
+        category TEXT NOT NULL,
+        language TEXT DEFAULT 'es',
+        status TEXT DEFAULT 'PENDING',
+        body_text TEXT,
+        components_json TEXT,
+        synced_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
     `;
 
     db.exec(schema, (err) => {
@@ -565,6 +651,35 @@ function initSchema() {
             // Migration: Add delivery_zone and delivery_fee to orders
             db.run("ALTER TABLE orders ADD COLUMN delivery_zone TEXT", (err) => { });
             db.run("ALTER TABLE orders ADD COLUMN delivery_fee REAL DEFAULT 0", (err) => { });
+
+            // Migration: Flag simulated CRM conversations cleanly & Phase 1.5 columns
+            db.run("ALTER TABLE crm_conversations ADD COLUMN is_simulated INTEGER DEFAULT 0", (err) => {
+                db.run(
+                    `UPDATE crm_conversations
+                     SET is_simulated = 1
+                     WHERE COALESCE(is_simulated, 0) = 0
+                       AND (customer_name = 'Cliente Simulador'
+                            OR EXISTS (SELECT 1 FROM crm_messages m WHERE m.conversation_id = crm_conversations.id AND m.wa_message_id LIKE 'sim_%'))`,
+                    () => { }
+                );
+            });
+            db.run("ALTER TABLE crm_conversations ADD COLUMN pending_proof_path TEXT", (err) => { });
+            db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN ai_allow_order_creation INTEGER DEFAULT 0", (err) => { });
+            db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN order_notify_enabled INTEGER DEFAULT 0", (err) => { });
+            db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN order_notify_statuses_json TEXT", (err) => { });
+            db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN max_ai_replies_per_hour INTEGER DEFAULT 25", (err) => { });
+
+            // Normalize legacy CRM orders created with 'Para Llevar' or empty type to DigiRest canonical 'Recoger'/'Domicilio'
+            db.run(
+                `UPDATE orders
+                 SET type = CASE
+                     WHEN delivery_zone IS NOT NULL AND delivery_zone != '' THEN 'Domicilio'
+                     WHEN address = 'Recoge en tienda' OR address = '' OR address IS NULL THEN 'Recoger'
+                     ELSE 'Domicilio'
+                 END
+                 WHERE waiterName = 'WhatsApp IA' AND (type IS NULL OR type IN ('', 'Para Llevar', 'Para Recoger'))`,
+                () => { }
+            );
 
             // Migration: Add payment destination accounts and mixed payment breakdown to orders
             db.run("ALTER TABLE orders ADD COLUMN account_id INTEGER", (err) => { });

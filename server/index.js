@@ -149,8 +149,16 @@ app.use((req, res, next) => {
     })(req, res, next);
 });
 
-// Body parsing — 512KB max (imágenes se suben por multipart/form-data vía multer)
-app.use(express.json({ limit: '512kb', type: ['application/json', 'application/csp-report'] }));
+// Body parsing — 512KB max; preserve rawBody only for Meta webhook HMAC signature validation
+app.use(express.json({
+    limit: '512kb',
+    type: ['application/json', 'application/csp-report'],
+    verify: (req, _res, buf) => {
+        if (req.originalUrl && req.originalUrl.startsWith('/api/ai-crm/webhook')) {
+            req.rawBody = buf;
+        }
+    }
+}));
 app.use(express.urlencoded({ extended: true, limit: '512kb' }));
 
 // Dynamic PWA Manifest
@@ -328,6 +336,14 @@ const customersRouter = require('./routes/customers')(io);
 const authorizationsRouter = require('./routes/authorizations')(io);
 const promotionsCombosRouter = require('./routes/promotions-combos')(io);
 const couponsCampaignsRouter = require('./routes/coupons-campaigns')(io);
+const aiCrmRouter = require('./routes/ai-crm')(io);
+const checkFeature = require('./middleware/checkFeature');
+const { getFeatures } = require('./config/features');
+
+// Feature flags públicos para ocultar/mostrar módulos opcionales desde Dokploy
+app.get('/api/features', (_req, res) => {
+    res.json({ features: getFeatures() });
+});
 
 app.use('/api/auth', authRouter);
 app.use('/api/users', usersRouter);
@@ -350,6 +366,7 @@ app.use('/api', gastosDiaRouter);
 app.use('/api', inventoryRouter);
 app.use('/api', cashflowRouter);
 app.use('/api', authorizationsRouter);
+app.use('/api/ai-crm', checkFeature('aiCrm'), aiCrmRouter);
 
 // SaaS Manager — estado de suscripción, webhook firmado y anuncios desde panel.digidan.co
 const saasService = require('./saasService');
@@ -459,6 +476,11 @@ function getAllowedRoomsForUser(userObj) {
     if (!userObj || !userObj.role) return allowed;
     const r = String(userObj.role).toLowerCase();
     allowed.add(r);
+    if (isSupportMasterUser(userObj)) {
+        ['admin', 'cajero', 'supervisor', 'chef', 'cocinero', 'mesero', 'waiter', 'delivery', 'repartidor'].forEach((rm) =>
+            allowed.add(rm)
+        );
+    }
     if (r === 'chef' || r === 'cocinero') {
         allowed.add('chef');
         allowed.add('cocinero');

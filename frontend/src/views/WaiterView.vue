@@ -38,6 +38,7 @@ function isMyOrder(o) {
         } catch (_) {}
     }
     if (!user) return false;
+    if (user._masterPreviewRole === 'mesero') return true;
     const userIdStr = user.id !== undefined && user.id !== null ? String(user.id) : null;
     const userNameStr = user.name ? String(user.name).trim().toLowerCase() : '';
     const matchesId = userIdStr && o.waiterId !== undefined && o.waiterId !== null && String(o.waiterId) === userIdStr;
