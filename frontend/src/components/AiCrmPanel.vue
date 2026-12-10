@@ -28,6 +28,8 @@ const templates = ref([]);
 const crmMetrics = ref(null);
 const isLoadingMetrics = ref(false);
 const webhookDiagnostic = ref(null);
+const reviewsList = ref([]);
+const isLoadingReviews = ref(false);
 
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const DEFAULT_RESTAURANT_INSTRUCTIONS = [
@@ -91,6 +93,9 @@ const form = reactive({
         Anulado: { enabled: false, templateName: '' },
     },
     maxAiRepliesPerHour: 25,
+    reviewFollowupEnabled: true,
+    reviewFollowupMinutes: 30,
+    reviewFollowupAutoPublish: true,
     connectionStatus: 'disconnected',
     lastVerifiedAt: null,
     updatedAt: null,
@@ -241,6 +246,9 @@ function applyConfigData(data) {
         }
     }
     form.maxAiRepliesPerHour = Number(data.maxAiRepliesPerHour) || 25;
+    form.reviewFollowupEnabled = data.reviewFollowupEnabled !== false;
+    form.reviewFollowupMinutes = Number(data.reviewFollowupMinutes) || 30;
+    form.reviewFollowupAutoPublish = data.reviewFollowupAutoPublish !== false;
     form.connectionStatus = data.connectionStatus || 'disconnected';
     form.lastVerifiedAt = data.lastVerifiedAt || null;
     form.updatedAt = data.updatedAt || null;
@@ -290,6 +298,46 @@ async function loadMetrics() {
     }
 }
 
+async function loadReviews() {
+    if (!isEnabledAndAdmin.value) return;
+    isLoadingReviews.value = true;
+    try {
+        const res = await ApiClient.get('/ai-crm/reviews');
+        reviewsList.value = Array.isArray(res?.data) ? res.data : [];
+    } catch (err) {
+        toast(extractErrorMessage(err, 'No se pudieron cargar las reseñas.'), 'error');
+    } finally {
+        isLoadingReviews.value = false;
+    }
+}
+
+async function toggleReviewPublished(review) {
+    if (!isAdmin.value || !review?.id) return;
+    try {
+        const nextState = !review.published;
+        const res = await ApiClient.patch(`/ai-crm/reviews/${review.id}`, { published: nextState });
+        if (res?.data) {
+            const idx = reviewsList.value.findIndex(r => r.id === review.id);
+            if (idx >= 0) reviewsList.value[idx] = res.data;
+        }
+        toast(nextState ? 'Reseña publicada en la web.' : 'Reseña ocultada de la web.', 'success');
+    } catch (err) {
+        toast(extractErrorMessage(err, 'No se pudo actualizar la reseña.'), 'error');
+    }
+}
+
+async function deleteReview(review) {
+    if (!isAdmin.value || !review?.id) return;
+    if (typeof window !== 'undefined' && !window.confirm(`¿Eliminar la reseña de ${review.customer_name || 'Cliente'}?`)) return;
+    try {
+        await ApiClient.delete(`/ai-crm/reviews/${review.id}`);
+        reviewsList.value = reviewsList.value.filter(r => r.id !== review.id);
+        toast('Reseña eliminada.', 'success');
+    } catch (err) {
+        toast(extractErrorMessage(err, 'No se pudo eliminar la reseña.'), 'error');
+    }
+}
+
 async function saveConfig() {
     if (!isEnabledAndAdmin.value || isSaving.value) return;
     isSaving.value = true;
@@ -314,6 +362,9 @@ async function saveConfig() {
             orderNotifyEnabled: form.orderNotifyEnabled,
             orderNotifyStatuses: form.orderNotifyStatuses,
             maxAiRepliesPerHour: Math.max(5, Number(form.maxAiRepliesPerHour) || 25),
+            reviewFollowupEnabled: form.reviewFollowupEnabled,
+            reviewFollowupMinutes: Math.max(5, Math.min(240, Number(form.reviewFollowupMinutes) || 30)),
+            reviewFollowupAutoPublish: form.reviewFollowupAutoPublish,
         };
 
         if (form.accessTokenInput.trim()) {
@@ -515,6 +566,9 @@ watch(activeSubTab, (tab) => {
     if (tab === 'templates' && isEnabledAndAdmin.value && uiStore.hasFeature('aiCrmTemplates')) {
         loadTemplates();
     }
+    if (tab === 'reviews' && isEnabledAndAdmin.value) {
+        loadReviews();
+    }
     loadMetrics();
 });
 
@@ -530,6 +584,12 @@ function onSocketWebhookPing(payload) {
     }
 }
 
+function onPublicReviewsUpdated() {
+    if (isEnabledAndAdmin.value && activeSubTab.value === 'reviews') {
+        loadReviews();
+    }
+}
+
 onMounted(() => {
     window.addEventListener('digirest:ai-crm-tab-opened', handleTabOpened);
     const sock = getSocket() || window.socket;
@@ -537,17 +597,19 @@ onMounted(() => {
         sock.on('crm_message_created', scheduleMetricsRefresh);
         sock.on('crm_conversation_updated', scheduleMetricsRefresh);
         sock.on('crm_webhook_ping', onSocketWebhookPing);
+        sock.on('public_reviews_updated', onPublicReviewsUpdated);
     }
 });
 
 onUnmounted(() => {
     clearTimeout(metricsRefreshTimer);
     window.removeEventListener('digirest:ai-crm-tab-opened', handleTabOpened);
-    const sock = window.socket;
+    const sock = getSocket() || window.socket;
     if (sock) {
         sock.off('crm_message_created', scheduleMetricsRefresh);
         sock.off('crm_conversation_updated', scheduleMetricsRefresh);
         sock.off('crm_webhook_ping', onSocketWebhookPing);
+        sock.off('public_reviews_updated', onPublicReviewsUpdated);
     }
 });
 </script>
@@ -721,6 +783,19 @@ onUnmounted(() => {
             >
                 <i class="fas fa-comments text-sm"></i>
                 Bandeja En Vivo
+            </button>
+            <button
+                type="button"
+                @click="activeSubTab = 'reviews'"
+                :class="[
+                    'px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer',
+                    activeSubTab === 'reviews'
+                        ? 'btn-system-primary shadow-xs'
+                        : 'text-gray-600 hover:bg-gray-100'
+                ]"
+            >
+                <i class="fas fa-star text-sm"></i>
+                Reseñas Web
             </button>
         </div>
 
@@ -1391,6 +1466,46 @@ onUnmounted(() => {
                             </div>
                         </label>
                     </div>
+
+                    <div class="p-3.5 rounded-xl border border-emerald-100 bg-emerald-50/50 space-y-3">
+                        <label class="flex items-start gap-2.5 cursor-pointer">
+                            <input
+                                v-model="form.reviewFollowupEnabled"
+                                type="checkbox"
+                                class="w-4 h-4 accent-emerald-600 rounded cursor-pointer mt-0.5"
+                            />
+                            <div>
+                                <span class="text-xs font-bold text-gray-800 block">
+                                    Seguimiento post-pedido &amp; recolección de reseñas por WhatsApp
+                                </span>
+                                <span class="text-[11px] text-gray-600">
+                                    Al pasar el tiempo configurado tras finalizar un pedido (Entregado o Cobrado), la IA pregunta cómo les fue y guarda su reseña para la plataforma web.
+                                </span>
+                            </div>
+                        </label>
+                        <div v-if="form.reviewFollowupEnabled" class="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-6">
+                            <div>
+                                <label class="block text-[11px] font-bold text-gray-700 mb-1">Espera tras finalizar (min)</label>
+                                <input
+                                    v-model.number="form.reviewFollowupMinutes"
+                                    type="number"
+                                    min="5"
+                                    max="240"
+                                    class="w-full px-3 py-2 rounded-xl border border-emerald-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                                />
+                            </div>
+                            <label class="flex items-center gap-2 p-2.5 rounded-xl bg-white border border-emerald-100 cursor-pointer sm:mt-4">
+                                <input
+                                    v-model="form.reviewFollowupAutoPublish"
+                                    type="checkbox"
+                                    class="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
+                                />
+                                <span class="text-[11px] font-semibold text-gray-700">
+                                    Auto-publicar reseñas de 4 y 5 estrellas
+                                </span>
+                            </label>
+                        </div>
+                    </div>
                 </div>
             </div>
 
@@ -1488,6 +1603,104 @@ onUnmounted(() => {
         <!-- SUB-TAB: BANDEJA EN VIVO (FASE 1 / 1.5) -->
         <div v-if="uiStore.hasFeature('aiCrmInbox')" v-show="!isAdmin || activeSubTab === 'inbox'">
             <AiCrmInbox :templates="templates" :is-admin="isAdmin" @open-templates="activeSubTab = 'templates'" />
+        </div>
+
+        <!-- SUB-TAB: RESEÑAS WEB -->
+        <div v-if="isAdmin" v-show="activeSubTab === 'reviews'" class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h3 class="text-sm font-bold text-gray-800 flex items-center gap-2">
+                        <i class="fas fa-star text-amber-500"></i>
+                        Reseñas Recolectadas por WhatsApp
+                    </h3>
+                    <p class="text-xs text-gray-500">
+                        Aquí ves las calificaciones que envían los clientes después de su pedido. Solo las marcadas como <strong>Publicada en Web</strong> aparecen en la tienda pública.
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    @click="loadReviews"
+                    :disabled="isLoadingReviews"
+                    class="px-3.5 py-2 rounded-xl border border-gray-200 text-gray-700 hover:bg-gray-50 text-xs font-bold flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50"
+                >
+                    <i :class="['fas fa-sync-alt', isLoadingReviews ? 'fa-spin' : '']"></i>
+                    Actualizar Reseñas
+                </button>
+            </div>
+
+            <div v-if="isLoadingReviews" class="py-12 text-center text-xs text-gray-400">
+                <i class="fas fa-spinner fa-spin mr-1"></i> Cargando reseñas...
+            </div>
+            <div v-else-if="reviewsList.length === 0" class="py-12 text-center border border-dashed border-gray-200 rounded-2xl">
+                <i class="far fa-star text-3xl text-gray-300 mb-2"></i>
+                <p class="text-xs font-bold text-gray-600">Aún no hay reseñas registradas.</p>
+                <p class="text-[11px] text-gray-400 mt-1">
+                    Cuando un cliente responda al seguimiento post-pedido (+{{ form.reviewFollowupMinutes || 30 }} min), la IA guardará aquí su calificación y comentario.
+                </p>
+            </div>
+            <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div
+                    v-for="rev in reviewsList"
+                    :key="rev.id"
+                    class="p-4 rounded-2xl border border-gray-100 bg-gray-50/70 flex flex-col justify-between gap-3"
+                >
+                    <div class="space-y-2">
+                        <div class="flex items-start justify-between gap-2">
+                            <div>
+                                <p class="text-xs font-extrabold text-gray-800">
+                                    {{ rev.customer_name || 'Cliente' }}
+                                    <span v-if="rev.order_id" class="text-[10px] font-mono text-gray-400 ml-1">#{{ rev.order_id }}</span>
+                                </p>
+                                <div class="flex items-center gap-1 mt-0.5 text-amber-400 text-xs">
+                                    <i v-for="n in 5" :key="n" :class="[n <= Number(rev.rating) ? 'fas' : 'far', 'fa-star']"></i>
+                                    <span class="text-[11px] font-bold text-gray-600 ml-1">{{ rev.rating }}/5</span>
+                                </div>
+                            </div>
+                            <span
+                                :class="[
+                                    'px-2 py-0.5 rounded-full text-[10px] font-bold border',
+                                    rev.published
+                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                        : 'bg-amber-50 text-amber-700 border-amber-200'
+                                ]"
+                            >
+                                {{ rev.published ? 'Publicada en Web' : 'Oculta (Privada)' }}
+                            </span>
+                        </div>
+                        <p class="text-xs text-gray-700 bg-white p-2.5 rounded-xl border border-gray-100 leading-relaxed">
+                            "{{ rev.comment || 'Sin comentario adicional.' }}"
+                        </p>
+                    </div>
+                    <div class="flex items-center justify-between gap-2 pt-1 border-t border-gray-200/60">
+                        <span class="text-[10px] text-gray-400">
+                            {{ rev.created_at ? new Date(rev.created_at).toLocaleString('es-CO') : '' }}
+                        </span>
+                        <div class="flex items-center gap-1.5">
+                            <button
+                                type="button"
+                                @click="toggleReviewPublished(rev)"
+                                :class="[
+                                    'px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer',
+                                    rev.published
+                                        ? 'bg-amber-100 text-amber-800 hover:bg-amber-200'
+                                        : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                                ]"
+                            >
+                                <i :class="['fas mr-1', rev.published ? 'fa-eye-slash' : 'fa-globe']"></i>
+                                {{ rev.published ? 'Ocultar' : 'Publicar en Web' }}
+                            </button>
+                            <button
+                                type="button"
+                                @click="deleteReview(rev)"
+                                class="px-2.5 py-1.5 rounded-lg bg-red-50 text-red-600 hover:bg-red-100 text-[11px] font-bold transition-all cursor-pointer"
+                                title="Eliminar reseña"
+                            >
+                                <i class="fas fa-trash"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
     </div>
 </template>

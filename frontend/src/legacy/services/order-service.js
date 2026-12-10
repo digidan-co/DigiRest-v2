@@ -88,7 +88,7 @@ export function getSocket() {
         window.socket.on('connect', () => {
             authenticateSocket(window.socket);
         });
-        window.socket.on('reconnect', () => {
+        window.socket.io?.on('reconnect', () => {
             authenticateSocket(window.socket);
         });
         window.socket.on('authenticated', () => {
@@ -106,7 +106,9 @@ export function authenticateSocket(targetSocket = null) {
     const token = getStoredAuthToken();
     const user = getStoredUser();
 
-    sock.auth = { token };
+    sock.auth = (cb) => {
+        cb({ token: getStoredAuthToken() });
+    };
 
     if (user && user.role && token) {
         sock.emit('authenticate', {
@@ -527,6 +529,7 @@ export function listenToOrders(viewMode, callback) {
     const onNewOrder = (rawOrder) => {
         const order = normalizeOrderPayload(rawOrder);
         if (!order || !order.id) return;
+        clearOrdersFetchCache();
         const isLocal = String(order.type || '').toLowerCase() === 'local';
         if (viewMode === 'tracker' || viewMode === 'admin' || !isLocal) {
             syncSeq++;

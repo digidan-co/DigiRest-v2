@@ -1,10 +1,11 @@
 <script setup>
-import { ref, computed, onMounted, nextTick } from 'vue';
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import { state } from '@/legacy/core/state.js';
 import { addToCart, openDisplayDetail, openComboDisplayDetail, setupClientToppingsModalListeners, updateCartUI } from '@/legacy/views/client-view.js';
 import { getTopDishes7d } from '@/legacy/services/product-service.js';
 import { getPromotionsCombos, listenToPromotionsCombos, calculateComboPricing } from '@/legacy/services/promotions-service.js';
 import { getActiveDiscounts } from '@/legacy/services/coupons-service.js';
+import { getSocket } from '@/legacy/services/order-service.js';
 import { getMatchingCampaignForProduct, calculateProductCampaignPrice } from '@/legacy/utils/campaign-calculator.js';
 import { OfflineDB } from '@/legacy/services/offline-db.js';
 import { formatMoney } from '@/legacy/utils/helpers.js';
@@ -14,6 +15,18 @@ const searchTerm = ref('');
 const expandedCats = ref(new Set());
 const offlineQueueCount = ref(0);
 const rawCombos = ref([]);
+const publishedReviews = ref([]);
+
+async function loadPublicReviews() {
+    try {
+        const res = await fetch('/api/reviews/public');
+        if (!res.ok) return;
+        const json = await res.json();
+        if (json?.success && Array.isArray(json.data)) {
+            publishedReviews.value = json.data;
+        }
+    } catch (_) {}
+}
 
 const restaurantName = computed(() => state.restaurantData.name || 'Restaurante');
 const bannerUrl = computed(() => state.config.banner || '');
@@ -249,9 +262,21 @@ onMounted(async () => {
     if (!state.topDishes7d || state.topDishes7d.length === 0) {
         try { state.topDishes7d = await getTopDishes7d(); } catch (e) { state.topDishes7d = []; }
     }
+    await loadPublicReviews();
+    const sock = getSocket();
+    if (sock) {
+        sock.on('public_reviews_updated', loadPublicReviews);
+    }
     setInterval(async () => {
         try { offlineQueueCount.value = (await OfflineDB.getQueue()).length; } catch (e) {}
     }, 2000);
+});
+
+onUnmounted(() => {
+    const sock = getSocket();
+    if (sock) {
+        sock.off('public_reviews_updated', loadPublicReviews);
+    }
 });
 </script>
 
@@ -670,6 +695,45 @@ onMounted(async () => {
         <p class="text-gray-700 font-bold text-sm">Sin resultados</p>
         <p class="text-gray-400 text-xs mt-1">No encontramos platos para "{{ searchTerm }}".</p>
     </div>
+
+    <!-- Customer Reviews Section -->
+    <section v-if="publishedReviews.length > 0" class="px-4 pt-6 pb-2 max-w-5xl mx-auto">
+        <div class="flex items-center justify-between gap-2 mb-3">
+            <h2 class="text-base sm:text-lg font-extrabold text-gray-800 flex items-center gap-2">
+                <span class="w-8 h-8 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+                    <i class="fas fa-star text-sm"></i>
+                </span>
+                Lo que opinan nuestros clientes
+            </h2>
+            <span class="text-xs font-bold text-gray-500 bg-gray-100 px-2.5 py-1 rounded-full">
+                {{ publishedReviews.length }} {{ publishedReviews.length === 1 ? 'reseña' : 'reseñas' }}
+            </span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <article
+                v-for="rev in publishedReviews"
+                :key="rev.id"
+                class="bg-white rounded-2xl border border-gray-100 shadow-xs p-4 flex flex-col justify-between gap-2.5"
+            >
+                <div class="space-y-1.5">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-xs font-extrabold text-gray-800 truncate">
+                            {{ rev.customer_name || 'Cliente verificado' }}
+                        </span>
+                        <div class="flex items-center gap-0.5 text-amber-400 text-[11px] shrink-0">
+                            <i v-for="n in 5" :key="n" :class="[n <= Number(rev.rating) ? 'fas' : 'far', 'fa-star']"></i>
+                        </div>
+                    </div>
+                    <p class="text-xs text-gray-600 leading-relaxed">
+                        "{{ rev.comment }}"
+                    </p>
+                </div>
+                <span class="text-[10px] text-gray-400">
+                    {{ rev.created_at ? new Date(rev.created_at).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : '' }}
+                </span>
+            </article>
+        </div>
+    </section>
 
     <div class="flex justify-center py-6 mt-8 border-t border-gray-100">
         <a href="https://www.digidan.co" target="_blank" rel="noopener noreferrer" class="opacity-60 hover:opacity-100 transition-opacity">

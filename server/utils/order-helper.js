@@ -319,9 +319,10 @@ async function createOrderFromCrm({
     const cleanClient = String(client || '').trim();
     const cleanPhone = String(phone || '').replace(/\D/g, '').trim();
     const cleanAddress = cleanType === 'Recoger' ? 'Recoge en tienda' : String(address || '').trim();
-    const cleanPayment = ['Efectivo', 'Transferencia', 'Datáfono', 'Datafono', 'Nequi', 'Daviplata'].includes(String(payment || '').trim())
-        ? String(payment).trim()
-        : 'Efectivo';
+    const rawPay = String(payment || '').trim();
+    const cleanPayment = /^mixto|pago mixto$/i.test(rawPay)
+        ? 'Mixto'
+        : (['Efectivo', 'Transferencia', 'Datáfono', 'Datafono', 'Nequi', 'Daviplata', 'Mixto'].includes(rawPay) ? rawPay : 'Efectivo');
 
     if (!cleanClient) {
         throw new Error('Falta el nombre completo del cliente para registrar el pedido.');
@@ -471,6 +472,8 @@ async function createOrderFromCrm({
         total: finalOrderTotal,
     });
 
+    const nowIso = new Date().toISOString();
+    const displayDate = new Date().toLocaleString('es-CO', { timeZone: 'America/Bogota' });
     const newOrder = {
         id: newId,
         client: cleanClient,
@@ -492,7 +495,9 @@ async function createOrderFromCrm({
         proof: proofPath || null,
         delivery_zone: finalZoneName,
         delivery_fee,
-        timestamp: new Date().toISOString(),
+        timestamp: nowIso,
+        displayDate,
+        source: 'General',
     };
 
     if (io) {
@@ -500,6 +505,7 @@ async function createOrderFromCrm({
         if (cleanType === 'Domicilio') {
             targetRooms.push('delivery', 'repartidor');
         }
+        console.log(`📣 [AI-CRM Order] Emitiendo new_order #${newId} -> [${targetRooms.join(', ')}]`);
         io.to(targetRooms).emit('new_order', newOrder);
         io.to('tracker').emit('new_order', sanitizeOrderForPublicTracker(newOrder));
     }

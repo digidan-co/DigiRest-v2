@@ -93,6 +93,9 @@ function sanitizeConfigForClient(row, req) {
         orderNotifyEnabled: Boolean(row.order_notify_enabled),
         orderNotifyStatuses: parseOrderNotifyStatuses(row.order_notify_statuses_json),
         maxAiRepliesPerHour: Number(row.max_ai_replies_per_hour) || 25,
+        reviewFollowupEnabled: row.review_followup_enabled !== 0,
+        reviewFollowupMinutes: Number(row.review_followup_minutes) || 30,
+        reviewFollowupAutoPublish: row.review_followup_auto_publish !== 0,
         connectionStatus: row.connection_status || 'disconnected',
         lastVerifiedAt: row.last_verified_at || null,
         updatedAt: row.updated_at || null,
@@ -256,6 +259,15 @@ module.exports = function (io) {
                 ? JSON.stringify(parseOrderNotifyStatuses(body.orderNotifyStatuses))
                 : (current.order_notify_statuses_json || JSON.stringify(parseOrderNotifyStatuses(null)));
             const maxAiRepliesPerHour = Math.max(5, Math.min(200, parseInt(body.maxAiRepliesPerHour, 10) || current.max_ai_replies_per_hour || 25));
+            const reviewFollowupEnabled = body.reviewFollowupEnabled !== undefined
+                ? (body.reviewFollowupEnabled ? 1 : 0)
+                : (current.review_followup_enabled !== 0 ? 1 : 0);
+            const reviewFollowupMinutes = body.reviewFollowupMinutes !== undefined
+                ? Math.max(5, Math.min(240, parseInt(body.reviewFollowupMinutes, 10) || 30))
+                : (Number(current.review_followup_minutes) || 30);
+            const reviewFollowupAutoPublish = body.reviewFollowupAutoPublish !== undefined
+                ? (body.reviewFollowupAutoPublish ? 1 : 0)
+                : (current.review_followup_auto_publish !== 0 ? 1 : 0);
 
             // Secrets: encrypt only if a new non-empty value is submitted
             const accessTokenEnc = (typeof body.accessToken === 'string' && body.accessToken.trim())
@@ -279,6 +291,8 @@ module.exports = function (io) {
                     human_handoff_minutes = ?, active_hours_only = ?, opt_out_keywords = ?,
                     ai_allow_order_creation = ?, order_notify_enabled = ?,
                     order_notify_statuses_json = ?, max_ai_replies_per_hour = ?,
+                    review_followup_enabled = ?, review_followup_minutes = ?,
+                    review_followup_auto_publish = ?,
                     updated_at = CURRENT_TIMESTAMP
                  WHERE id = 'default'`,
                 [
@@ -291,6 +305,8 @@ module.exports = function (io) {
                     humanHandoffMinutes, activeHoursOnly, optOutKeywords,
                     aiAllowOrderCreation, orderNotifyEnabled,
                     orderNotifyStatusesJson, maxAiRepliesPerHour,
+                    reviewFollowupEnabled, reviewFollowupMinutes,
+                    reviewFollowupAutoPublish,
                 ]
             );
 
@@ -1100,6 +1116,58 @@ module.exports = function (io) {
             });
         } catch (err) {
             return res.status(400).json({ error: err.message || 'No se pudo ejecutar la simulación de IA' });
+        }
+    });
+
+    // ============================================================
+    // 5B. POST-ORDER CUSTOMER REVIEWS MODERATION
+    // ============================================================
+    router.get('/reviews', verifyToken, requireRole(['admin', 'cajero', 'supervisor']), async (req, res) => {
+        try {
+            const rows = await allAsync(
+                `SELECT id, order_id, customer_name, phone, rating, comment, source, published, created_at
+                 FROM reviews
+                 ORDER BY datetime(created_at) DESC, id DESC
+                 LIMIT 100`
+            );
+            return res.json({ success: true, data: rows || [] });
+        } catch (err) {
+            return res.status(500).json({ error: 'Error cargando reseñas de clientes' });
+        }
+    });
+
+    router.patch('/reviews/:id', verifyToken, requireRole(['admin']), async (req, res) => {
+        try {
+            const id = parseInt(req.params.id, 10);
+            if (!id) return res.status(400).json({ error: 'ID de reseña inválido' });
+            const existing = await getAsync('SELECT * FROM reviews WHERE id = ?', [id]);
+            if (!existing) return res.status(404).json({ error: 'Reseña no encontrada' });
+
+            const published = req.body?.published !== undefined ? (req.body.published ? 1 : 0) : (existing.published ? 0 : 1);
+            await runAsync('UPDATE reviews SET published = ? WHERE id = ?', [published, id]);
+            const updated = await getAsync(
+                'SELECT id, order_id, customer_name, phone, rating, comment, source, published, created_at FROM reviews WHERE id = ?',
+                [id]
+            );
+            if (io) io.emit('public_reviews_updated');
+            return res.json({ success: true, data: updated });
+        } catch (err) {
+            return res.status(500).json({ error: 'Error actualizando visibilidad de reseña' });
+        }
+    });
+
+    router.delete('/reviews/:id', verifyToken, requireRole(['admin']), async (req, res) => {
+        try {
+            const id = parseInt(req.params.id, 10);
+            if (!id) return res.status(400).json({ error: 'ID de reseña inválido' });
+            const existing = await getAsync('SELECT id FROM reviews WHERE id = ?', [id]);
+            if (!existing) return res.status(404).json({ error: 'Reseña no encontrada' });
+
+            await runAsync('DELETE FROM reviews WHERE id = ?', [id]);
+            if (io) io.emit('public_reviews_updated');
+            return res.json({ success: true, message: 'Reseña eliminada' });
+        } catch (err) {
+            return res.status(500).json({ error: 'Error eliminando reseña' });
         }
     });
 

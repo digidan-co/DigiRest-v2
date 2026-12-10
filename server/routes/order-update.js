@@ -93,6 +93,9 @@ module.exports = (io) => {
             }
 
             // Build SQL
+            const completedClause = (status === 'Entregado' || status === 'Cobrado')
+                ? ', completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP)'
+                : '';
             let sql, params;
 
             if (shouldReplaceProof) {
@@ -101,7 +104,7 @@ module.exports = (io) => {
                          client = ?, phone = ?, address = ?, notes = ?, 
                          type = ?, payment = ?, status = ?, tableNum = ?, items = ?, total = ?, tip = ?, discount = ?, discount_reason = ?,
                          account_id = ?, cash_amount = ?, transfer_amount = ?, cash_account_id = ?, transfer_account_id = ?, payment_details = ?,
-                         delivery_zone = ?, delivery_fee = ?, proof = ?
+                         delivery_zone = ?, delivery_fee = ?, proof = ?${completedClause}
                          WHERE id = ?`;
                 params = [client, phone, address, notes, type, payment, status, table, itemsJson, total, tip, discount, discount_reason, account_id, cash_amount, transfer_amount, cash_account_id, transfer_account_id, payment_details, delivery_zone, delivery_fee, newProofPath, id];
             } else if (shouldRemoveProof) {
@@ -110,7 +113,7 @@ module.exports = (io) => {
                          client = ?, phone = ?, address = ?, notes = ?, 
                          type = ?, payment = ?, status = ?, tableNum = ?, items = ?, total = ?, tip = ?, discount = ?, discount_reason = ?,
                          account_id = ?, cash_amount = ?, transfer_amount = ?, cash_account_id = ?, transfer_account_id = ?, payment_details = ?,
-                         delivery_zone = ?, delivery_fee = ?, proof = NULL
+                         delivery_zone = ?, delivery_fee = ?, proof = NULL${completedClause}
                          WHERE id = ?`;
                 params = [client, phone, address, notes, type, payment, status, table, itemsJson, total, tip, discount, discount_reason, account_id, cash_amount, transfer_amount, cash_account_id, transfer_account_id, payment_details, delivery_zone, delivery_fee, id];
             } else {
@@ -119,7 +122,7 @@ module.exports = (io) => {
                          client = ?, phone = ?, address = ?, notes = ?, 
                          type = ?, payment = ?, status = ?, tableNum = ?, items = ?, total = ?, tip = ?, discount = ?, discount_reason = ?,
                          account_id = ?, cash_amount = ?, transfer_amount = ?, cash_account_id = ?, transfer_account_id = ?, payment_details = ?,
-                         delivery_zone = ?, delivery_fee = ?
+                         delivery_zone = ?, delivery_fee = ?${completedClause}
                          WHERE id = ?`;
                 params = [client, phone, address, notes, type, payment, status, table, itemsJson, total, tip, discount, discount_reason, account_id, cash_amount, transfer_amount, cash_account_id, transfer_account_id, payment_details, delivery_zone, delivery_fee, id];
             }

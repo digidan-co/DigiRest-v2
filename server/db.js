@@ -569,6 +569,18 @@ function initSchema() {
         components_json TEXT,
         synced_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS reviews (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_id TEXT,
+        customer_name TEXT,
+        phone TEXT,
+        rating INTEGER DEFAULT 5,
+        comment TEXT,
+        source TEXT DEFAULT 'whatsapp',
+        published INTEGER DEFAULT 0,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
     `;
 
     db.exec(schema, (err) => {
@@ -668,6 +680,11 @@ function initSchema() {
             db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN order_notify_enabled INTEGER DEFAULT 0", (err) => { });
             db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN order_notify_statuses_json TEXT", (err) => { });
             db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN max_ai_replies_per_hour INTEGER DEFAULT 25", (err) => { });
+            db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN review_followup_enabled INTEGER DEFAULT 1", (err) => { });
+            db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN review_followup_minutes INTEGER DEFAULT 30", (err) => { });
+            db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN review_followup_auto_publish INTEGER DEFAULT 1", (err) => { });
+            db.run("ALTER TABLE orders ADD COLUMN completed_at DATETIME", (err) => { });
+            db.run("ALTER TABLE orders ADD COLUMN review_followup_sent_at DATETIME", (err) => { });
 
             // Normalize legacy CRM orders created with 'Para Llevar' or empty type to DigiRest canonical 'Recoger'/'Domicilio'
             db.run(

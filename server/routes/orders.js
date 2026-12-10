@@ -629,6 +629,10 @@ module.exports = (io) => {
             const updates = ['status = ?'];
             const values = [status];
 
+            if (status === 'Entregado' || status === 'Cobrado') {
+                updates.push('completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP)');
+            }
+
             if (chefName !== undefined) {
                 updates.push('chefName = ?');
                 values.push(chefName);

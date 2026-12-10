@@ -768,9 +768,31 @@ function archivePreviousDayNotes() {
 // Start the nightly scheduler
 scheduleNightlyNotesArchive();
 
+// Public customer reviews endpoint (never exposes customer phone PII)
+app.get('/api/reviews/public', (req, res) => {
+    db.all(
+        `SELECT id, order_id, customer_name, rating, comment, created_at
+         FROM reviews
+         WHERE published = 1
+         ORDER BY datetime(created_at) DESC, id DESC
+         LIMIT 20`,
+        [],
+        (err, rows) => {
+            if (err) {
+                return res.status(500).json({ success: false, error: 'Error cargando reseñas públicas' });
+            }
+            return res.json({ success: true, data: rows || [] });
+        }
+    );
+});
+
 // Start the daily database backup scheduler
 const { scheduleDailyBackup } = require('./utils/backupService');
 scheduleDailyBackup();
+
+// Start the 30-min post-order WhatsApp follow-up & review scheduler
+const { startPostOrderReviewScheduler } = require('./services/aiCrmService');
+startPostOrderReviewScheduler(io);
 
 // 404 handler (must be after all routes)
 app.use(notFoundHandler);

@@ -1,7 +1,7 @@
 import { state } from '../core/state.js';
 import { ApiClient } from '../services/api-client.js';
 import { $, formatMoney, getStatusBadge, getSafeDate, escapeHtml } from '../utils/helpers.js';
-import { deleteOrder, deleteWaiterOrder, manualCleanup, getHistoryOrders, removeOfflineOrder } from '../services/order-service.js';
+import { deleteOrder, deleteWaiterOrder, manualCleanup, getHistoryOrders, removeOfflineOrder, getSocket } from '../services/order-service.js';
 import { OfflineDB } from '../services/offline-db.js';
 import { deleteProduct, deleteCategory, getProducts, getCategories, importCategoriesCSV, importProductsCSV } from '../services/product-service.js';
 import { deleteUser, getUsers } from '../services/auth-service.js';
@@ -427,27 +427,37 @@ export function setupAdminListeners() {
     }
 
     // Listen for new orders and show notification
-    if (window.socket) {
-        window.socket.on('new_order', (order) => {
+    const liveSock = getSocket() || window.socket;
+    if (liveSock) {
+        liveSock.on('new_order', (order) => {
+            if (!order || !order.id) return;
             // Only show notification for admin/cajero/supervisor roles
-            if (state.user && (state.user.role === 'admin' || state.user.role === 'cajero' || state.user.role === 'supervisor')) {
-                // Import showOrderNotification from ui.js
+            const curRole = String(state.user?.role || '').toLowerCase();
+            if (curRole === 'admin' || curRole === 'cajero' || curRole === 'supervisor') {
+                // Inject synchronously in reactive state immediately so UI never waits for reloadAdminData
+                if (String(order.type || '').toLowerCase() === 'local') {
+                    if (Array.isArray(state.waiterOrders) && !state.waiterOrders.some(o => o.id == order.id)) {
+                        state.waiterOrders = [order, ...state.waiterOrders];
+                    }
+                } else {
+                    if (Array.isArray(state.orders) && !state.orders.some(o => o.id == order.id)) {
+                        state.orders = [order, ...state.orders];
+                    }
+                }
+
                 import('../components/ui.js').then(module => {
                     if (module.showOrderNotification) {
                         module.showOrderNotification(order.id);
                     }
                 });
 
-                // Play notification sound
                 playNotificationSound();
 
+                // Sync full state & rapid management immediately
+                if (window.reloadAdminData) window.reloadAdminData();
+                if (window.renderRapidManagement) window.renderRapidManagement();
+                window.dispatchEvent(new CustomEvent('orders-updated'));
             }
-
-            // Reload data to ensure state.orders is up to date
-            if (window.reloadAdminData) window.reloadAdminData();
-
-            // Update Rapid Management View if active (reloadAdminData triggers it too via event, but valid to keep)
-            if (window.renderRapidManagement) window.renderRapidManagement();
         });
 
         // Note Events (Consolidated)

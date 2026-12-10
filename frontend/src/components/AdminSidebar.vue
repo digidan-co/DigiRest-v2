@@ -64,6 +64,11 @@ function isForbidden(tab) {
 }
 
 const userName = computed(() => state.user?.name || '');
+const pendingOrdersCount = computed(() => {
+    const genPending = (state.orders || []).filter(o => o.status === 'Pendiente').length;
+    const locPending = (state.waiterOrders || []).filter(o => o.status === 'Pendiente').length;
+    return genPending + locPending;
+});
 const businessName = computed(() => state.restaurantData.name || state.config.nombreRestaurante || 'Cargando...');
 const businessSlogan = computed(() => state.restaurantData.slogan || state.config.sloganRestaurante || '...');
 const logoUrl = computed(() => state.config.logo || '/img/icon.png');
@@ -342,7 +347,11 @@ onUnmounted(() => {
                     class="admin-tab-btn flex-1 md:flex-none text-left px-2.5 py-1.5 rounded-lg transition-all flex items-center gap-2 whitespace-nowrap"
                     :class="activeTab === t.tab ? 'active font-medium' : 'font-medium group'">
                     <i class="fas w-4 text-center px-1 text-xs" :class="t.icon"></i>
-                    <span class="text-xs">{{ t.label }}</span>
+                    <span class="text-xs flex-1">{{ t.label }}</span>
+                    <span v-if="t.tab === 'orders' && pendingOrdersCount > 0"
+                        class="px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[10px] font-extrabold leading-none shadow-2xs">
+                        {{ pendingOrdersCount }}
+                    </span>
                 </button>
             </div>
         </div>
