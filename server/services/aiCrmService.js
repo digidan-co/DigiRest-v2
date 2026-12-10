@@ -861,6 +861,16 @@ function matchesKeyword(text, keywords) {
     return keywords.some((kw) => clean === kw || clean.startsWith(`${kw} `) || clean.endsWith(` ${kw}`));
 }
 
+function formatMetaApiError(errObj, fallbackStatus = '') {
+    if (!errObj || typeof errObj !== 'object') {
+        return fallbackStatus ? `Meta respondió estado ${fallbackStatus}` : 'Error de entrega en Meta';
+    }
+    const code = errObj.code ? `[Meta #${errObj.code}] ` : '';
+    const msg = errObj.message || errObj.title || (fallbackStatus ? `Meta respondió estado ${fallbackStatus}` : 'Error de entrega');
+    const detail = errObj.error_data?.details ? ` — ${errObj.error_data.details}` : '';
+    return `${code}${msg}${detail}`.slice(0, 400);
+}
+
 /**
  * Sends a free-form WhatsApp text message via Meta Cloud API v21.0.
  */
@@ -895,8 +905,7 @@ async function sendWhatsAppText(configRow, toPhone, text) {
     );
 
     if (r.status < 200 || r.status >= 300) {
-        const msg = r.data?.error?.message || `Meta respondió estado ${r.status}`;
-        throw new Error(msg);
+        throw new Error(formatMetaApiError(r.data?.error, r.status));
     }
 
     return {
@@ -954,8 +963,7 @@ async function sendWhatsAppTemplate(configRow, toPhone, templateName, languageCo
     );
 
     if (r.status < 200 || r.status >= 300) {
-        const msg = r.data?.error?.message || `Meta respondió estado ${r.status}`;
-        throw new Error(msg);
+        throw new Error(formatMetaApiError(r.data?.error, r.status));
     }
 
     return {
@@ -1508,7 +1516,7 @@ async function processWebhookPayload(payload, io = null, botFeatureEnabled = tru
             for (const st of statuses) {
                 if (!st.id || !st.status) continue;
                 const errText = Array.isArray(st.errors) && st.errors[0]
-                    ? (st.errors[0].message || st.errors[0].title || 'Error de entrega')
+                    ? formatMetaApiError(st.errors[0])
                     : null;
                 await runAsync(
                     `UPDATE crm_messages SET status = ?, error_message = COALESCE(?, error_message) WHERE wa_message_id = ?`,

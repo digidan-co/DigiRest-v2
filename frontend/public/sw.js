@@ -1,5 +1,5 @@
 // Service Worker Robusto para DigiRest v2 (POS Offline Resilient)
-const CACHE_VERSION = 'pos-v2-cache-v3';
+const CACHE_VERSION = 'pos-v2-cache-v4';
 const APP_SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 
@@ -164,6 +164,11 @@ self.addEventListener('fetch', (event) => {
 
     // 1. NUNCA interceptar peticiones que NO sean GET
     if (req.method !== 'GET') {
+        return;
+    }
+
+    // 1B. No interceptar peticiones externas (Google Fonts, CDNs, Meta, etc.)
+    if (url.origin !== self.location.origin) {
         return;
     }
 
