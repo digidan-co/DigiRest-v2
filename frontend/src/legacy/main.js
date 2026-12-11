@@ -1582,6 +1582,7 @@ window.switchView = (viewName) => {
         updateCartUI();
     } else if (viewName === 'admin') {
         $('admin-view').classList.remove('hidden');
+        authenticateSocket();
         initAdminSidebar();
         $('admin-sidebar-container')?.classList.remove('hidden');
         alignSidebarSticky();

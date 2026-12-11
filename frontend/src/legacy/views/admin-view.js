@@ -5,7 +5,7 @@ import { deleteOrder, deleteWaiterOrder, manualCleanup, getHistoryOrders, remove
 import { OfflineDB } from '../services/offline-db.js';
 import { deleteProduct, deleteCategory, getProducts, getCategories, importCategoriesCSV, importProductsCSV } from '../services/product-service.js';
 import { deleteUser, getUsers } from '../services/auth-service.js';
-import { toast, showConfirmModal, showModalAlert, showImageModal, showPromptModal } from '../components/ui.js';
+import { toast, showConfirmModal, showModalAlert, showImageModal, showPromptModal, showOrderNotification } from '../components/ui.js';
 import { printOrder } from '../services/print-service.js';
 import { getOrderNotes, addOrderNotes, solveOrderNote, deleteOrderNote, getActiveNotes } from '../services/note-service.js';
 import { updateOrder } from '../services/order-service.js';
@@ -429,8 +429,13 @@ export function setupAdminListeners() {
     // Listen for new orders and show notification
     const liveSock = getSocket() || window.socket;
     if (liveSock) {
+        const recentToastOrderIds = new Set();
         liveSock.on('new_order', (order) => {
             if (!order || !order.id) return;
+            if (recentToastOrderIds.has(order.id)) return;
+            recentToastOrderIds.add(order.id);
+            setTimeout(() => recentToastOrderIds.delete(order.id), 3000);
+
             // Only show notification for admin/cajero/supervisor roles
             const curRole = String(state.user?.role || '').toLowerCase();
             if (curRole === 'admin' || curRole === 'cajero' || curRole === 'supervisor') {
@@ -445,12 +450,7 @@ export function setupAdminListeners() {
                     }
                 }
 
-                import('../components/ui.js').then(module => {
-                    if (module.showOrderNotification) {
-                        module.showOrderNotification(order.id);
-                    }
-                });
-
+                showOrderNotification(order.id);
                 playNotificationSound();
 
                 // Sync full state & rapid management immediately

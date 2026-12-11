@@ -315,7 +315,7 @@ app.post('/api/csp-report', (req, res) => {
     res.status(204).end();
 });
 
-const { router: authRouter, verifyToken, verifyOptionalToken, requireRole, setIo } = require('./routes/auth');
+const { router: authRouter, verifyToken, verifyOptionalToken, isSupportMasterUser, requireRole, setIo } = require('./routes/auth');
 setIo(io);
 const usersRouter = require('./routes/users')(io);
 const productsRouter = require('./routes/products')(io);
