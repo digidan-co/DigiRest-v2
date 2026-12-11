@@ -9,6 +9,8 @@ const { encryptSecret, decryptSecret, maskSecret } = require('../utils/cryptoHel
 const { logAudit } = require('../utils/auditLogger');
 const {
     getSaasConfig,
+    getAiPolicy,
+    reportAiUsage,
     verifyRawSaaSWebhookSignature,
     getWhatsAppEmbeddedConfigFromSaas,
     exchangeWhatsAppEmbeddedCodeViaSaas,
@@ -63,10 +65,15 @@ function buildWebhookUrl(req) {
     return `${proto}://${host}/api/ai-crm/webhook`;
 }
 
-function sanitizeConfigForClient(row, req) {
+function sanitizeConfigForClient(row, req, saasAiPolicy = null) {
     const plainAccess = decryptSecret(row.access_token_enc);
     const plainSecret = decryptSecret(row.app_secret_enc);
     const plainAiKey = decryptSecret(row.ai_api_key_enc);
+    const modelLockedBySaas = Boolean(saasAiPolicy?.managed && saasAiPolicy?.ai_model_locked);
+    const resolvedProvider = modelLockedBySaas ? 'gemini' : (row.ai_provider || 'gemini');
+    const resolvedModel = modelLockedBySaas
+        ? (saasAiPolicy.ai_model || row.ai_model || DEFAULT_GEMINI_MODEL)
+        : (row.ai_model || DEFAULT_GEMINI_MODEL);
 
     return {
         providerMode: row.provider_mode || 'direct',
@@ -84,8 +91,9 @@ function sanitizeConfigForClient(row, req) {
         metaAppId: row.meta_app_id || '',
         embeddedConfigId: row.embedded_config_id || '',
         aiEnabled: Boolean(row.ai_enabled),
-        aiProvider: row.ai_provider || 'gemini',
-        aiModel: row.ai_model || DEFAULT_GEMINI_MODEL,
+        aiProvider: resolvedProvider,
+        aiModel: resolvedModel,
+        saasAiPolicy: saasAiPolicy || { managed: false },
         hasAiApiKey: Boolean(plainAiKey),
         aiApiKeyMask: maskSecret(plainAiKey),
         aiCustomEndpoint: row.ai_custom_endpoint || '',
@@ -233,11 +241,14 @@ module.exports = function (io) {
     // ============================================================
     router.get('/config', verifyToken, requireRole(['admin']), async (req, res) => {
         try {
-            const row = await ensureConfigRow();
+            const [row, saasAiPolicy] = await Promise.all([
+                ensureConfigRow(),
+                getAiPolicy().catch(() => ({ managed: false })),
+            ]);
             return res.json({
                 success: true,
                 data: {
-                    ...sanitizeConfigForClient(row, req),
+                    ...sanitizeConfigForClient(row, req, saasAiPolicy),
                     webhookDiagnostic: lastWebhookDiagnostic,
                 },
             });
@@ -248,16 +259,24 @@ module.exports = function (io) {
 
     router.put('/config', verifyToken, requireRole(['admin']), async (req, res) => {
         try {
-            const current = await ensureConfigRow();
+            const [current, saasAiPolicy] = await Promise.all([
+                ensureConfigRow(),
+                getAiPolicy().catch(() => ({ managed: false })),
+            ]);
             const body = req.body || {};
+            const modelLockedBySaas = Boolean(saasAiPolicy?.managed && saasAiPolicy?.ai_model_locked);
 
             const providerMode = ALLOWED_PROVIDERS.has(body.providerMode) ? body.providerMode : current.provider_mode;
-            const aiProvider = ALLOWED_AI_PROVIDERS.has(body.aiProvider) ? body.aiProvider : current.ai_provider;
+            const aiProvider = modelLockedBySaas
+                ? 'gemini'
+                : (ALLOWED_AI_PROVIDERS.has(body.aiProvider) ? body.aiProvider : current.ai_provider);
             const phoneNumberId = String(body.phoneNumberId ?? current.phone_number_id ?? '').trim().slice(0, 64);
             const wabaId = String(body.wabaId ?? current.waba_id ?? '').trim().slice(0, 64);
             const metaAppId = String(body.metaAppId ?? current.meta_app_id ?? '').trim().slice(0, 64);
             const embeddedConfigId = String(body.embeddedConfigId ?? current.embedded_config_id ?? '').trim().slice(0, 64);
-            const aiModel = String(body.aiModel ?? current.ai_model ?? DEFAULT_GEMINI_MODEL).trim().slice(0, 80) || DEFAULT_GEMINI_MODEL;
+            const aiModel = modelLockedBySaas
+                ? (String(saasAiPolicy.ai_model || current.ai_model || DEFAULT_GEMINI_MODEL).trim().slice(0, 80) || DEFAULT_GEMINI_MODEL)
+                : (String(body.aiModel ?? current.ai_model ?? DEFAULT_GEMINI_MODEL).trim().slice(0, 80) || DEFAULT_GEMINI_MODEL);
             const aiCustomEndpoint = aiProvider === 'custom'
                 ? validateAiEndpoint(body.aiCustomEndpoint ?? current.ai_custom_endpoint ?? '')
                 : '';
@@ -342,7 +361,7 @@ module.exports = function (io) {
             return res.json({
                 success: true,
                 message: 'Configuración de WhatsApp & IA guardada de forma segura',
-                data: sanitizeConfigForClient(updated, req),
+                data: sanitizeConfigForClient(updated, req, saasAiPolicy),
             });
         } catch (err) {
             return res.status(400).json({ error: err.message || 'Error guardando configuración CRM & IA' });
@@ -465,9 +484,17 @@ module.exports = function (io) {
 
     router.post('/test-ai-connection', verifyToken, requireRole(['admin']), checkFeature('aiCrmBot'), async (req, res) => {
         try {
-            const current = await ensureConfigRow();
-            const provider = ALLOWED_AI_PROVIDERS.has(req.body?.aiProvider) ? req.body.aiProvider : (current.ai_provider || 'gemini');
-            const model = String(req.body?.aiModel || current.ai_model || DEFAULT_GEMINI_MODEL).trim();
+            const [current, saasAiPolicy] = await Promise.all([
+                ensureConfigRow(),
+                getAiPolicy().catch(() => ({ managed: false })),
+            ]);
+            const modelLockedBySaas = Boolean(saasAiPolicy?.managed && saasAiPolicy?.ai_model_locked);
+            const provider = modelLockedBySaas
+                ? 'gemini'
+                : (ALLOWED_AI_PROVIDERS.has(req.body?.aiProvider) ? req.body.aiProvider : (current.ai_provider || 'gemini'));
+            const model = modelLockedBySaas
+                ? String(saasAiPolicy.ai_model || current.ai_model || DEFAULT_GEMINI_MODEL).trim()
+                : String(req.body?.aiModel || current.ai_model || DEFAULT_GEMINI_MODEL).trim();
             const apiKey = String(req.body?.aiApiKey || '').trim() || decryptSecret(current.ai_api_key_enc);
             const customEndpoint = provider === 'custom'
                 ? validateAiEndpoint(req.body?.aiCustomEndpoint || current.ai_custom_endpoint || '')
@@ -500,6 +527,16 @@ module.exports = function (io) {
                 if (r.status < 200 || r.status >= 300) {
                     const msg = r.data?.error?.message || `Estado ${r.status}`;
                     return res.status(400).json({ error: `Gemini respondió error: ${msg}` });
+                }
+                const metaUsage = r.data?.usageMetadata || {};
+                if (saasAiPolicy?.managed && (metaUsage.promptTokenCount || metaUsage.candidatesTokenCount)) {
+                    reportAiUsage({
+                        conversationId: 'connection-test',
+                        model,
+                        inputTokens: Number(metaUsage.promptTokenCount || 0),
+                        outputTokens: Number(metaUsage.candidatesTokenCount || 0) + Number(metaUsage.thoughtsTokenCount || 0),
+                        messagesCount: 1,
+                    }).catch(() => {});
                 }
                 replyText = r.data?.candidates?.[0]?.content?.parts?.[0]?.text || 'OK';
             } else {
@@ -547,7 +584,7 @@ module.exports = function (io) {
                 success: true,
                 message: `Conexión con ${provider.toUpperCase()} (${model}) exitosa en ${Date.now() - startedAt} ms`,
                 sampleReply: String(replyText).trim().slice(0, 40),
-                data: req.body?.autoSave ? sanitizeConfigForClient(updated, req) : undefined,
+                data: req.body?.autoSave ? sanitizeConfigForClient(updated, req, saasAiPolicy) : undefined,
             });
         } catch (err) {
             return res.status(502).json({ error: err.message || 'No se pudo contactar al servicio de IA' });

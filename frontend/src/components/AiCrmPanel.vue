@@ -103,6 +103,7 @@ const form = reactive({
     connectionStatus: 'disconnected',
     lastVerifiedAt: null,
     updatedAt: null,
+    saasAiPolicy: { managed: false },
 });
 
 const userRole = computed(() => {
@@ -116,6 +117,8 @@ const userRole = computed(() => {
 });
 
 const isAdmin = computed(() => userRole.value === 'admin');
+const isModelLockedBySaas = computed(() => Boolean(form.saasAiPolicy?.managed && form.saasAiPolicy?.ai_model_locked));
+const isPlanAiBlocked = computed(() => Boolean(form.saasAiPolicy?.managed && !form.saasAiPolicy?.ia_incluida));
 const isEnabledAndAdmin = computed(() => {
     return uiStore.hasFeature('aiCrm') && userRole.value === 'admin';
 });
@@ -219,6 +222,7 @@ function applyConfigData(data) {
     form.aiEnabled = !!data.aiEnabled;
     form.aiProvider = data.aiProvider || 'gemini';
     form.aiModel = data.aiModel || DEFAULT_GEMINI_MODEL;
+    form.saasAiPolicy = data.saasAiPolicy || { managed: false };
     form.hasAiApiKey = !!data.hasAiApiKey;
     form.aiApiKeyMask = data.aiApiKeyMask || '';
     if (form.hasAiApiKey) {
@@ -1479,17 +1483,57 @@ onUnmounted(() => {
                             <input
                                 v-model="form.aiEnabled"
                                 @change="saveConfig"
+                                :disabled="isPlanAiBlocked"
                                 type="checkbox"
-                                class="w-4 h-4 accent-gray-900 rounded cursor-pointer"
+                                class="w-4 h-4 accent-gray-900 rounded cursor-pointer disabled:opacity-50"
                             />
                             <span class="text-xs font-bold text-gray-800">
-                                Auto-respuesta IA {{ form.aiEnabled ? 'Activada' : 'Pausada' }}
+                                Auto-respuesta IA {{ isPlanAiBlocked ? 'No incluida en tu plan' : (form.aiEnabled ? 'Activada' : 'Pausada') }}
                             </span>
                         </label>
                     </div>
 
+                    <!-- Banner de Plan SaaS & Control Centralizado desde Digidan Center -->
+                    <div
+                        v-if="form.saasAiPolicy?.managed"
+                        :class="[
+                            'p-3.5 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5',
+                            isPlanAiBlocked
+                                ? 'bg-amber-50 border-amber-200 text-amber-900'
+                                : 'bg-indigo-50/70 border-indigo-200 text-indigo-950'
+                        ]"
+                    >
+                        <div class="space-y-0.5">
+                            <div class="font-bold flex items-center gap-2 flex-wrap">
+                                <i class="fas fa-lock text-indigo-600"></i>
+                                <span>Plan asignado: {{ form.saasAiPolicy.plan_nombre }}</span>
+                                <span
+                                    v-if="isModelLockedBySaas"
+                                    class="px-2 py-0.5 rounded-md bg-white/90 border border-indigo-200 font-mono text-[10px] text-indigo-800"
+                                >
+                                    {{ form.saasAiPolicy.ai_model }} (fijado por Digidan Center)
+                                </span>
+                            </div>
+                            <p class="text-[11px] opacity-80">
+                                <template v-if="isPlanAiBlocked">
+                                    Tu plan actual no incluye respuestas automáticas con IA. Solicita actualización de plan en Digidan Center para habilitar el bot.
+                                </template>
+                                <template v-else-if="isModelLockedBySaas">
+                                    El proveedor y modelo Gemini son administrados centralmente desde Digidan Center para garantizar estabilidad y costos.
+                                </template>
+                            </p>
+                        </div>
+                        <div
+                            v-if="form.saasAiPolicy.ia_incluida && form.saasAiPolicy.usage"
+                            class="px-3 py-1.5 rounded-lg bg-white/80 border border-indigo-200/80 font-mono text-[11px] shrink-0"
+                        >
+                            <span>Chats mes: <strong>{{ form.saasAiPolicy.usage.conversaciones_count || 0 }}</strong></span>
+                            <span v-if="form.saasAiPolicy.limite_conversaciones_mes > 0"> / {{ form.saasAiPolicy.limite_conversaciones_mes }}</span>
+                        </div>
+                    </div>
+
                     <!-- Provider Selector -->
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div v-if="!isModelLockedBySaas" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <button
                             type="button"
                             @click="selectProvider('gemini')"
@@ -1533,14 +1577,19 @@ onUnmounted(() => {
 
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
-                            <label class="block text-xs font-bold text-gray-700 mb-1">Modelo IA</label>
+                            <label class="block text-xs font-bold text-gray-700 mb-1">
+                                Modelo IA
+                                <span v-if="isModelLockedBySaas" class="ml-1.5 text-[10px] font-normal text-indigo-600">(Bloqueado desde panel central)</span>
+                            </label>
                             <input
                                 v-model="form.aiModel"
                                 type="text"
+                                :readonly="isModelLockedBySaas"
+                                :disabled="isModelLockedBySaas"
                                 placeholder="gemini-3.5-flash-lite"
-                                class="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-gray-900/10 focus:border-gray-400"
+                                class="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-gray-900/10 focus:border-gray-400 disabled:bg-gray-100 disabled:text-gray-600 disabled:cursor-not-allowed"
                             />
-                            <div class="flex flex-wrap gap-1.5 mt-1.5">
+                            <div v-if="!isModelLockedBySaas" class="flex flex-wrap gap-1.5 mt-1.5">
                                 <button
                                     v-for="preset in modelPresets"
                                     :key="preset"
@@ -1551,7 +1600,10 @@ onUnmounted(() => {
                                     {{ preset }}
                                 </button>
                             </div>
-                            <p v-if="form.aiProvider === 'gemini'" class="text-[10px] text-gray-400 mt-1">
+                            <p v-if="isModelLockedBySaas" class="text-[10px] text-indigo-600 mt-1">
+                                Este modelo solo puede modificarse desde tu panel de Digidan Center (app.digidan.co).
+                            </p>
+                            <p v-else-if="form.aiProvider === 'gemini'" class="text-[10px] text-gray-400 mt-1">
                                 Recomendado: <code class="font-mono">gemini-3.5-flash-lite</code> (menor costo/latencia) o <code class="font-mono">gemini-flash-lite-latest</code>.
                             </p>
                         </div>

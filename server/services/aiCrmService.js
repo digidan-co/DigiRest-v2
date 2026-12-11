@@ -10,6 +10,7 @@ const { processProof } = require('../utils/imageProcessor');
 const { createOrderFromCrm } = require('../utils/order-helper');
 const { getFeatures } = require('../config/features');
 const { getColombiaDayRangeUTC, getColombiaDateString } = require('../utils/date-helper');
+const saasService = require('../saasService');
 
 const GRAPH_VERSION = 'v21.0';
 const CRM_INBOX_ROOMS = ['admin', 'cajero', 'supervisor'];
@@ -659,6 +660,8 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
     let createdOrder = null;
     let createdReservation = null;
     let createdReview = null;
+    let totalInputTokens = 0;
+    let totalOutputTokens = 0;
 
     const activeSchemas = [];
     if (orderHandler) activeSchemas.push(REGISTER_ORDER_TOOL_SCHEMA);
@@ -723,6 +726,10 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
                 throw new Error(r.data?.error?.message || `Gemini HTTP ${r.status}`);
             }
 
+            const usageMeta = r.data?.usageMetadata || {};
+            totalInputTokens += Number(usageMeta.promptTokenCount || 0);
+            totalOutputTokens += Number(usageMeta.candidatesTokenCount || 0) + Number(usageMeta.thoughtsTokenCount || 0);
+
             const candidateContent = r.data?.candidates?.[0]?.content;
             const parts = Array.isArray(candidateContent?.parts) ? candidateContent.parts : [];
             const fnPart = parts.find((p) => p.functionCall);
@@ -744,10 +751,24 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
             }
 
             const textPart = parts.find((p) => typeof p.text === 'string');
-            return { text: String(textPart?.text || '').trim(), createdOrder, createdReservation, createdReview };
+            return {
+                text: String(textPart?.text || '').trim(),
+                createdOrder,
+                createdReservation,
+                createdReview,
+                modelUsed: model,
+                usage: { inputTokens: totalInputTokens, outputTokens: totalOutputTokens, messagesCount: 1 },
+            };
         }
 
-        return { text: '', createdOrder, createdReservation, createdReview };
+        return {
+            text: '',
+            createdOrder,
+            createdReservation,
+            createdReview,
+            modelUsed: model,
+            usage: { inputTokens: totalInputTokens, outputTokens: totalOutputTokens, messagesCount: 1 },
+        };
     }
 
     const baseUrl = provider === 'openai' ? 'https://api.openai.com/v1' : customEndpoint;
@@ -781,6 +802,10 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
             throw new Error(r.data?.error?.message || `IA HTTP ${r.status}`);
         }
 
+        const openaiUsage = r.data?.usage || {};
+        totalInputTokens += Number(openaiUsage.prompt_tokens || 0);
+        totalOutputTokens += Number(openaiUsage.completion_tokens || 0);
+
         const msgObj = r.data?.choices?.[0]?.message || {};
         const toolCalls = Array.isArray(msgObj.tool_calls) ? msgObj.tool_calls : [];
 
@@ -807,10 +832,24 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
             continue;
         }
 
-        return { text: String(msgObj.content || '').trim(), createdOrder, createdReservation, createdReview };
+        return {
+            text: String(msgObj.content || '').trim(),
+            createdOrder,
+            createdReservation,
+            createdReview,
+            modelUsed: model,
+            usage: { inputTokens: totalInputTokens, outputTokens: totalOutputTokens, messagesCount: 1 },
+        };
     }
 
-    return { text: '', createdOrder, createdReservation, createdReview };
+    return {
+        text: '',
+        createdOrder,
+        createdReservation,
+        createdReview,
+        modelUsed: model,
+        usage: { inputTokens: totalInputTokens, outputTokens: totalOutputTokens, messagesCount: 1 },
+    };
 }
 
 function buildSystemPrompt(configRow, restaurantContextText, includeDisclaimer = false, extraState = {}) {
@@ -1394,6 +1433,20 @@ async function evaluateAndGenerateBotReply({
         return { action: 'skipped', reason: 'ai_disabled' };
     }
 
+    const aiPolicy = await saasService.getAiPolicy().catch(() => ({ managed: false }));
+    if (aiPolicy?.managed) {
+        if (!aiPolicy.ia_incluida) {
+            return { action: 'skipped', reason: 'plan_ai_not_included' };
+        }
+        if (aiPolicy.quota_exceeded && !skipMetaSend) {
+            return { action: 'skipped', reason: 'plan_ai_quota_exceeded' };
+        }
+    }
+
+    const effectiveConfigRow = (aiPolicy?.managed && aiPolicy?.ai_model_locked)
+        ? { ...configRow, ai_provider: 'gemini', ai_model: aiPolicy.ai_model || configRow.ai_model || DEFAULT_GEMINI_MODEL }
+        : configRow;
+
     if (conversation.status === 'human') {
         const until = parseSqliteDate(conversation.human_handoff_until);
         if (!until || until.getTime() > Date.now()) {
@@ -1503,8 +1556,18 @@ async function evaluateAndGenerateBotReply({
         attachedProofOrderId,
     });
 
-    const aiRes = await callAiModel(configRow, systemPrompt, orderedHistory.slice(0, -1), incomingText, toolHandlers);
+    const aiRes = await callAiModel(effectiveConfigRow, systemPrompt, orderedHistory.slice(0, -1), incomingText, toolHandlers);
     const reply = aiRes?.text || '';
+
+    if (aiRes?.usage && (aiRes.usage.inputTokens > 0 || aiRes.usage.outputTokens > 0)) {
+        saasService.reportAiUsage({
+            conversationId: conversation.id,
+            model: aiRes.modelUsed || effectiveConfigRow.ai_model,
+            inputTokens: aiRes.usage.inputTokens,
+            outputTokens: aiRes.usage.outputTokens,
+            messagesCount: aiRes.usage.messagesCount || 1,
+        }).catch(() => {});
+    }
 
     if (!reply) {
         return {

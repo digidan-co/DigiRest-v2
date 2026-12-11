@@ -101,7 +101,8 @@ async function getSaaSStatus(forceRefresh = false) {
                 isExpired,
                 saldo_documentos: typeof raw.saldo_documentos === 'number' ? raw.saldo_documentos : 0,
                 vencimiento,
-                subdominio: raw.subdominio || ''
+                subdominio: raw.subdominio || '',
+                ai_policy: raw.ai_policy || null,
             };
 
             _cache = statusData;
@@ -288,9 +289,53 @@ function invalidateCache(webhookData = null) {
             isExpired,
             saldo_documentos: typeof webhookData.saldo_documentos === 'number' ? webhookData.saldo_documentos : 0,
             vencimiento,
-            subdominio: webhookData.subdominio || ''
+            subdominio: webhookData.subdominio || '',
+            ai_policy: webhookData.ai_policy || null,
         };
         _cacheExpiry = Date.now() + CACHE_TTL_MS;
+    }
+}
+
+async function getAiPolicy(forceRefresh = false) {
+    const { url, key } = getSaasConfig();
+    if (!url || !key) {
+        return { managed: false };
+    }
+    const status = await getSaaSStatus(forceRefresh);
+    if (status && status.ai_policy && typeof status.ai_policy === 'object') {
+        return status.ai_policy;
+    }
+    return { managed: false };
+}
+
+async function reportAiUsage({ conversationId = '', model = '', inputTokens = 0, outputTokens = 0, messagesCount = 1 } = {}) {
+    const { url, key } = getSaasConfig();
+    if (!url || !key) return null;
+    try {
+        const response = await axios.post(
+            `${url}/api/v1/tenant/ai/usage`,
+            {
+                conversationId: String(conversationId || ''),
+                model: String(model || ''),
+                inputTokens: Math.max(0, Math.round(Number(inputTokens) || 0)),
+                outputTokens: Math.max(0, Math.round(Number(outputTokens) || 0)),
+                messagesCount: Math.max(1, Math.round(Number(messagesCount) || 1)),
+            },
+            {
+                headers: {
+                    Authorization: `Bearer ${key}`,
+                    'Content-Type': 'application/json',
+                },
+                timeout: 4500,
+            }
+        );
+        const updatedPolicy = response.data?.ai_policy || null;
+        if (updatedPolicy && _cache && typeof _cache === 'object') {
+            _cache = { ..._cache, ai_policy: updatedPolicy };
+        }
+        return updatedPolicy;
+    } catch (_) {
+        return null;
     }
 }
 
@@ -298,6 +343,8 @@ module.exports = {
     getSaaSStatus,
     getCachedSaaSStatus,
     getAnunciosActivos,
+    getAiPolicy,
+    reportAiUsage,
     verifySaaSWebhookSignature,
     verifyRawSaaSWebhookSignature,
     getWhatsAppEmbeddedConfigFromSaas,
