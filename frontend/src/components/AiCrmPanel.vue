@@ -21,6 +21,9 @@ const showAccessToken = ref(false);
 const showAppSecret = ref(false);
 const showAiApiKey = ref(false);
 const editingAiApiKey = ref(false);
+const showMasterTechAccordion = ref(false);
+const showWebhookAccordion = ref(false);
+const showOrderNotifyAccordion = ref(false);
 
 const lastMetaTestResult = ref(null);
 const lastAiTestResult = ref(null);
@@ -61,6 +64,7 @@ const form = reactive({
     providerMode: 'direct',
     phoneNumberId: '',
     wabaId: '',
+    hasPhoneConnection: false,
     displayPhone: '',
     verifiedName: '',
     qualityRating: '',
@@ -117,6 +121,18 @@ const userRole = computed(() => {
 });
 
 const isAdmin = computed(() => userRole.value === 'admin');
+const isMasterAdmin = computed(() => {
+    const u = state.user || {};
+    if (u.name === 'digidanMasterAdmin' || u.username === 'digidanMasterAdmin' || u.id === 'digidan_master_admin' || u._isMasterAdmin) {
+        return true;
+    }
+    try {
+        const ls = JSON.parse(localStorage.getItem('pos_user') || '{}');
+        return ls.name === 'digidanMasterAdmin' || ls.username === 'digidanMasterAdmin' || ls.id === 'digidan_master_admin';
+    } catch {
+        return false;
+    }
+});
 const isModelLockedBySaas = computed(() => Boolean(form.saasAiPolicy?.managed && form.saasAiPolicy?.ai_model_locked));
 const isPlanAiBlocked = computed(() => Boolean(form.saasAiPolicy?.managed && !form.saasAiPolicy?.ia_incluida));
 const isEnabledAndAdmin = computed(() => {
@@ -140,7 +156,7 @@ const statusBadge = computed(() => {
     const status = String(form.connectionStatus || 'disconnected').toLowerCase();
     if (status === 'connected') {
         return {
-            label: 'Conectado con Meta',
+            label: isMasterAdmin.value ? 'Conectado con Meta' : 'WhatsApp Activo',
             classes: 'bg-emerald-50 text-emerald-700 border-emerald-200',
             dot: 'bg-emerald-500',
         };
@@ -169,28 +185,54 @@ const modelPresets = computed(() => {
     return ['llama3.1:8b', 'qwen2.5:7b', 'mistral:7b'];
 });
 
-const complianceChecklist = computed(() => [
-    {
-        ok: form.providerMode === 'direct' || uiStore.hasFeature('aiCrmEmbeddedSignup'),
-        title: 'API Oficial Meta Cloud (Graph API)',
-        desc: 'Sin automatización web ni emulación QR no autorizada.',
-    },
-    {
-        ok: form.hasAppSecret || Boolean(form.appSecretInput.trim()),
-        title: 'Firma Webhook HMAC SHA-256',
-        desc: 'Valida que cada evento entrante provenga realmente de Meta.',
-    },
-    {
-        ok: Boolean(String(form.optOutKeywords || '').trim()),
-        title: 'Palabras clave Opt-Out activas',
-        desc: 'Detiene respuestas automáticas cuando el cliente pide baja.',
-    },
-    {
-        ok: Number(form.humanHandoffMinutes) > 0,
-        title: 'Pausa por intervención humana',
-        desc: `Cede el chat ${form.humanHandoffMinutes || 0} min si responde un agente.`,
-    },
-]);
+const complianceChecklist = computed(() => {
+    if (!isMasterAdmin.value) {
+        return [
+            {
+                ok: form.connectionStatus === 'connected',
+                title: 'Conexión Oficial Verificada',
+                desc: 'Canal oficial autorizado sin riesgos de bloqueo por uso indebido.',
+            },
+            {
+                ok: form.hasAppSecret || form.connectionStatus === 'connected',
+                title: 'Seguridad y Autenticidad',
+                desc: 'Todos los mensajes entrantes y salientes viajan verificados.',
+            },
+            {
+                ok: Boolean(String(form.optOutKeywords || '').trim()),
+                title: 'Respeto de Bajas Automáticas',
+                desc: 'Detiene el asistente cuando un cliente solicita no recibir más mensajes.',
+            },
+            {
+                ok: Number(form.humanHandoffMinutes) > 0,
+                title: 'Pausa por Asesor Humano',
+                desc: `Cede el chat ${form.humanHandoffMinutes || 0} min si responde un miembro de tu equipo.`,
+            },
+        ];
+    }
+    return [
+        {
+            ok: form.providerMode === 'direct' || uiStore.hasFeature('aiCrmEmbeddedSignup'),
+            title: 'API Oficial Meta Cloud (Graph API)',
+            desc: 'Sin automatización web ni emulación QR no autorizada.',
+        },
+        {
+            ok: form.hasAppSecret || Boolean(form.appSecretInput.trim()),
+            title: 'Firma Webhook HMAC SHA-256',
+            desc: 'Valida que cada evento entrante provenga realmente de Meta.',
+        },
+        {
+            ok: Boolean(String(form.optOutKeywords || '').trim()),
+            title: 'Palabras clave Opt-Out activas',
+            desc: 'Detiene respuestas automáticas cuando el cliente pide baja.',
+        },
+        {
+            ok: Number(form.humanHandoffMinutes) > 0,
+            title: 'Pausa por intervención humana',
+            desc: `Cede el chat ${form.humanHandoffMinutes || 0} min si responde un agente.`,
+        },
+    ];
+});
 
 function extractErrorMessage(err, fallback = 'Ocurrió un error inesperado.') {
     if (!err) return fallback;
@@ -208,6 +250,7 @@ function applyConfigData(data) {
     form.providerMode = data.providerMode || 'direct';
     form.phoneNumberId = data.phoneNumberId || '';
     form.wabaId = data.wabaId || '';
+    form.hasPhoneConnection = !!data.hasPhoneConnection;
     form.displayPhone = data.displayPhone || '';
     form.verifiedName = data.verifiedName || '';
     form.qualityRating = data.qualityRating || '';
@@ -351,15 +394,7 @@ async function saveConfig() {
     isSaving.value = true;
     try {
         const payload = {
-            providerMode: form.providerMode,
-            phoneNumberId: form.phoneNumberId.trim(),
-            wabaId: form.wabaId.trim(),
-            metaAppId: form.metaAppId.trim(),
-            embeddedConfigId: form.embeddedConfigId.trim(),
             aiEnabled: form.aiEnabled,
-            aiProvider: form.aiProvider,
-            aiModel: form.aiModel.trim(),
-            aiCustomEndpoint: form.aiCustomEndpoint.trim(),
             botName: form.botName.trim(),
             systemInstructions: form.systemInstructions,
             welcomeDisclaimer: form.welcomeDisclaimer,
@@ -375,14 +410,25 @@ async function saveConfig() {
             reviewFollowupAutoPublish: form.reviewFollowupAutoPublish,
         };
 
-        if (form.accessTokenInput.trim()) {
-            payload.accessToken = form.accessTokenInput.trim();
-        }
-        if (form.appSecretInput.trim()) {
-            payload.appSecret = form.appSecretInput.trim();
-        }
-        if (form.aiApiKeyInput.trim()) {
-            payload.aiApiKey = form.aiApiKeyInput.trim();
+        if (isMasterAdmin.value) {
+            payload.providerMode = form.providerMode;
+            payload.phoneNumberId = form.phoneNumberId.trim();
+            payload.wabaId = form.wabaId.trim();
+            payload.metaAppId = form.metaAppId.trim();
+            payload.embeddedConfigId = form.embeddedConfigId.trim();
+            payload.aiProvider = form.aiProvider;
+            payload.aiModel = form.aiModel.trim();
+            payload.aiCustomEndpoint = form.aiCustomEndpoint.trim();
+
+            if (form.accessTokenInput.trim()) {
+                payload.accessToken = form.accessTokenInput.trim();
+            }
+            if (form.appSecretInput.trim()) {
+                payload.appSecret = form.appSecretInput.trim();
+            }
+            if (form.aiApiKeyInput.trim()) {
+                payload.aiApiKey = form.aiApiKeyInput.trim();
+            }
         }
 
         const res = await ApiClient.put('/ai-crm/config', payload);
@@ -452,13 +498,15 @@ async function testAiConnection() {
     isTestingAi.value = true;
     lastAiTestResult.value = null;
     try {
-        const payload = {
-            aiProvider: form.aiProvider,
-            aiModel: form.aiModel.trim() || undefined,
-            aiApiKey: form.aiApiKeyInput.trim() || undefined,
-            aiCustomEndpoint: form.aiCustomEndpoint.trim() || undefined,
-            autoSave: true,
-        };
+        const payload = isMasterAdmin.value
+            ? {
+                aiProvider: form.aiProvider,
+                aiModel: form.aiModel.trim() || undefined,
+                aiApiKey: form.aiApiKeyInput.trim() || undefined,
+                aiCustomEndpoint: form.aiCustomEndpoint.trim() || undefined,
+                autoSave: true,
+            }
+            : {};
         const res = await ApiClient.post('/ai-crm/test-ai-connection', payload);
         if (res?.data) {
             applyConfigData(res.data);
@@ -592,7 +640,9 @@ async function launchEmbeddedSignup() {
     const graphVersion = String(embeddedInfo.value?.graphVersion || 'v21.0').trim();
 
     if (!appId || !configId) {
-        embeddedError.value = 'Falta Meta App ID o Embedded Config ID en app.digidan.co (o en la instancia).';
+        embeddedError.value = isMasterAdmin.value
+            ? 'Falta Meta App ID o Embedded Config ID en app.digidan.co (o en la instancia).'
+            : 'El servicio de vinculación aún no está habilitado. Contacta a soporte técnico.';
         toast(embeddedError.value, 'error');
         return;
     }
@@ -657,7 +707,7 @@ async function launchEmbeddedSignup() {
         await loadEmbeddedConfig();
         toast(res?.message || 'WhatsApp conectado en 1 clic correctamente.', 'success');
     } catch (err) {
-        embeddedError.value = extractErrorMessage(err, 'No se pudo completar la conexión con Meta Embedded Signup.');
+        embeddedError.value = extractErrorMessage(err, isMasterAdmin.value ? 'No se pudo completar la conexión con Meta Embedded Signup.' : 'No se pudo completar la vinculación con WhatsApp.');
         toast(embeddedError.value, 'error');
     } finally {
         window.removeEventListener('message', sessionInfoListener);
@@ -667,7 +717,7 @@ async function launchEmbeddedSignup() {
 
 async function disconnectEmbedded() {
     if (!isEnabledAndAdmin.value || isConnectingEmbedded.value) return;
-    if (typeof window !== 'undefined' && !window.confirm('¿Desvincular este número WhatsApp del flujo Tech Provider?')) return;
+    if (typeof window !== 'undefined' && !window.confirm(isMasterAdmin.value ? '¿Desvincular este número WhatsApp del flujo Tech Provider?' : '¿Seguro que deseas desvincular esta línea de WhatsApp?')) return;
     isConnectingEmbedded.value = true;
     try {
         const res = await ApiClient.post('/ai-crm/embedded-signup/disconnect', {});
@@ -781,7 +831,7 @@ onUnmounted(() => {
                 <div>
                     <div class="flex flex-wrap items-center gap-2">
                         <h2 class="text-xl md:text-2xl font-bold text-gray-800 tracking-tight">
-                            {{ isAdmin ? 'WhatsApp & IA (CRM Oficial Meta)' : 'Bandeja WhatsApp (Atención al Cliente)' }}
+                            {{ isAdmin ? (isMasterAdmin ? 'WhatsApp & IA (CRM Oficial Meta)' : 'WhatsApp & Asistente Virtual') : 'Bandeja WhatsApp (Atención al Cliente)' }}
                         </h2>
                         <span v-if="isAdmin" :class="['inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border', statusBadge.classes]">
                             <span :class="['w-2 h-2 rounded-full', statusBadge.dot]"></span>
@@ -790,7 +840,9 @@ onUnmounted(() => {
                     </div>
                     <p class="text-xs text-gray-500 mt-1">
                         {{ isAdmin
-                            ? 'Conexión oficial vía Meta Cloud API, secretos cifrados con AES-256-GCM y asistente IA bajo control anti-baneo.'
+                            ? (isMasterAdmin
+                                ? 'Conexión oficial vía Meta Cloud API, secretos cifrados con AES-256-GCM y asistente IA bajo control anti-baneo.'
+                                : 'Atiende conversaciones en tiempo real, responde dudas de tu carta y envía avisos automáticos de pedidos por WhatsApp.')
                             : 'Atiende conversaciones de WhatsApp en tiempo real, toma el control humano cuando el cliente lo requiera y consulta pedidos.' }}
                     </p>
                     <div v-if="isAdmin && (form.displayPhone || form.verifiedName)" class="flex flex-wrap items-center gap-2 mt-2 text-[11px] text-gray-600">
@@ -801,7 +853,7 @@ onUnmounted(() => {
                             <i class="fab fa-whatsapp text-emerald-500 mr-1"></i>{{ form.displayPhone }}
                         </span>
                         <span v-if="form.qualityRating" class="px-2 py-0.5 rounded-lg bg-gray-100 font-semibold">
-                            Calidad Meta: {{ form.qualityRating }}
+                            {{ isMasterAdmin ? 'Calidad Meta' : 'Estado de línea' }}: {{ form.qualityRating }}
                         </span>
                     </div>
                 </div>
@@ -925,7 +977,7 @@ onUnmounted(() => {
                 ]"
             >
                 <i class="fab fa-whatsapp text-xs"></i>
-                Conexión Meta
+                {{ isMasterAdmin ? 'Conexión Meta' : 'Conexión WhatsApp' }}
             </button>
             <button
                 v-if="uiStore.hasFeature('aiCrmBot')"
@@ -939,7 +991,7 @@ onUnmounted(() => {
                 ]"
             >
                 <i class="fas fa-brain text-xs"></i>
-                Asistente IA &amp; Anti-Baneo
+                {{ isMasterAdmin ? 'Asistente IA & Anti-Baneo' : 'Asistente Virtual' }}
             </button>
             <button
                 v-if="uiStore.hasFeature('aiCrmTemplates')"
@@ -953,7 +1005,7 @@ onUnmounted(() => {
                 ]"
             >
                 <i class="fas fa-file-signature text-xs"></i>
-                Plantillas Meta
+                {{ isMasterAdmin ? 'Plantillas Meta' : 'Plantillas de Mensajes' }}
             </button>
             <button
                 type="button"
@@ -970,97 +1022,29 @@ onUnmounted(() => {
             </button>
         </div>
 
-        <!-- SUB-TAB: CONEXIÓN META -->
+        <!-- SUB-TAB: CONEXIÓN WHATSAPP -->
         <div v-if="isAdmin" v-show="activeSubTab === 'connection'" class="grid grid-cols-1 xl:grid-cols-3 gap-5">
-            <!-- Left 2 cols: Credentials & Mode -->
+            <!-- Left 2 cols: Vinculación -->
             <div class="xl:col-span-2 space-y-5">
-                <!-- Connection Mode Card -->
-                <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-4">
-                    <div class="flex items-center justify-between gap-2">
-                        <div>
-                            <h3 class="text-sm font-bold text-gray-800 flex items-center gap-2">
-                                <i class="fas fa-plug text-gray-400"></i>
-                                Modo de Vinculación
-                            </h3>
-                            <p class="text-xs text-gray-500 mt-0.5">
-                                Empieza hoy con API Cloud Directa y escala a Tech Provider (Embedded Signup + Coexistence) cuando Meta apruebe tu app.
-                            </p>
-                        </div>
-                    </div>
-
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        <button
-                            type="button"
-                            @click="form.providerMode = 'direct'"
-                            :class="[
-                                'text-left p-4 rounded-xl border transition-all cursor-pointer',
-                                form.providerMode === 'direct'
-                                    ? 'border-gray-900 bg-gray-50 ring-1 ring-gray-900'
-                                    : 'border-gray-200 hover:border-gray-300'
-                            ]"
-                        >
-                            <div class="flex items-center justify-between">
-                                <span class="text-xs font-bold text-gray-800">
-                                    <i class="fas fa-key text-emerald-600 mr-1.5"></i>API Cloud Directa
-                                </span>
-                                <span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold">Activo</span>
-                            </div>
-                            <p class="text-[11px] text-gray-500 mt-1.5">
-                                Ingresas el Phone Number ID, WABA ID, Token Permanente y App Secret desde Meta Developers.
-                            </p>
-                        </button>
-
-                        <button
-                            type="button"
-                            @click="uiStore.hasFeature('aiCrmEmbeddedSignup') ? (form.providerMode = 'tech_provider') : null"
-                            :disabled="!uiStore.hasFeature('aiCrmEmbeddedSignup')"
-                            :class="[
-                                'text-left p-4 rounded-xl border transition-all',
-                                !uiStore.hasFeature('aiCrmEmbeddedSignup')
-                                    ? 'border-gray-200 bg-gray-50/70 opacity-75 cursor-not-allowed'
-                                    : form.providerMode === 'tech_provider'
-                                        ? 'border-gray-900 bg-gray-50 ring-1 ring-gray-900 cursor-pointer'
-                                        : 'border-gray-200 hover:border-gray-300 cursor-pointer'
-                            ]"
-                        >
-                            <div class="flex items-center justify-between">
-                                <span class="text-xs font-bold text-gray-800">
-                                    <i class="fas fa-wand-magic-sparkles text-indigo-600 mr-1.5"></i>Tech Provider / 1-Clic
-                                </span>
-                                <span
-                                    :class="[
-                                        'text-[10px] px-2 py-0.5 rounded-full font-bold',
-                                        uiStore.hasFeature('aiCrmEmbeddedSignup')
-                                            ? 'bg-indigo-100 text-indigo-700'
-                                            : 'bg-gray-200 text-gray-600'
-                                    ]"
-                                >
-                                    {{ uiStore.hasFeature('aiCrmEmbeddedSignup') ? 'Habilitado' : 'Fase 2 (Flag)' }}
-                                </span>
-                            </div>
-                            <p class="text-[11px] text-gray-500 mt-1.5">
-                                Flujo Embedded Signup &amp; Coexistence con un clic. Se activa con <code class="font-mono">ENABLE_AI_CRM_EMBEDDED_SIGNUP=true</code>.
-                            </p>
-                        </button>
-                    </div>
-                </div>
-
-                <!-- 1-CLICK EMBEDDED SIGNUP (TECH PROVIDER VIA APP.DIGIDAN.CO) -->
+                <!-- Vista limpia para el cliente (Embedded Signup 1-Clic si está habilitado, o estado de línea si está gestionado) -->
                 <div
-                    v-if="uiStore.hasFeature('aiCrmEmbeddedSignup') && form.providerMode === 'tech_provider'"
-                    class="bg-white p-5 rounded-2xl shadow-sm border border-indigo-200 space-y-4"
+                    v-if="uiStore.hasFeature('aiCrmEmbeddedSignup') && (!isMasterAdmin || form.providerMode === 'tech_provider')"
+                    class="bg-white p-5 rounded-2xl shadow-sm border border-indigo-100 space-y-4"
                 >
                     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div>
                             <h3 class="text-sm font-bold text-gray-800 flex items-center gap-2">
-                                <i class="fas fa-wand-magic-sparkles text-indigo-600"></i>
-                                Conexión 1-Clic con Meta (Tech Provider / Embedded Signup)
+                                <i class="fab fa-whatsapp text-emerald-600"></i>
+                                {{ isMasterAdmin ? 'Conexión 1-Clic con Meta (Tech Provider / Embedded Signup)' : 'Vinculación de WhatsApp Oficial' }}
                             </h3>
                             <p class="text-xs text-gray-500 mt-0.5">
-                                Conecta el WhatsApp del restaurante sin entrar a Meta Developers ni exponer claves o contraseñas de tu Business Manager.
+                                {{ isMasterAdmin
+                                    ? 'Conecta el WhatsApp del restaurante sin entrar a Meta Developers ni exponer claves o contraseñas de tu Business Manager.'
+                                    : 'Conecta la línea de WhatsApp de tu restaurante de forma segura con un clic.' }}
                             </p>
                         </div>
                         <span
+                            v-if="isMasterAdmin"
                             :class="[
                                 'px-2.5 py-1 rounded-full text-[10px] font-bold border shrink-0',
                                 embeddedInfo?.configured
@@ -1076,20 +1060,21 @@ onUnmounted(() => {
 
                     <div v-if="embeddedInfo?.saasError" class="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
                         <i class="fas fa-exclamation-triangle mr-1.5"></i>
-                        No se pudo consultar <strong>app.digidan.co</strong>: {{ embeddedInfo.saasError }}
+                        <template v-if="isMasterAdmin">No se pudo consultar <strong>app.digidan.co</strong>: {{ embeddedInfo.saasError }}</template>
+                        <template v-else>{{ embeddedInfo.saasError }}</template>
                     </div>
 
-                    <div v-if="form.connectionStatus === 'connected' && form.phoneNumberId" class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div v-if="form.connectionStatus === 'connected' && (form.phoneNumberId || form.hasPhoneConnection)" class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div class="text-xs text-emerald-900 space-y-0.5">
                             <p class="font-bold flex items-center gap-1.5">
                                 <i class="fas fa-check-circle text-emerald-600"></i>
-                                WhatsApp vinculado mediante Embedded Signup
+                                {{ isMasterAdmin ? 'WhatsApp vinculado mediante Embedded Signup' : 'WhatsApp conectado y operativo' }}
                             </p>
                             <p class="font-mono text-[11px]">
-                                {{ form.displayPhone || form.phoneNumberId }} · {{ form.verifiedName || 'Negocio Verificado' }}
-                                <span v-if="form.qualityRating"> · Calidad: {{ form.qualityRating }}</span>
+                                {{ form.displayPhone || 'Línea verificada' }} · {{ form.verifiedName || 'Negocio Verificado' }}
+                                <span v-if="form.qualityRating"> · Estado: {{ form.qualityRating }}</span>
                             </p>
-                            <p class="text-[10px] text-emerald-700">
+                            <p v-if="isMasterAdmin" class="text-[10px] text-emerald-700">
                                 WABA: <span class="font-mono">{{ form.wabaId }}</span>
                                 <span v-if="embeddedInfo?.centralWebhookUrl"> · Hub: {{ embeddedInfo.centralWebhookUrl }}</span>
                             </p>
@@ -1104,7 +1089,7 @@ onUnmounted(() => {
                         </button>
                     </div>
 
-                    <div v-if="embeddedInfo?.mode === 'standalone'" class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                    <div v-if="isMasterAdmin && embeddedInfo?.mode === 'standalone'" class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
                         <div>
                             <label class="block text-[11px] font-bold text-gray-700 mb-1">Meta App ID (Local)</label>
                             <input
@@ -1129,10 +1114,14 @@ onUnmounted(() => {
                         <input v-model="coexistenceMode" type="checkbox" class="w-4 h-4 accent-indigo-600 rounded mt-0.5 cursor-pointer" />
                         <div>
                             <span class="text-xs font-bold text-gray-800 block">
-                                Conectar número existente en WhatsApp Business App (Modo Coexistence)
+                                {{ isMasterAdmin
+                                    ? 'Conectar número existente en WhatsApp Business App (Modo Coexistence)'
+                                    : 'Usar mi número actual de WhatsApp Business (mantener la app en el celular)' }}
                             </span>
                             <span class="text-[11px] text-gray-600">
-                                Permite usar el mismo número en el celular y en DigiRest. Requiere que tu App Meta tenga Coexistence habilitado y los campos <code class="font-mono">smb_app_state_sync</code> / <code class="font-mono">smb_message_echoes</code> / <code class="font-mono">history</code> suscritos. Para Cloud API normal, déjalo desmarcado.
+                                {{ isMasterAdmin
+                                    ? 'Permite usar el mismo número en el celular y en DigiRest. Requiere Coexistence habilitado y campos smb_app_state_sync / smb_message_echoes / history suscritos.'
+                                    : 'Actívalo si deseas seguir viendo tus conversaciones en la app de WhatsApp Business de tu celular al mismo tiempo. Para una línea nueva o dedicada, déjalo desmarcado.' }}
                             </span>
                         </div>
                     </label>
@@ -1145,12 +1134,14 @@ onUnmounted(() => {
                             class="px-4 py-2.5 rounded-xl bg-[#1877F2] hover:bg-[#166fe5] text-white text-xs font-bold flex items-center gap-2 shadow-xs transition-all cursor-pointer disabled:opacity-50"
                         >
                             <i :class="['fab', isConnectingEmbedded ? 'fa-spinner fa-spin fas' : 'fa-facebook']"></i>
-                            {{ isConnectingEmbedded ? 'Conectando con Meta...' : (form.connectionStatus === 'connected' ? 'Reconectar / Cambiar Número con Meta' : 'Conectar WhatsApp con Meta (1-Clic)') }}
+                            {{ isConnectingEmbedded
+                                ? 'Conectando con Facebook...'
+                                : ((form.connectionStatus === 'connected') ? 'Cambiar Número con Facebook' : 'Conectar WhatsApp con Facebook') }}
                         </button>
                         <button
                             type="button"
                             @click="testMetaConnection"
-                            :disabled="isTestingMeta || !form.phoneNumberId"
+                            :disabled="isTestingMeta || (!form.phoneNumberId && !form.hasPhoneConnection)"
                             class="px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50"
                         >
                             <i :class="['fas', isTestingMeta ? 'fa-spinner fa-spin' : 'fa-vial']"></i>
@@ -1161,129 +1152,7 @@ onUnmounted(() => {
                     <div v-if="embeddedError" class="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
                         <i class="fas fa-exclamation-triangle mr-1.5"></i>{{ embeddedError }}
                     </div>
-                </div>
 
-                <!-- Meta Cloud Credentials Form -->
-                <div v-if="form.providerMode === 'direct'" class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-4">
-                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <div>
-                            <h3 class="text-sm font-bold text-gray-800 flex items-center gap-2">
-                                <i class="fas fa-shield-halved text-gray-400"></i>
-                                Credenciales Meta Graph API (v21.0)
-                            </h3>
-                            <p class="text-xs text-gray-500 mt-0.5">
-                                Los secretos sensibles se cifran en base de datos y nunca regresan en texto plano al navegador.
-                            </p>
-                        </div>
-                        <button
-                            type="button"
-                            @click="testMetaConnection"
-                            :disabled="isTestingMeta"
-                            class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50 shrink-0"
-                        >
-                            <i :class="['fas', isTestingMeta ? 'fa-spinner fa-spin' : 'fa-vial']"></i>
-                            {{ isTestingMeta ? 'Probando...' : 'Probar Conexión con Meta' }}
-                        </button>
-                    </div>
-
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div>
-                            <label class="block text-xs font-bold text-gray-700 mb-1">Phone Number ID</label>
-                            <input
-                                v-model="form.phoneNumberId"
-                                type="text"
-                                placeholder="Ej: 491234567890123"
-                                class="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-gray-900/10 focus:border-gray-400"
-                            />
-                        </div>
-                        <div>
-                            <label class="block text-xs font-bold text-gray-700 mb-1">WhatsApp Business Account ID (WABA)</label>
-                            <input
-                                v-model="form.wabaId"
-                                type="text"
-                                placeholder="Ej: 109876543210987"
-                                class="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-gray-900/10 focus:border-gray-400"
-                            />
-                        </div>
-                    </div>
-
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div>
-                            <div class="flex items-center justify-between mb-1">
-                                <label class="text-xs font-bold text-gray-700">Permanent Access Token</label>
-                                <span v-if="form.hasAccessToken" class="text-[10px] font-mono px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                    Guardado: {{ form.accessTokenMask }}
-                                </span>
-                            </div>
-                            <div class="crm-secret-wrap">
-                                <input
-                                    v-model="form.accessTokenInput"
-                                    :type="showAccessToken ? 'text' : 'password'"
-                                    :placeholder="form.hasAccessToken ? 'Dejar vacío para conservar el token actual' : 'EAAG... (Token System User)'"
-                                    class="crm-secret-input w-full py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-gray-900/10 focus:border-gray-400"
-                                />
-                                <button
-                                    type="button"
-                                    @click="showAccessToken = !showAccessToken"
-                                    class="crm-eye-btn"
-                                    :class="{ active: showAccessToken }"
-                                    :title="showAccessToken ? 'Ocultar token' : 'Mostrar token'"
-                                >
-                                    <i :class="['fas text-xs', showAccessToken ? 'fa-eye-slash' : 'fa-eye']"></i>
-                                </button>
-                            </div>
-                        </div>
-
-                        <div>
-                            <div class="flex items-center justify-between mb-1">
-                                <label class="text-xs font-bold text-gray-700">Meta App Secret</label>
-                                <span v-if="form.hasAppSecret" class="text-[10px] font-mono px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                    Guardado: {{ form.appSecretMask }}
-                                </span>
-                            </div>
-                            <div class="crm-secret-wrap">
-                                <input
-                                    v-model="form.appSecretInput"
-                                    :type="showAppSecret ? 'text' : 'password'"
-                                    :placeholder="form.hasAppSecret ? 'Dejar vacío para conservar el secreto actual' : 'Para verificar firma X-Hub-Signature-256'"
-                                    class="crm-secret-input w-full py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-gray-900/10 focus:border-gray-400"
-                                />
-                                <button
-                                    type="button"
-                                    @click="showAppSecret = !showAppSecret"
-                                    class="crm-eye-btn"
-                                    :class="{ active: showAppSecret }"
-                                    :title="showAppSecret ? 'Ocultar secreto' : 'Mostrar secreto'"
-                                >
-                                    <i :class="['fas text-xs', showAppSecret ? 'fa-eye-slash' : 'fa-eye']"></i>
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Embedded Signup extra fields when enabled -->
-                    <div v-if="uiStore.hasFeature('aiCrmEmbeddedSignup')" class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-gray-100">
-                        <div>
-                            <label class="block text-xs font-bold text-gray-700 mb-1">Meta App ID (Embedded Signup)</label>
-                            <input
-                                v-model="form.metaAppId"
-                                type="text"
-                                placeholder="ID de la App Tech Provider"
-                                class="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-gray-900/10 focus:border-gray-400"
-                            />
-                        </div>
-                        <div>
-                            <label class="block text-xs font-bold text-gray-700 mb-1">Embedded Signup Config ID</label>
-                            <input
-                                v-model="form.embeddedConfigId"
-                                type="text"
-                                placeholder="Config ID de Facebook Login for Business"
-                                class="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-gray-900/10 focus:border-gray-400"
-                            />
-                        </div>
-                    </div>
-
-                    <!-- Test Meta Feedback -->
                     <div
                         v-if="lastMetaTestResult"
                         :class="[
@@ -1296,170 +1165,469 @@ onUnmounted(() => {
                         <i :class="['fas mt-0.5', lastMetaTestResult.ok ? 'fa-check-circle' : 'fa-exclamation-triangle']"></i>
                         <div>
                             <p class="font-bold">{{ lastMetaTestResult.message }}</p>
-                            <p v-if="lastMetaTestResult.meta" class="text-[11px] mt-1 font-mono">
-                                Teléfono: {{ lastMetaTestResult.meta.display_phone_number || '—' }} ·
-                                Nombre verificado: {{ lastMetaTestResult.meta.verified_name || '—' }} ·
-                                Calidad: {{ lastMetaTestResult.meta.quality_rating || '—' }}
-                                <span v-if="lastMetaTestResult.meta.wabaSubscribed !== null && lastMetaTestResult.meta.wabaSubscribed !== undefined">
-                                    · Suscripción WABA: {{ lastMetaTestResult.meta.wabaSubscribed ? 'Activa ✅' : `Error (${lastMetaTestResult.meta.wabaSubMessage})` }}
-                                </span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Vista limpia cuando el cliente no tiene habilitado el flujo 1-clic -->
+                <div
+                    v-if="!isMasterAdmin && !uiStore.hasFeature('aiCrmEmbeddedSignup')"
+                    class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-4"
+                >
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                            <h3 class="text-sm font-bold text-gray-800 flex items-center gap-2">
+                                <i class="fab fa-whatsapp text-emerald-600"></i>
+                                Estado de tu Línea de WhatsApp
+                            </h3>
+                            <p class="text-xs text-gray-500 mt-0.5">
+                                Verifica el estado en vivo de tu canal oficial para atención y pedidos.
                             </p>
+                        </div>
+                        <button
+                            type="button"
+                            @click="testMetaConnection"
+                            :disabled="isTestingMeta || (!form.phoneNumberId && !form.hasPhoneConnection)"
+                            class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50 shrink-0"
+                        >
+                            <i :class="['fas', isTestingMeta ? 'fa-spinner fa-spin' : 'fa-vial']"></i>
+                            {{ isTestingMeta ? 'Verificando...' : 'Verificar Conexión' }}
+                        </button>
+                    </div>
+
+                    <div
+                        v-if="form.connectionStatus === 'connected' && (form.displayPhone || form.hasPhoneConnection)"
+                        class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-0.5"
+                    >
+                        <p class="font-bold flex items-center gap-1.5">
+                            <i class="fas fa-check-circle text-emerald-600"></i>
+                            Línea WhatsApp activa y conectada
+                        </p>
+                        <p class="font-mono text-[11px]">
+                            {{ form.displayPhone || 'Número vinculado' }} · {{ form.verifiedName || 'Negocio Verificado' }}
+                            <span v-if="form.qualityRating"> · Estado: {{ form.qualityRating }}</span>
+                        </p>
+                    </div>
+                    <div v-else class="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                        <i class="fas fa-clock mr-1.5 text-amber-600"></i>
+                        La vinculación técnica de tu línea WhatsApp está pendiente o administrada por soporte.
+                    </div>
+
+                    <div
+                        v-if="lastMetaTestResult"
+                        :class="[
+                            'p-3.5 rounded-xl border text-xs flex items-start gap-2.5',
+                            lastMetaTestResult.ok
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                : 'bg-red-50 border-red-200 text-red-800'
+                        ]"
+                    >
+                        <i :class="['fas mt-0.5', lastMetaTestResult.ok ? 'fa-check-circle' : 'fa-exclamation-triangle']"></i>
+                        <div>
+                            <p class="font-bold">{{ lastMetaTestResult.message }}</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- SOLO digidanMasterAdmin: Acordeón de Configuración Técnica Meta & Modo -->
+                <div v-if="isMasterAdmin" class="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+                    <button
+                        type="button"
+                        @click="showMasterTechAccordion = !showMasterTechAccordion"
+                        class="w-full p-5 flex items-center justify-between gap-3 text-left hover:bg-gray-50/70 transition-colors cursor-pointer"
+                    >
+                        <div>
+                            <h3 class="text-sm font-bold text-gray-800 flex items-center gap-2">
+                                <i class="fas fa-sliders text-gray-400"></i>
+                                Configuración Técnica Meta y Credenciales
+                            </h3>
+                            <p class="text-xs text-gray-500 mt-0.5">
+                                Selector de modo (Directa / Tech Provider) y credenciales Graph API v21.0.
+                            </p>
+                        </div>
+                        <i :class="['fas fa-chevron-down text-xs text-gray-400 transition-transform', showMasterTechAccordion ? 'rotate-180' : '']"></i>
+                    </button>
+
+                    <div v-show="showMasterTechAccordion" class="px-5 pb-5 pt-2 border-t border-gray-100 space-y-5">
+                        <!-- Mode Selector -->
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <button
+                                type="button"
+                                @click="form.providerMode = 'direct'"
+                                :class="[
+                                    'text-left p-4 rounded-xl border transition-all cursor-pointer',
+                                    form.providerMode === 'direct'
+                                        ? 'border-gray-900 bg-gray-50 ring-1 ring-gray-900'
+                                        : 'border-gray-200 hover:border-gray-300'
+                                ]"
+                            >
+                                <div class="flex items-center justify-between">
+                                    <span class="text-xs font-bold text-gray-800">
+                                        <i class="fas fa-key text-emerald-600 mr-1.5"></i>API Cloud Directa
+                                    </span>
+                                    <span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold">Directo</span>
+                                </div>
+                                <p class="text-[11px] text-gray-500 mt-1.5">
+                                    Phone Number ID, WABA ID, Token Permanente y App Secret desde Meta Developers.
+                                </p>
+                            </button>
+
+                            <button
+                                type="button"
+                                @click="uiStore.hasFeature('aiCrmEmbeddedSignup') ? (form.providerMode = 'tech_provider') : null"
+                                :disabled="!uiStore.hasFeature('aiCrmEmbeddedSignup')"
+                                :class="[
+                                    'text-left p-4 rounded-xl border transition-all',
+                                    !uiStore.hasFeature('aiCrmEmbeddedSignup')
+                                        ? 'border-gray-200 bg-gray-50/70 opacity-75 cursor-not-allowed'
+                                        : form.providerMode === 'tech_provider'
+                                            ? 'border-gray-900 bg-gray-50 ring-1 ring-gray-900 cursor-pointer'
+                                            : 'border-gray-200 hover:border-gray-300 cursor-pointer'
+                                ]"
+                            >
+                                <div class="flex items-center justify-between">
+                                    <span class="text-xs font-bold text-gray-800">
+                                        <i class="fas fa-wand-magic-sparkles text-indigo-600 mr-1.5"></i>Tech Provider / 1-Clic
+                                    </span>
+                                    <span
+                                        :class="[
+                                            'text-[10px] px-2 py-0.5 rounded-full font-bold',
+                                            uiStore.hasFeature('aiCrmEmbeddedSignup')
+                                                ? 'bg-indigo-100 text-indigo-700'
+                                                : 'bg-gray-200 text-gray-600'
+                                        ]"
+                                    >
+                                        {{ uiStore.hasFeature('aiCrmEmbeddedSignup') ? 'Habilitado' : 'Deshabilitado' }}
+                                    </span>
+                                </div>
+                                <p class="text-[11px] text-gray-500 mt-1.5">
+                                    Flujo Embedded Signup &amp; Coexistence vía app.digidan.co.
+                                </p>
+                            </button>
+                        </div>
+
+                        <!-- Meta Cloud Credentials Form -->
+                        <div v-if="form.providerMode === 'direct'" class="space-y-4 pt-2 border-t border-gray-100">
+                            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <div>
+                                    <h4 class="text-xs font-bold text-gray-800 flex items-center gap-2">
+                                        <i class="fas fa-shield-halved text-gray-400"></i>
+                                        Credenciales Meta Graph API (v21.0)
+                                    </h4>
+                                </div>
+                                <button
+                                    type="button"
+                                    @click="testMetaConnection"
+                                    :disabled="isTestingMeta"
+                                    class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50 shrink-0"
+                                >
+                                    <i :class="['fas', isTestingMeta ? 'fa-spinner fa-spin' : 'fa-vial']"></i>
+                                    {{ isTestingMeta ? 'Probando...' : 'Probar Conexión con Meta' }}
+                                </button>
+                            </div>
+
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                    <label class="block text-xs font-bold text-gray-700 mb-1">Phone Number ID</label>
+                                    <input
+                                        v-model="form.phoneNumberId"
+                                        type="text"
+                                        placeholder="Ej: 491234567890123"
+                                        class="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-gray-900/10 focus:border-gray-400"
+                                    />
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-bold text-gray-700 mb-1">WhatsApp Business Account ID (WABA)</label>
+                                    <input
+                                        v-model="form.wabaId"
+                                        type="text"
+                                        placeholder="Ej: 109876543210987"
+                                        class="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-gray-900/10 focus:border-gray-400"
+                                    />
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                    <div class="flex items-center justify-between mb-1">
+                                        <label class="text-xs font-bold text-gray-700">Permanent Access Token</label>
+                                        <span v-if="form.hasAccessToken" class="text-[10px] font-mono px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                            Guardado: {{ form.accessTokenMask }}
+                                        </span>
+                                    </div>
+                                    <div class="crm-secret-wrap">
+                                        <input
+                                            v-model="form.accessTokenInput"
+                                            :type="showAccessToken ? 'text' : 'password'"
+                                            :placeholder="form.hasAccessToken ? 'Dejar vacío para conservar el token actual' : 'EAAG...'"
+                                            class="crm-secret-input w-full py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-gray-900/10 focus:border-gray-400"
+                                        />
+                                        <button
+                                            type="button"
+                                            @click="showAccessToken = !showAccessToken"
+                                            class="crm-eye-btn"
+                                            :class="{ active: showAccessToken }"
+                                            :title="showAccessToken ? 'Ocultar token' : 'Mostrar token'"
+                                        >
+                                            <i :class="['fas text-xs', showAccessToken ? 'fa-eye-slash' : 'fa-eye']"></i>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <div class="flex items-center justify-between mb-1">
+                                        <label class="text-xs font-bold text-gray-700">Meta App Secret</label>
+                                        <span v-if="form.hasAppSecret" class="text-[10px] font-mono px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                            Guardado: {{ form.appSecretMask }}
+                                        </span>
+                                    </div>
+                                    <div class="crm-secret-wrap">
+                                        <input
+                                            v-model="form.appSecretInput"
+                                            :type="showAppSecret ? 'text' : 'password'"
+                                            :placeholder="form.hasAppSecret ? 'Dejar vacío para conservar el secreto actual' : 'App Secret'"
+                                            class="crm-secret-input w-full py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-gray-900/10 focus:border-gray-400"
+                                        />
+                                        <button
+                                            type="button"
+                                            @click="showAppSecret = !showAppSecret"
+                                            class="crm-eye-btn"
+                                            :class="{ active: showAppSecret }"
+                                            :title="showAppSecret ? 'Ocultar secreto' : 'Mostrar secreto'"
+                                        >
+                                            <i :class="['fas text-xs', showAppSecret ? 'fa-eye-slash' : 'fa-eye']"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div v-if="uiStore.hasFeature('aiCrmEmbeddedSignup')" class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-gray-100">
+                                <div>
+                                    <label class="block text-xs font-bold text-gray-700 mb-1">Meta App ID (Embedded Signup)</label>
+                                    <input
+                                        v-model="form.metaAppId"
+                                        type="text"
+                                        placeholder="ID de la App Tech Provider"
+                                        class="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-gray-900/10 focus:border-gray-400"
+                                    />
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-bold text-gray-700 mb-1">Embedded Signup Config ID</label>
+                                    <input
+                                        v-model="form.embeddedConfigId"
+                                        type="text"
+                                        placeholder="Config ID de Facebook Login for Business"
+                                        class="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-gray-900/10 focus:border-gray-400"
+                                    />
+                                </div>
+                            </div>
+
+                            <div
+                                v-if="lastMetaTestResult"
+                                :class="[
+                                    'p-3.5 rounded-xl border text-xs flex items-start gap-2.5',
+                                    lastMetaTestResult.ok
+                                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                        : 'bg-red-50 border-red-200 text-red-800'
+                                ]"
+                            >
+                                <i :class="['fas mt-0.5', lastMetaTestResult.ok ? 'fa-check-circle' : 'fa-exclamation-triangle']"></i>
+                                <div>
+                                    <p class="font-bold">{{ lastMetaTestResult.message }}</p>
+                                    <p v-if="lastMetaTestResult.meta" class="text-[11px] mt-1 font-mono">
+                                        Teléfono: {{ lastMetaTestResult.meta.display_phone_number || '—' }} ·
+                                        Nombre verificado: {{ lastMetaTestResult.meta.verified_name || '—' }} ·
+                                        Calidad: {{ lastMetaTestResult.meta.quality_rating || '—' }}
+                                        <span v-if="lastMetaTestResult.meta.wabaSubscribed !== null && lastMetaTestResult.meta.wabaSubscribed !== undefined">
+                                            · Suscripción WABA: {{ lastMetaTestResult.meta.wabaSubscribed ? 'Activa ✅' : `Error (${lastMetaTestResult.meta.wabaSubMessage})` }}
+                                        </span>
+                                    </p>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>
             </div>
 
-            <!-- Right col: Webhook & Setup Guide -->
-            <div class="space-y-5">
-                <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-4">
-                    <h3 class="text-sm font-bold text-gray-800 flex items-center gap-2">
-                        <i class="fas fa-satellite-dish text-gray-400"></i>
-                        Webhook para Meta Developers
-                    </h3>
-                    <p class="text-xs text-gray-500">
-                        Copia estos valores en <strong>WhatsApp &gt; Configuration &gt; Webhook</strong> en tu panel de Meta y suscribe el campo <code class="font-mono bg-gray-100 px-1 rounded">messages</code>.
-                    </p>
+            <!-- Right col: Webhook Accordion (solo digidanMasterAdmin) & Order Notifications Accordion -->
+            <div class="space-y-4">
+                <!-- SOLO digidanMasterAdmin: Acordeón Webhook -->
+                <div v-if="isMasterAdmin" class="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+                    <button
+                        type="button"
+                        @click="showWebhookAccordion = !showWebhookAccordion"
+                        class="w-full p-5 flex items-center justify-between gap-3 text-left hover:bg-gray-50/70 transition-colors cursor-pointer"
+                    >
+                        <h3 class="text-sm font-bold text-gray-800 flex items-center gap-2">
+                            <i class="fas fa-satellite-dish text-gray-400"></i>
+                            Webhook para Meta Developers
+                        </h3>
+                        <i :class="['fas fa-chevron-down text-xs text-gray-400 transition-transform', showWebhookAccordion ? 'rotate-180' : '']"></i>
+                    </button>
 
-                    <div>
-                        <label class="block text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-1">Callback URL</label>
-                        <div class="flex items-center gap-2">
-                            <input
-                                :value="fullWebhookUrl"
-                                readonly
-                                type="text"
-                                class="flex-1 px-3 py-2 rounded-xl bg-gray-50 border border-gray-200 text-[11px] font-mono text-gray-700"
-                            />
-                            <button
-                                type="button"
-                                @click="copyText(fullWebhookUrl, 'Callback URL')"
-                                class="px-3 py-2 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-700 text-xs font-bold cursor-pointer"
-                                title="Copiar URL"
-                            >
-                                <i class="fas fa-copy"></i>
-                            </button>
-                        </div>
-                    </div>
+                    <div v-show="showWebhookAccordion" class="px-5 pb-5 pt-2 border-t border-gray-100 space-y-4">
+                        <p class="text-xs text-gray-500">
+                            Valores en <strong>WhatsApp &gt; Configuration &gt; Webhook</strong> (campo <code class="font-mono bg-gray-100 px-1 rounded">messages</code>).
+                        </p>
 
-                    <div>
-                        <div class="flex items-center justify-between mb-1">
-                            <label class="text-[11px] font-bold text-gray-600 uppercase tracking-wider">Verify Token</label>
-                            <button
-                                type="button"
-                                @click="regenerateVerifyToken"
-                                :disabled="isRegeneratingToken"
-                                class="text-[11px] font-bold text-indigo-600 hover:text-indigo-700 cursor-pointer disabled:opacity-50"
-                            >
-                                <i :class="['fas fa-rotate mr-1', isRegeneratingToken ? 'fa-spin' : '']"></i>
-                                Regenerar
-                            </button>
+                        <div>
+                            <label class="block text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-1">Callback URL</label>
+                            <div class="flex items-center gap-2">
+                                <input
+                                    :value="fullWebhookUrl"
+                                    readonly
+                                    type="text"
+                                    class="flex-1 px-3 py-2 rounded-xl bg-gray-50 border border-gray-200 text-[11px] font-mono text-gray-700"
+                                />
+                                <button
+                                    type="button"
+                                    @click="copyText(fullWebhookUrl, 'Callback URL')"
+                                    class="px-3 py-2 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-700 text-xs font-bold cursor-pointer"
+                                    title="Copiar URL"
+                                >
+                                    <i class="fas fa-copy"></i>
+                                </button>
+                            </div>
                         </div>
-                        <div class="flex items-center gap-2">
-                            <input
-                                :value="form.verifyToken"
-                                readonly
-                                type="text"
-                                class="flex-1 px-3 py-2 rounded-xl bg-gray-50 border border-gray-200 text-[11px] font-mono text-gray-700"
-                            />
-                            <button
-                                type="button"
-                                @click="copyText(form.verifyToken, 'Verify Token')"
-                                class="px-3 py-2 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-700 text-xs font-bold cursor-pointer"
-                                title="Copiar Verify Token"
-                            >
-                                <i class="fas fa-copy"></i>
-                            </button>
-                        </div>
-                    </div>
 
-                    <div class="pt-2 border-t border-gray-100 text-[11px] text-gray-500 space-y-1">
-                        <div class="flex justify-between">
-                            <span>Última verificación Meta:</span>
-                            <span class="font-semibold text-gray-700">{{ formatDateTime(form.lastVerifiedAt) }}</span>
+                        <div>
+                            <div class="flex items-center justify-between mb-1">
+                                <label class="text-[11px] font-bold text-gray-600 uppercase tracking-wider">Verify Token</label>
+                                <button
+                                    type="button"
+                                    @click="regenerateVerifyToken"
+                                    :disabled="isRegeneratingToken"
+                                    class="text-[11px] font-bold text-indigo-600 hover:text-indigo-700 cursor-pointer disabled:opacity-50"
+                                >
+                                    <i :class="['fas fa-rotate mr-1', isRegeneratingToken ? 'fa-spin' : '']"></i>
+                                    Regenerar
+                                </button>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <input
+                                    :value="form.verifyToken"
+                                    readonly
+                                    type="text"
+                                    class="flex-1 px-3 py-2 rounded-xl bg-gray-50 border border-gray-200 text-[11px] font-mono text-gray-700"
+                                />
+                                <button
+                                    type="button"
+                                    @click="copyText(form.verifyToken, 'Verify Token')"
+                                    class="px-3 py-2 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-700 text-xs font-bold cursor-pointer"
+                                    title="Copiar Verify Token"
+                                >
+                                    <i class="fas fa-copy"></i>
+                                </button>
+                            </div>
                         </div>
-                        <div class="flex justify-between">
-                            <span>Último guardado:</span>
-                            <span class="font-semibold text-gray-700">{{ formatDateTime(form.updatedAt) }}</span>
-                        </div>
-                        <div class="flex justify-between gap-2 pt-1 border-t border-gray-100">
-                            <span>Último Webhook Meta:</span>
-                            <span
-                                v-if="webhookDiagnostic"
-                                :class="[
-                                    'font-semibold text-right',
-                                    webhookDiagnostic.status === 'ok' ? 'text-emerald-700' : 'text-red-600'
-                                ]"
-                            >
-                                {{ formatDateTime(webhookDiagnostic.receivedAt) }} · {{ webhookDiagnostic.detail }}
-                            </span>
-                            <span v-else class="text-amber-700 font-semibold text-right">
-                                Aún no recibido (pulsa Probar Conexión para suscribir WABA)
-                            </span>
+
+                        <div class="pt-2 border-t border-gray-100 text-[11px] text-gray-500 space-y-1">
+                            <div class="flex justify-between">
+                                <span>Última verificación Meta:</span>
+                                <span class="font-semibold text-gray-700">{{ formatDateTime(form.lastVerifiedAt) }}</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span>Último guardado:</span>
+                                <span class="font-semibold text-gray-700">{{ formatDateTime(form.updatedAt) }}</span>
+                            </div>
+                            <div class="flex justify-between gap-2 pt-1 border-t border-gray-100">
+                                <span>Último Webhook Meta:</span>
+                                <span
+                                    v-if="webhookDiagnostic"
+                                    :class="[
+                                        'font-semibold text-right',
+                                        webhookDiagnostic.status === 'ok' ? 'text-emerald-700' : 'text-red-600'
+                                    ]"
+                                >
+                                    {{ formatDateTime(webhookDiagnostic.receivedAt) }} · {{ webhookDiagnostic.detail }}
+                                </span>
+                                <span v-else class="text-amber-700 font-semibold text-right">
+                                    Aún no recibido
+                                </span>
+                            </div>
                         </div>
                     </div>
                 </div>
 
-                <!-- Order Status Automatic Notifications Card -->
-                <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-3.5">
-                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-gray-100">
-                        <div>
+                <!-- Order Status Automatic Notifications Card (Acordeón) -->
+                <div class="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+                    <div
+                        @click="showOrderNotifyAccordion = !showOrderNotifyAccordion"
+                        class="p-5 flex items-center justify-between gap-3 cursor-pointer hover:bg-gray-50/70 transition-colors"
+                    >
+                        <div class="min-w-0">
                             <h3 class="text-sm font-bold text-gray-800 flex items-center gap-2">
                                 <i class="fas fa-bell text-gray-400"></i>
                                 Notificaciones de Pedidos
                             </h3>
-                            <p class="text-[11px] text-gray-500 mt-0.5">
-                                Envía avisos automáticos al cliente cuando cambie el estado en Cocina, Modo GR o Caja.
+                            <p class="text-[11px] text-gray-500 mt-0.5 truncate">
+                                Avisos automáticos por WhatsApp al cambiar estado del pedido.
                             </p>
                         </div>
-                        <label class="inline-flex items-center gap-2 cursor-pointer select-none px-3 py-1.5 rounded-xl border text-xs font-bold shrink-0"
-                            :class="form.orderNotifyEnabled ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-gray-50 border-gray-200 text-gray-600'">
+                        <div class="flex items-center gap-2.5 shrink-0">
+                            <span
+                                class="px-2.5 py-1 rounded-full text-[10px] font-bold border"
+                                :class="form.orderNotifyEnabled ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-gray-50 border-gray-200 text-gray-600'"
+                            >
+                                {{ form.orderNotifyEnabled ? 'Activadas' : 'Pausadas' }}
+                            </span>
+                            <i :class="['fas fa-chevron-down text-xs text-gray-400 transition-transform', showOrderNotifyAccordion ? 'rotate-180' : '']"></i>
+                        </div>
+                    </div>
+
+                    <div v-show="showOrderNotifyAccordion" class="px-5 pb-5 pt-2 border-t border-gray-100 space-y-3.5">
+                        <label
+                            class="inline-flex items-center gap-2 cursor-pointer select-none px-3 py-1.5 rounded-xl border text-xs font-bold"
+                            :class="form.orderNotifyEnabled ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-gray-50 border-gray-200 text-gray-600'"
+                        >
                             <input
                                 v-model="form.orderNotifyEnabled"
                                 @change="saveConfig"
                                 type="checkbox"
                                 class="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
                             />
-                            {{ form.orderNotifyEnabled ? 'Activadas' : 'Pausadas' }}
+                            {{ form.orderNotifyEnabled ? 'Notificaciones Activadas' : 'Notificaciones Pausadas' }}
                         </label>
-                    </div>
 
-                    <div class="space-y-2">
-                        <div
-                            v-for="st in ORDER_STATUS_META"
-                            :key="st.key"
-                            class="p-2.5 rounded-xl bg-gray-50 border border-gray-100 space-y-1.5"
-                        >
-                            <label class="flex items-center justify-between gap-2 cursor-pointer text-xs font-bold text-gray-700">
-                                <span>{{ st.label }}</span>
-                                <input
-                                    v-model="form.orderNotifyStatuses[st.key].enabled"
-                                    type="checkbox"
-                                    class="w-3.5 h-3.5 accent-gray-900 rounded cursor-pointer"
-                                />
-                            </label>
-                            <select
-                                v-model="form.orderNotifyStatuses[st.key].templateName"
-                                :disabled="!form.orderNotifyEnabled || !form.orderNotifyStatuses[st.key].enabled"
-                                class="w-full px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white text-[11px] disabled:opacity-50"
+                        <div class="space-y-2">
+                            <div
+                                v-for="st in ORDER_STATUS_META"
+                                :key="st.key"
+                                class="p-2.5 rounded-xl bg-gray-50 border border-gray-100 space-y-1.5"
                             >
-                                <option value="">Solo texto dentro de 24h (sin plantilla)</option>
-                                <option v-for="tpl in templates" :key="`${st.key}-${tpl.name}`" :value="tpl.name">
-                                    Plantilla: {{ tpl.name }}
-                                </option>
-                            </select>
+                                <label class="flex items-center justify-between gap-2 cursor-pointer text-xs font-bold text-gray-700">
+                                    <span>{{ st.label }}</span>
+                                    <input
+                                        v-model="form.orderNotifyStatuses[st.key].enabled"
+                                        type="checkbox"
+                                        class="w-3.5 h-3.5 accent-gray-900 rounded cursor-pointer"
+                                    />
+                                </label>
+                                <select
+                                    v-model="form.orderNotifyStatuses[st.key].templateName"
+                                    :disabled="!form.orderNotifyEnabled || !form.orderNotifyStatuses[st.key].enabled"
+                                    class="w-full px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white text-[11px] disabled:opacity-50"
+                                >
+                                    <option value="">Solo texto dentro de 24h (sin plantilla)</option>
+                                    <option v-for="tpl in templates" :key="`${st.key}-${tpl.name}`" :value="tpl.name">
+                                        Plantilla: {{ tpl.name }}
+                                    </option>
+                                </select>
+                            </div>
                         </div>
+                        <p class="text-[10px] text-gray-400">
+                            Para pedidos realizados desde la carta web o después de 24h, selecciona una plantilla aprobada.
+                        </p>
+                        <button
+                            type="button"
+                            @click="saveConfig"
+                            :disabled="isSaving"
+                            class="w-full py-2 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-800 text-xs font-bold cursor-pointer disabled:opacity-50"
+                        >
+                            <i :class="['fas mr-1.5', isSaving ? 'fa-spinner fa-spin' : 'fa-save']"></i>
+                            Guardar reglas de notificación
+                        </button>
                     </div>
-                    <p class="text-[10px] text-gray-400">
-                        Si el pedido llegó por web (fuera de ventana 24h), selecciona una plantilla UTILITY aprobada (<code class="font-mono">&#123;&#123;1&#125;&#125;</code>=Cliente, <code class="font-mono">&#123;&#123;2&#125;&#125;</code>=Ticket).
-                    </p>
-                    <button
-                        type="button"
-                        @click="saveConfig"
-                        :disabled="isSaving"
-                        class="w-full py-2 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-800 text-xs font-bold cursor-pointer disabled:opacity-50"
-                    >
-                        <i :class="['fas mr-1.5', isSaving ? 'fa-spinner fa-spin' : 'fa-save']"></i>
-                        Guardar reglas de notificación
-                    </button>
                 </div>
             </div>
         </div>
@@ -1476,7 +1644,9 @@ onUnmounted(() => {
                                 Motor de Inteligencia Artificial
                             </h3>
                             <p class="text-xs text-gray-500 mt-0.5">
-                                Elige tu proveedor preferido (Gemini, OpenAI o servidor local compatible con OpenAI/Ollama).
+                                {{ isMasterAdmin
+                                    ? 'Configura el proveedor, modelo y API Key del asistente.'
+                                    : 'Activa o pausa la auto-respuesta y verifica el estado del asistente.' }}
                             </p>
                         </div>
                         <label class="inline-flex items-center gap-2.5 cursor-pointer select-none px-3 py-2 rounded-xl bg-gray-50 border border-gray-200">
@@ -1493,7 +1663,7 @@ onUnmounted(() => {
                         </label>
                     </div>
 
-                    <!-- Banner de Plan SaaS & Control Centralizado desde Digidan Center -->
+                    <!-- Banner de Plan SaaS (sin revelar nombre de modelo ni URLs internas a clientes normales) -->
                     <div
                         v-if="form.saasAiPolicy?.managed"
                         :class="[
@@ -1505,22 +1675,17 @@ onUnmounted(() => {
                     >
                         <div class="space-y-0.5">
                             <div class="font-bold flex items-center gap-2 flex-wrap">
-                                <i class="fas fa-lock text-indigo-600"></i>
+                                <i class="fas fa-layer-group text-indigo-600"></i>
                                 <span>Plan asignado: {{ form.saasAiPolicy.plan_nombre }}</span>
                                 <span
-                                    v-if="isModelLockedBySaas"
+                                    v-if="isMasterAdmin && isModelLockedBySaas"
                                     class="px-2 py-0.5 rounded-md bg-white/90 border border-indigo-200 font-mono text-[10px] text-indigo-800"
                                 >
                                     {{ form.saasAiPolicy.ai_model }} (fijado por Digidan Center)
                                 </span>
                             </div>
-                            <p class="text-[11px] opacity-80">
-                                <template v-if="isPlanAiBlocked">
-                                    Tu plan actual no incluye respuestas automáticas con IA. Solicita actualización de plan en Digidan Center para habilitar el bot.
-                                </template>
-                                <template v-else-if="isModelLockedBySaas">
-                                    El proveedor y modelo Gemini son administrados centralmente desde Digidan Center para garantizar estabilidad y costos.
-                                </template>
+                            <p v-if="isPlanAiBlocked" class="text-[11px] opacity-80">
+                                Tu plan actual no incluye respuestas automáticas con IA. Solicita actualización de plan para habilitar el asistente.
                             </p>
                         </div>
                         <div
@@ -1532,8 +1697,8 @@ onUnmounted(() => {
                         </div>
                     </div>
 
-                    <!-- Provider Selector -->
-                    <div v-if="!isModelLockedBySaas" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <!-- Provider Selector (SOLO digidanMasterAdmin cuando no está bloqueado) -->
+                    <div v-if="isMasterAdmin && !isModelLockedBySaas" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <button
                             type="button"
                             @click="selectProvider('gemini')"
@@ -1575,7 +1740,8 @@ onUnmounted(() => {
                         </button>
                     </div>
 
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <!-- Modelo & API Key (SOLO digidanMasterAdmin) -->
+                    <div v-if="isMasterAdmin" class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
                             <label class="block text-xs font-bold text-gray-700 mb-1">
                                 Modelo IA
@@ -1600,12 +1766,6 @@ onUnmounted(() => {
                                     {{ preset }}
                                 </button>
                             </div>
-                            <p v-if="isModelLockedBySaas" class="text-[10px] text-indigo-600 mt-1">
-                                Este modelo solo puede modificarse desde tu panel de Digidan Center (app.digidan.co).
-                            </p>
-                            <p v-else-if="form.aiProvider === 'gemini'" class="text-[10px] text-gray-400 mt-1">
-                                Recomendado: <code class="font-mono">gemini-3.5-flash-lite</code> (menor costo/latencia) o <code class="font-mono">gemini-flash-lite-latest</code>.
-                            </p>
                         </div>
 
                         <div>
@@ -1634,7 +1794,7 @@ onUnmounted(() => {
                                 <input
                                     v-model="form.aiApiKeyInput"
                                     :type="showAiApiKey ? 'text' : 'password'"
-                                    :placeholder="form.hasAiApiKey ? 'Pega nueva API Key o pulsa Cancelar' : (form.aiProvider === 'custom' ? 'Opcional según servidor local' : 'Pega aquí tu API Key')"
+                                    :placeholder="form.hasAiApiKey ? 'Pega nueva API Key o pulsa Cancelar' : 'Pega aquí la API Key'"
                                     class="crm-secret-input w-full py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-gray-900/10 focus:border-gray-400"
                                 />
                                 <button
@@ -1658,7 +1818,7 @@ onUnmounted(() => {
                         </div>
                     </div>
 
-                    <div v-if="form.aiProvider === 'custom'">
+                    <div v-if="isMasterAdmin && form.aiProvider === 'custom'">
                         <label class="block text-xs font-bold text-gray-700 mb-1">Endpoint Compatible OpenAI (HTTP/HTTPS)</label>
                         <input
                             v-model="form.aiCustomEndpoint"
@@ -1676,8 +1836,12 @@ onUnmounted(() => {
                             class="px-3.5 py-2 rounded-xl bg-gray-900 hover:bg-gray-800 text-white text-xs font-bold flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50"
                         >
                             <i :class="['fas', isTestingAi ? 'fa-spinner fa-spin' : 'fa-bolt']"></i>
-                            {{ isTestingAi ? 'Probando IA...' : 'Probar Conexión con IA' }}
+                            {{ isTestingAi ? 'Verificando...' : 'Probar Conexión con IA' }}
                         </button>
+                        <span v-if="!isMasterAdmin" class="text-[11px] font-semibold" :class="form.hasAiApiKey ? 'text-emerald-700' : 'text-amber-700'">
+                            <i :class="['fas mr-1', form.hasAiApiKey ? 'fa-check-circle' : 'fa-clock']"></i>
+                            {{ form.hasAiApiKey ? 'Motor configurado' : 'Pendiente de activación' }}
+                        </span>
                     </div>
 
                     <div
@@ -1736,7 +1900,9 @@ onUnmounted(() => {
 
                     <div>
                         <div class="flex items-center justify-between gap-2 mb-1">
-                            <label class="text-xs font-bold text-gray-700">Instrucciones del Restaurante (Prompt / Guardrails)</label>
+                            <label class="text-xs font-bold text-gray-700">
+                                {{ isMasterAdmin ? 'Instrucciones del Restaurante (Prompt / Guardrails)' : 'Instrucciones de Atención del Restaurante' }}
+                            </label>
                             <button
                                 type="button"
                                 @click="restoreDefaultInstructions"
@@ -1755,7 +1921,9 @@ onUnmounted(() => {
 
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
                         <div>
-                            <label class="block text-xs font-bold text-gray-700 mb-1">Palabras clave Opt-Out</label>
+                            <label class="block text-xs font-bold text-gray-700 mb-1">
+                                {{ isMasterAdmin ? 'Palabras clave Opt-Out' : 'Palabras para cancelar mensajes' }}
+                            </label>
                             <input
                                 v-model="form.optOutKeywords"
                                 type="text"
@@ -1798,7 +1966,9 @@ onUnmounted(() => {
                                     Permitir que la IA registre pedidos reales en Caja (estado Pendiente)
                                 </span>
                                 <span class="text-[11px] text-gray-600">
-                                    Usa Function Calling con precios reales de SQLite y adjunta comprobantes enviados por WhatsApp. Siempre entra como <strong>Pendiente</strong> para validación humana en Caja.
+                                    {{ isMasterAdmin
+                                        ? 'Usa Function Calling con precios reales de SQLite y adjunta comprobantes enviados por WhatsApp. Siempre entra como Pendiente para validación humana en Caja.'
+                                        : 'Registra pedidos automáticamente con los precios reales de tu carta y adjunta comprobantes enviados por WhatsApp. Siempre entra como Pendiente para validación en Caja.' }}
                                 </span>
                             </div>
                         </label>
@@ -1851,10 +2021,12 @@ onUnmounted(() => {
                 <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-3.5">
                     <h3 class="text-sm font-bold text-gray-800 flex items-center gap-2">
                         <i class="fas fa-circle-check text-emerald-600"></i>
-                        Checklist Anti-Baneo Meta
+                        {{ isMasterAdmin ? 'Checklist Anti-Baneo Meta' : 'Protección de tu Cuenta WhatsApp' }}
                     </h3>
                     <p class="text-xs text-gray-500">
-                        Prácticas exigidas por Meta WhatsApp Business Policy para operar automatizaciones de propósito general y atención al cliente sin sanciones.
+                        {{ isMasterAdmin
+                            ? 'Prácticas exigidas por Meta WhatsApp Business Policy para operar automatizaciones de propósito general y atención al cliente sin sanciones.'
+                            : 'Buenas prácticas automáticas activadas para mantener tu línea segura y evitar bloqueos.' }}
                     </p>
                     <div class="space-y-2.5">
                         <div
@@ -1884,7 +2056,7 @@ onUnmounted(() => {
                 <div>
                     <h3 class="text-sm font-bold text-gray-800 flex items-center gap-2">
                         <i class="fas fa-file-signature text-gray-400"></i>
-                        Plantillas Aprobadas en Meta (HSM)
+                        {{ isMasterAdmin ? 'Plantillas Aprobadas en Meta (HSM)' : 'Plantillas de Mensajes Aprobadas' }}
                     </h3>
                     <p class="text-xs text-gray-500 mt-0.5">
                         Necesarias cuando han pasado más de 24 horas desde el último mensaje del cliente (notificaciones de pedido, reservas o reactivación).
@@ -1897,7 +2069,7 @@ onUnmounted(() => {
                     class="btn-system-primary px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50 shrink-0"
                 >
                     <i :class="['fas fa-rotate', isSyncingTemplates ? 'fa-spin' : '']"></i>
-                    {{ isSyncingTemplates ? 'Sincronizando...' : 'Sincronizar Plantillas de Meta' }}
+                    {{ isSyncingTemplates ? 'Sincronizando...' : (isMasterAdmin ? 'Sincronizar Plantillas de Meta' : 'Sincronizar Plantillas') }}
                 </button>
             </div>
 
@@ -1905,7 +2077,9 @@ onUnmounted(() => {
                 <i class="fas fa-inbox text-3xl text-gray-300 mb-2"></i>
                 <p class="text-sm font-bold text-gray-600">No hay plantillas sincronizadas aún</p>
                 <p class="text-xs text-gray-400 mt-1">
-                    Configura tu WABA ID y Access Token en <strong>Conexión Meta</strong> y presiona "Sincronizar Plantillas de Meta".
+                    {{ isMasterAdmin
+                        ? 'Configura tu WABA ID y Access Token en Conexión Meta y presiona "Sincronizar Plantillas de Meta".'
+                        : 'Conecta tu línea en Conexión WhatsApp y presiona "Sincronizar Plantillas".' }}
                 </p>
             </div>
 

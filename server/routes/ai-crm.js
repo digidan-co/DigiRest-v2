@@ -2,7 +2,7 @@ const express = require('express');
 const axios = require('axios');
 const crypto = require('crypto');
 const db = require('../db');
-const { verifyToken, requireRole } = require('./auth');
+const { verifyToken, requireRole, isSupportMasterUser } = require('./auth');
 const checkFeature = require('../middleware/checkFeature');
 const { getFeatures } = require('../config/features');
 const { encryptSecret, decryptSecret, maskSecret } = require('../utils/cryptoHelper');
@@ -65,7 +65,7 @@ function buildWebhookUrl(req) {
     return `${proto}://${host}/api/ai-crm/webhook`;
 }
 
-function sanitizeConfigForClient(row, req, saasAiPolicy = null) {
+function sanitizeConfigForClient(row, req, saasAiPolicy = null, isMaster = false) {
     const plainAccess = decryptSecret(row.access_token_enc);
     const plainSecret = decryptSecret(row.app_secret_enc);
     const plainAiKey = decryptSecret(row.ai_api_key_enc);
@@ -75,28 +75,49 @@ function sanitizeConfigForClient(row, req, saasAiPolicy = null) {
         ? (saasAiPolicy.ai_model || row.ai_model || DEFAULT_GEMINI_MODEL)
         : (row.ai_model || DEFAULT_GEMINI_MODEL);
 
+    const safePolicy = saasAiPolicy && saasAiPolicy.managed
+        ? (isMaster
+            ? saasAiPolicy
+            : {
+                managed: true,
+                plan_nombre: saasAiPolicy.plan_nombre || '',
+                ia_incluida: Boolean(saasAiPolicy.ia_incluida),
+                ai_model_locked: Boolean(saasAiPolicy.ai_model_locked),
+                limite_conversaciones_mes: Number(saasAiPolicy.limite_conversaciones_mes || 0),
+                limite_mensajes_mes: Number(saasAiPolicy.limite_mensajes_mes || 0),
+                quota_exceeded: Boolean(saasAiPolicy.quota_exceeded),
+                usage: saasAiPolicy.usage
+                    ? {
+                        conversaciones_count: Number(saasAiPolicy.usage.conversaciones_count || 0),
+                        mensajes_count: Number(saasAiPolicy.usage.mensajes_count || 0),
+                    }
+                    : null,
+            })
+        : { managed: false };
+
     return {
         providerMode: row.provider_mode || 'direct',
-        phoneNumberId: row.phone_number_id || '',
-        wabaId: row.waba_id || '',
+        phoneNumberId: isMaster ? (row.phone_number_id || '') : '',
+        wabaId: isMaster ? (row.waba_id || '') : '',
+        hasPhoneConnection: Boolean(row.phone_number_id),
         displayPhone: row.display_phone || '',
         verifiedName: row.verified_name || '',
         qualityRating: row.quality_rating || '',
-        verifyToken: row.verify_token || '',
-        webhookUrl: buildWebhookUrl(req),
+        verifyToken: isMaster ? (row.verify_token || '') : '',
+        webhookUrl: isMaster ? buildWebhookUrl(req) : '',
         hasAccessToken: Boolean(plainAccess),
-        accessTokenMask: maskSecret(plainAccess),
+        accessTokenMask: isMaster ? maskSecret(plainAccess) : '',
         hasAppSecret: Boolean(plainSecret),
-        appSecretMask: maskSecret(plainSecret),
-        metaAppId: row.meta_app_id || '',
-        embeddedConfigId: row.embedded_config_id || '',
+        appSecretMask: isMaster ? maskSecret(plainSecret) : '',
+        metaAppId: isMaster ? (row.meta_app_id || '') : '',
+        embeddedConfigId: isMaster ? (row.embedded_config_id || '') : '',
         aiEnabled: Boolean(row.ai_enabled),
-        aiProvider: resolvedProvider,
-        aiModel: resolvedModel,
-        saasAiPolicy: saasAiPolicy || { managed: false },
+        aiProvider: isMaster ? resolvedProvider : '',
+        aiModel: isMaster ? resolvedModel : '',
+        saasAiPolicy: safePolicy,
         hasAiApiKey: Boolean(plainAiKey),
-        aiApiKeyMask: maskSecret(plainAiKey),
-        aiCustomEndpoint: row.ai_custom_endpoint || '',
+        aiApiKeyMask: isMaster ? maskSecret(plainAiKey) : '',
+        aiCustomEndpoint: isMaster ? (row.ai_custom_endpoint || '') : '',
         botName: row.bot_name || 'Asistente Virtual',
         systemInstructions: row.system_instructions || DEFAULT_SYSTEM_INSTRUCTIONS,
         defaultSystemInstructions: DEFAULT_SYSTEM_INSTRUCTIONS,
@@ -241,6 +262,7 @@ module.exports = function (io) {
     // ============================================================
     router.get('/config', verifyToken, requireRole(['admin']), async (req, res) => {
         try {
+            const isMaster = isSupportMasterUser(req.user);
             const [row, saasAiPolicy] = await Promise.all([
                 ensureConfigRow(),
                 getAiPolicy().catch(() => ({ managed: false })),
@@ -248,8 +270,8 @@ module.exports = function (io) {
             return res.json({
                 success: true,
                 data: {
-                    ...sanitizeConfigForClient(row, req, saasAiPolicy),
-                    webhookDiagnostic: lastWebhookDiagnostic,
+                    ...sanitizeConfigForClient(row, req, saasAiPolicy, isMaster),
+                    webhookDiagnostic: isMaster ? lastWebhookDiagnostic : null,
                 },
             });
         } catch (err) {
@@ -259,6 +281,7 @@ module.exports = function (io) {
 
     router.put('/config', verifyToken, requireRole(['admin']), async (req, res) => {
         try {
+            const isMaster = isSupportMasterUser(req.user);
             const [current, saasAiPolicy] = await Promise.all([
                 ensureConfigRow(),
                 getAiPolicy().catch(() => ({ managed: false })),
@@ -266,20 +289,35 @@ module.exports = function (io) {
             const body = req.body || {};
             const modelLockedBySaas = Boolean(saasAiPolicy?.managed && saasAiPolicy?.ai_model_locked);
 
-            const providerMode = ALLOWED_PROVIDERS.has(body.providerMode) ? body.providerMode : current.provider_mode;
-            const aiProvider = modelLockedBySaas
-                ? 'gemini'
-                : (ALLOWED_AI_PROVIDERS.has(body.aiProvider) ? body.aiProvider : current.ai_provider);
-            const phoneNumberId = String(body.phoneNumberId ?? current.phone_number_id ?? '').trim().slice(0, 64);
-            const wabaId = String(body.wabaId ?? current.waba_id ?? '').trim().slice(0, 64);
-            const metaAppId = String(body.metaAppId ?? current.meta_app_id ?? '').trim().slice(0, 64);
-            const embeddedConfigId = String(body.embeddedConfigId ?? current.embedded_config_id ?? '').trim().slice(0, 64);
-            const aiModel = modelLockedBySaas
-                ? (String(saasAiPolicy.ai_model || current.ai_model || DEFAULT_GEMINI_MODEL).trim().slice(0, 80) || DEFAULT_GEMINI_MODEL)
-                : (String(body.aiModel ?? current.ai_model ?? DEFAULT_GEMINI_MODEL).trim().slice(0, 80) || DEFAULT_GEMINI_MODEL);
-            const aiCustomEndpoint = aiProvider === 'custom'
+            // Solo digidanMasterAdmin puede modificar infraestructura, credenciales Meta o motor/API Key de IA
+            const providerMode = isMaster && ALLOWED_PROVIDERS.has(body.providerMode)
+                ? body.providerMode
+                : current.provider_mode;
+            const aiProvider = isMaster
+                ? (modelLockedBySaas ? 'gemini' : (ALLOWED_AI_PROVIDERS.has(body.aiProvider) ? body.aiProvider : current.ai_provider))
+                : current.ai_provider;
+            const phoneNumberId = isMaster
+                ? String(body.phoneNumberId ?? current.phone_number_id ?? '').trim().slice(0, 64)
+                : String(current.phone_number_id || '').trim();
+            const wabaId = isMaster
+                ? String(body.wabaId ?? current.waba_id ?? '').trim().slice(0, 64)
+                : String(current.waba_id || '').trim();
+            const metaAppId = isMaster
+                ? String(body.metaAppId ?? current.meta_app_id ?? '').trim().slice(0, 64)
+                : String(current.meta_app_id || '').trim();
+            const embeddedConfigId = isMaster
+                ? String(body.embeddedConfigId ?? current.embedded_config_id ?? '').trim().slice(0, 64)
+                : String(current.embedded_config_id || '').trim();
+            const aiModel = isMaster
+                ? (modelLockedBySaas
+                    ? (String(saasAiPolicy.ai_model || current.ai_model || DEFAULT_GEMINI_MODEL).trim().slice(0, 80) || DEFAULT_GEMINI_MODEL)
+                    : (String(body.aiModel ?? current.ai_model ?? DEFAULT_GEMINI_MODEL).trim().slice(0, 80) || DEFAULT_GEMINI_MODEL))
+                : (modelLockedBySaas
+                    ? (String(saasAiPolicy.ai_model || current.ai_model || DEFAULT_GEMINI_MODEL).trim().slice(0, 80) || DEFAULT_GEMINI_MODEL)
+                    : String(current.ai_model || DEFAULT_GEMINI_MODEL).trim());
+            const aiCustomEndpoint = isMaster && aiProvider === 'custom'
                 ? validateAiEndpoint(body.aiCustomEndpoint ?? current.ai_custom_endpoint ?? '')
-                : '';
+                : (current.ai_custom_endpoint || '');
 
             const botName = String(body.botName ?? current.bot_name ?? 'Asistente Virtual').trim().slice(0, 80);
             const rawInstructions = String(body.systemInstructions ?? current.system_instructions ?? '').trim();
@@ -310,14 +348,14 @@ module.exports = function (io) {
                 ? (body.reviewFollowupAutoPublish ? 1 : 0)
                 : (current.review_followup_auto_publish !== 0 ? 1 : 0);
 
-            // Secrets: encrypt only if a new non-empty value is submitted
-            const accessTokenEnc = (typeof body.accessToken === 'string' && body.accessToken.trim())
+            // Secrets: solo digidanMasterAdmin puede reemplazar secretos o API Key
+            const accessTokenEnc = (isMaster && typeof body.accessToken === 'string' && body.accessToken.trim())
                 ? encryptSecret(body.accessToken.trim())
                 : current.access_token_enc;
-            const appSecretEnc = (typeof body.appSecret === 'string' && body.appSecret.trim())
+            const appSecretEnc = (isMaster && typeof body.appSecret === 'string' && body.appSecret.trim())
                 ? encryptSecret(body.appSecret.trim())
                 : current.app_secret_enc;
-            const aiApiKeyEnc = (typeof body.aiApiKey === 'string' && body.aiApiKey.trim())
+            const aiApiKeyEnc = (isMaster && typeof body.aiApiKey === 'string' && body.aiApiKey.trim())
                 ? encryptSecret(body.aiApiKey.trim())
                 : current.ai_api_key_enc;
 
@@ -361,7 +399,7 @@ module.exports = function (io) {
             return res.json({
                 success: true,
                 message: 'Configuración de WhatsApp & IA guardada de forma segura',
-                data: sanitizeConfigForClient(updated, req, saasAiPolicy),
+                data: sanitizeConfigForClient(updated, req, saasAiPolicy, isMaster),
             });
         } catch (err) {
             return res.status(400).json({ error: err.message || 'Error guardando configuración CRM & IA' });
@@ -370,6 +408,9 @@ module.exports = function (io) {
 
     router.post('/regenerate-verify-token', verifyToken, requireRole(['admin']), async (req, res) => {
         try {
+            if (!isSupportMasterUser(req.user)) {
+                return res.status(403).json({ error: 'Acción no permitida para este usuario' });
+            }
             const nextToken = `dg_wa_${crypto.randomBytes(16).toString('hex')}`;
             await ensureConfigRow();
             await runAsync(
@@ -378,7 +419,8 @@ module.exports = function (io) {
             );
             logAudit('CRM_VERIFY_TOKEN_REGENERATED', req.user?.id || 'admin', req.ip, {});
             const updated = await ensureConfigRow();
-            return res.json({ success: true, data: sanitizeConfigForClient(updated, req) });
+            const saasAiPolicy = await getAiPolicy().catch(() => ({ managed: false }));
+            return res.json({ success: true, data: sanitizeConfigForClient(updated, req, saasAiPolicy, true) });
         } catch (err) {
             return res.status(500).json({ error: 'No se pudo regenerar el Verify Token' });
         }
@@ -389,13 +431,20 @@ module.exports = function (io) {
     // ============================================================
     router.post('/test-meta-connection', verifyToken, requireRole(['admin']), async (req, res) => {
         try {
+            const isMaster = isSupportMasterUser(req.user);
             const current = await ensureConfigRow();
-            const phoneNumberId = String(req.body?.phoneNumberId || current.phone_number_id || '').trim();
-            const wabaId = String(req.body?.wabaId || current.waba_id || '').trim();
-            const rawToken = String(req.body?.accessToken || '').trim() || decryptSecret(current.access_token_enc);
+            const phoneNumberId = isMaster
+                ? String(req.body?.phoneNumberId || current.phone_number_id || '').trim()
+                : String(current.phone_number_id || '').trim();
+            const wabaId = isMaster
+                ? String(req.body?.wabaId || current.waba_id || '').trim()
+                : String(current.waba_id || '').trim();
+            const rawToken = (isMaster && String(req.body?.accessToken || '').trim())
+                ? String(req.body.accessToken).trim()
+                : decryptSecret(current.access_token_enc);
 
             if (!phoneNumberId || !rawToken) {
-                return res.status(400).json({ error: 'Debes ingresar el Phone Number ID y el Token de acceso de Meta' });
+                return res.status(400).json({ error: isMaster ? 'Debes ingresar el Phone Number ID y el Token de acceso de Meta' : 'La línea de WhatsApp aún no ha sido vinculada' });
             }
             if (!/^[0-9]{5,30}$/.test(phoneNumberId)) {
                 return res.status(400).json({ error: 'El Phone Number ID debe contener solo dígitos' });
@@ -449,9 +498,11 @@ module.exports = function (io) {
             }
 
             const info = metaRes.data || {};
-            const phoneToSave = String(req.body?.phoneNumberId || '').trim() || current.phone_number_id;
+            const phoneToSave = isMaster
+                ? (String(req.body?.phoneNumberId || '').trim() || current.phone_number_id)
+                : current.phone_number_id;
             const wabaToSave = wabaId || current.waba_id;
-            const accessToSave = String(req.body?.accessToken || '').trim()
+            const accessToSave = (isMaster && String(req.body?.accessToken || '').trim())
                 ? encryptSecret(String(req.body.accessToken).trim())
                 : current.access_token_enc;
 
@@ -465,16 +516,26 @@ module.exports = function (io) {
                 [phoneToSave || null, wabaToSave || null, accessToSave, info.display_phone_number || null, info.verified_name || null, info.quality_rating || null]
             );
 
-            const updated = await ensureConfigRow();
+            const [updated, saasAiPolicy] = await Promise.all([
+                ensureConfigRow(),
+                getAiPolicy().catch(() => ({ managed: false })),
+            ]);
             return res.json({
                 success: true,
-                message: wabaSubscribed === true
-                    ? 'Conexión oficial verificada y WABA suscrita al Webhook de Meta'
-                    : 'Conexión oficial verificada con Meta Cloud API',
-                meta: { ...info, wabaSubscribed, wabaSubMessage },
+                message: isMaster
+                    ? (wabaSubscribed === true
+                        ? 'Conexión oficial verificada y WABA suscrita al Webhook de Meta'
+                        : 'Conexión oficial verificada con Meta Cloud API')
+                    : 'Línea de WhatsApp verificada y operativa',
+                meta: {
+                    display_phone_number: info.display_phone_number || null,
+                    verified_name: info.verified_name || null,
+                    quality_rating: info.quality_rating || null,
+                    ...(isMaster ? { wabaSubscribed, wabaSubMessage } : {}),
+                },
                 data: {
-                    ...sanitizeConfigForClient(updated, req),
-                    webhookDiagnostic: lastWebhookDiagnostic,
+                    ...sanitizeConfigForClient(updated, req, saasAiPolicy, isMaster),
+                    webhookDiagnostic: isMaster ? lastWebhookDiagnostic : null,
                 },
             });
         } catch (err) {
@@ -484,24 +545,31 @@ module.exports = function (io) {
 
     router.post('/test-ai-connection', verifyToken, requireRole(['admin']), checkFeature('aiCrmBot'), async (req, res) => {
         try {
+            const isMaster = isSupportMasterUser(req.user);
             const [current, saasAiPolicy] = await Promise.all([
                 ensureConfigRow(),
                 getAiPolicy().catch(() => ({ managed: false })),
             ]);
             const modelLockedBySaas = Boolean(saasAiPolicy?.managed && saasAiPolicy?.ai_model_locked);
-            const provider = modelLockedBySaas
-                ? 'gemini'
-                : (ALLOWED_AI_PROVIDERS.has(req.body?.aiProvider) ? req.body.aiProvider : (current.ai_provider || 'gemini'));
-            const model = modelLockedBySaas
-                ? String(saasAiPolicy.ai_model || current.ai_model || DEFAULT_GEMINI_MODEL).trim()
-                : String(req.body?.aiModel || current.ai_model || DEFAULT_GEMINI_MODEL).trim();
-            const apiKey = String(req.body?.aiApiKey || '').trim() || decryptSecret(current.ai_api_key_enc);
+            const provider = isMaster
+                ? (modelLockedBySaas
+                    ? 'gemini'
+                    : (ALLOWED_AI_PROVIDERS.has(req.body?.aiProvider) ? req.body.aiProvider : (current.ai_provider || 'gemini')))
+                : (modelLockedBySaas ? 'gemini' : (current.ai_provider || 'gemini'));
+            const model = isMaster
+                ? (modelLockedBySaas
+                    ? String(saasAiPolicy.ai_model || current.ai_model || DEFAULT_GEMINI_MODEL).trim()
+                    : String(req.body?.aiModel || current.ai_model || DEFAULT_GEMINI_MODEL).trim())
+                : String((modelLockedBySaas ? saasAiPolicy.ai_model : current.ai_model) || DEFAULT_GEMINI_MODEL).trim();
+            const apiKey = (isMaster && String(req.body?.aiApiKey || '').trim())
+                ? String(req.body.aiApiKey).trim()
+                : decryptSecret(current.ai_api_key_enc);
             const customEndpoint = provider === 'custom'
-                ? validateAiEndpoint(req.body?.aiCustomEndpoint || current.ai_custom_endpoint || '')
+                ? validateAiEndpoint((isMaster ? req.body?.aiCustomEndpoint : '') || current.ai_custom_endpoint || '')
                 : '';
 
             if (!apiKey && provider !== 'custom') {
-                return res.status(400).json({ error: 'Ingresa la API Key del proveedor de IA para probar' });
+                return res.status(400).json({ error: isMaster ? 'Ingresa la API Key del proveedor de IA para probar' : 'El servicio de Inteligencia Artificial aún no ha sido activado' });
             }
             if (provider === 'custom' && !customEndpoint) {
                 return res.status(400).json({ error: 'Ingresa la URL del endpoint de IA personalizado' });
@@ -566,7 +634,7 @@ module.exports = function (io) {
                 replyText = r.data?.choices?.[0]?.message?.content || 'OK';
             }
 
-            if (req.body?.autoSave) {
+            if (isMaster && req.body?.autoSave) {
                 const encKey = String(req.body?.aiApiKey || '').trim()
                     ? encryptSecret(String(req.body.aiApiKey).trim())
                     : current.ai_api_key_enc;
@@ -582,9 +650,11 @@ module.exports = function (io) {
             const updated = await ensureConfigRow();
             return res.json({
                 success: true,
-                message: `Conexión con ${provider.toUpperCase()} (${model}) exitosa en ${Date.now() - startedAt} ms`,
+                message: isMaster
+                    ? `Conexión con ${provider.toUpperCase()} (${model}) exitosa en ${Date.now() - startedAt} ms`
+                    : `Motor de Inteligencia Artificial operativo (${Date.now() - startedAt} ms)`,
                 sampleReply: String(replyText).trim().slice(0, 40),
-                data: req.body?.autoSave ? sanitizeConfigForClient(updated, req, saasAiPolicy) : undefined,
+                data: (isMaster && req.body?.autoSave) ? sanitizeConfigForClient(updated, req, saasAiPolicy, true) : undefined,
             });
         } catch (err) {
             return res.status(502).json({ error: err.message || 'No se pudo contactar al servicio de IA' });
@@ -1244,6 +1314,7 @@ module.exports = function (io) {
     // ============================================================
     router.get('/embedded-signup/config', verifyToken, requireRole(['admin']), checkFeature('aiCrmEmbeddedSignup'), async (req, res) => {
         try {
+            const isMaster = isSupportMasterUser(req.user);
             const row = await ensureConfigRow();
             const saasCfg = getSaasConfig();
             let remote = null;
@@ -1255,7 +1326,9 @@ module.exports = function (io) {
                     remote = await getWhatsAppEmbeddedConfigFromSaas();
                     saasConnected = Boolean(remote);
                 } catch (err) {
-                    saasError = err.response?.data?.error || err.message || 'No se pudo consultar app.digidan.co';
+                    saasError = isMaster
+                        ? (err.response?.data?.error || err.message || 'No se pudo consultar app.digidan.co')
+                        : 'Servicio de vinculación temporalmente no disponible';
                 }
             }
 
@@ -1267,15 +1340,15 @@ module.exports = function (io) {
             return res.json({
                 success: true,
                 data: {
-                    mode: (saasCfg.url && saasCfg.key) ? 'saas_hub' : 'standalone',
-                    saasConnected,
+                    mode: isMaster ? ((saasCfg.url && saasCfg.key) ? 'saas_hub' : 'standalone') : 'managed',
+                    saasConnected: isMaster ? saasConnected : undefined,
                     saasError,
                     configured: remote ? Boolean(remote.configured) : Boolean(metaAppId && embeddedConfigId && hasLocalSecret),
                     metaAppId,
                     embeddedConfigId,
                     graphVersion,
-                    centralWebhookUrl: remote?.centralWebhookUrl || null,
-                    remoteBinding: remote?.binding || null,
+                    centralWebhookUrl: isMaster ? (remote?.centralWebhookUrl || null) : null,
+                    remoteBinding: isMaster ? (remote?.binding || null) : null,
                 },
             });
         } catch (err) {
@@ -1427,28 +1500,46 @@ module.exports = function (io) {
                 viaSaasHub: Boolean(saasCfg.url && saasCfg.key),
             });
 
-            const updated = await ensureConfigRow();
+            const isMaster = isSupportMasterUser(req.user);
+            const [updated, saasAiPolicy] = await Promise.all([
+                ensureConfigRow(),
+                getAiPolicy().catch(() => ({ managed: false })),
+            ]);
             return res.json({
                 success: true,
-                message: 'WhatsApp conectado en 1 clic mediante Embedded Signup.',
-                data: sanitizeConfigForClient(updated, req),
-                binding: {
-                    phoneNumberId: result.phoneNumberId,
-                    wabaId: result.wabaId,
-                    displayPhone: result.displayPhone || '',
-                    verifiedName: result.verifiedName || '',
-                    qualityRating: result.qualityRating || '',
-                    wabaSubscribed: Boolean(result.wabaSubscribed),
-                    centralWebhookUrl: result.centralWebhookUrl || null,
-                },
+                message: isMaster
+                    ? 'WhatsApp conectado en 1 clic mediante Embedded Signup.'
+                    : 'Línea de WhatsApp conectada correctamente.',
+                data: sanitizeConfigForClient(updated, req, saasAiPolicy, isMaster),
+                binding: isMaster
+                    ? {
+                        phoneNumberId: result.phoneNumberId,
+                        wabaId: result.wabaId,
+                        displayPhone: result.displayPhone || '',
+                        verifiedName: result.verifiedName || '',
+                        qualityRating: result.qualityRating || '',
+                        wabaSubscribed: Boolean(result.wabaSubscribed),
+                        centralWebhookUrl: result.centralWebhookUrl || null,
+                    }
+                    : {
+                        displayPhone: result.displayPhone || '',
+                        verifiedName: result.verifiedName || '',
+                        qualityRating: result.qualityRating || '',
+                    },
             });
         } catch (err) {
-            return res.status(400).json({ error: err.message || 'No se pudo completar el enlace con Meta Embedded Signup' });
+            const isMaster = isSupportMasterUser(req.user);
+            return res.status(400).json({
+                error: isMaster
+                    ? (err.message || 'No se pudo completar el enlace con Meta Embedded Signup')
+                    : 'No se pudo completar la vinculación con WhatsApp. Intenta de nuevo.'
+            });
         }
     });
 
     router.post('/embedded-signup/disconnect', verifyToken, requireRole(['admin']), checkFeature('aiCrmEmbeddedSignup'), async (req, res) => {
         try {
+            const isMaster = isSupportMasterUser(req.user);
             await disconnectWhatsAppEmbeddedViaSaas();
             await runAsync(
                 `UPDATE crm_whatsapp_config SET
@@ -1458,11 +1549,14 @@ module.exports = function (io) {
                  WHERE id = 'default'`
             );
             logAudit('CRM_EMBEDDED_SIGNUP_DISCONNECTED', req.user?.id || 'admin', req.ip, {});
-            const updated = await ensureConfigRow();
+            const [updated, saasAiPolicy] = await Promise.all([
+                ensureConfigRow(),
+                getAiPolicy().catch(() => ({ managed: false })),
+            ]);
             return res.json({
                 success: true,
-                message: 'WhatsApp desvinculado de Embedded Signup.',
-                data: sanitizeConfigForClient(updated, req),
+                message: isMaster ? 'WhatsApp desvinculado de Embedded Signup.' : 'Línea de WhatsApp desvinculada.',
+                data: sanitizeConfigForClient(updated, req, saasAiPolicy, isMaster),
             });
         } catch (err) {
             return res.status(500).json({ error: 'No se pudo desvincular WhatsApp' });
