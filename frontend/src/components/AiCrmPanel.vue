@@ -33,7 +33,7 @@ const isLoadingReviews = ref(false);
 const embeddedInfo = ref(null);
 const isConnectingEmbedded = ref(false);
 const embeddedError = ref('');
-const coexistenceMode = ref(true);
+const coexistenceMode = ref(false);
 
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const DEFAULT_RESTAURANT_INSTRUCTIONS = [
@@ -623,6 +623,7 @@ async function launchEmbeddedSignup() {
                 override_default_response_type: true,
                 extras: {
                     setup: {},
+                    version: 'v4',
                     sessionInfoVersion: '3',
                     ...(coexistenceMode.value ? { featureType: 'whatsapp_business_app_onboarding' } : {}),
                 },
@@ -1127,7 +1128,7 @@ onUnmounted(() => {
                                 Conectar número existente en WhatsApp Business App (Modo Coexistence)
                             </span>
                             <span class="text-[11px] text-gray-600">
-                                Permite usar el mismo número tanto en el celular con WhatsApp Business App como automatizado con la IA en DigiRest.
+                                Permite usar el mismo número en el celular y en DigiRest. Requiere que tu App Meta tenga Coexistence habilitado y los campos <code class="font-mono">smb_app_state_sync</code> / <code class="font-mono">smb_message_echoes</code> / <code class="font-mono">history</code> suscritos. Para Cloud API normal, déjalo desmarcado.
                             </span>
                         </div>
                     </label>
