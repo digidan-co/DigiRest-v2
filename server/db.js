@@ -845,7 +845,12 @@ function initSchema() {
                 "CREATE INDEX IF NOT EXISTS idx_delivery_zones_avail ON delivery_zones(available)",
                 "CREATE INDEX IF NOT EXISTS idx_customers_name ON customers(name)",
                 "CREATE INDEX IF NOT EXISTS idx_customers_last_order ON customers(last_order_at)",
-                "CREATE INDEX IF NOT EXISTS idx_customers_total_orders ON customers(total_orders)"
+                "CREATE INDEX IF NOT EXISTS idx_customers_total_orders ON customers(total_orders)",
+                "CREATE INDEX IF NOT EXISTS idx_crm_conversations_last_msg ON crm_conversations(last_message_at)",
+                "CREATE INDEX IF NOT EXISTS idx_crm_conversations_status_last_msg ON crm_conversations(status, last_message_at)",
+                "CREATE INDEX IF NOT EXISTS idx_crm_messages_conv_created ON crm_messages(conversation_id, created_at)",
+                "CREATE INDEX IF NOT EXISTS idx_crm_messages_created_at ON crm_messages(created_at)",
+                "CREATE INDEX IF NOT EXISTS idx_orders_waiter_name_ts ON orders(waiterName, timestamp)"
             ];
 
             indexes.forEach(idxSql => {
