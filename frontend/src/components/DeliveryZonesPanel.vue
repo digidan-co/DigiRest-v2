@@ -9,13 +9,43 @@ import { ApiClient } from '@/legacy/services/api-client.js';
 
 const currentDeliveryModel = computed(() => state.restaurantData?.deliveryFeeModel || 'driver');
 
+const DELIVERY_MODEL_META = {
+    driver: {
+        badge: 'Tercerizado / Repartidores',
+        badgeClass: 'bg-orange-100 text-orange-800 border border-orange-300',
+        desc: 'El cobro del domicilio pertenece al repartidor independiente. En el cierre de caja se liquida registrando un egreso formal para que la caja física cuadre exacta.',
+        toastMsg: 'Modelo configurado: Domiciliarios Tercerizados'
+    },
+    restaurant: {
+        badge: 'Propio / Nómina',
+        badgeClass: 'bg-blue-100 text-blue-800 border border-blue-300',
+        desc: 'El cobro del domicilio ingresa como venta y beneficio operativo directo del restaurante para cubrir costos fijos o nómina.',
+        toastMsg: 'Modelo configurado: Domiciliarios Propios'
+    },
+    included: {
+        badge: 'Incluido en Platos ($0)',
+        badgeClass: 'bg-emerald-100 text-emerald-800 border border-emerald-300',
+        desc: 'El domicilio ya está incluido en el precio de los platos. Se ocultará la selección de zonas y el valor de envío en pedidos web, caja e IA.',
+        toastMsg: 'Modelo configurado: Domicilio Incluido (Sin Zonas ni Recargo)'
+    },
+    disabled: {
+        badge: 'Sin Servicio a Domicilio',
+        badgeClass: 'bg-rose-100 text-rose-800 border border-rose-300',
+        desc: 'Los pedidos a domicilio están bloqueados en toda la plataforma. Los clientes y la IA solo podrán pedir Para Recoger o Local.',
+        toastMsg: 'Modelo configurado: Sin Domicilios (Solo Recoger / Local)'
+    }
+};
+
+const currentModelMeta = computed(() => DELIVERY_MODEL_META[currentDeliveryModel.value] || DELIVERY_MODEL_META.driver);
+
 async function setDeliveryModel(model) {
     if (currentDeliveryModel.value === model) return;
     try {
         const newData = { ...state.restaurantData, deliveryFeeModel: model };
         await ApiClient.post('/config', { key: 'dataRestaurant', value: newData });
         state.restaurantData.deliveryFeeModel = model;
-        toast(model === 'driver' ? 'Modelo configurado: Domiciliarios Tercerizados' : 'Modelo configurado: Domiciliarios Propios', 'success');
+        if (typeof window.applyDeliveryModelUI === 'function') window.applyDeliveryModelUI();
+        toast(DELIVERY_MODEL_META[model]?.toastMsg || 'Modelo actualizado', 'success');
     } catch (err) {
         console.error(err);
         toast('Error guardando configuración', 'error');
@@ -136,21 +166,18 @@ onUnmounted(() => {
                 <i class="fas fa-hand-holding-usd text-xs"></i>
             </span>
             <div>
-                <div class="flex items-center gap-2">
+                <div class="flex items-center gap-2 flex-wrap">
                     <h4 class="font-extrabold text-xs text-gray-900">Modelo Contable de Recaudo por Domicilio</h4>
-                    <span class="text-[10px] font-bold px-2 py-0.5 rounded-full"
-                        :class="currentDeliveryModel === 'driver' ? 'bg-orange-100 text-orange-800 border border-orange-300' : 'bg-blue-100 text-blue-800 border border-blue-300'">
-                        {{ currentDeliveryModel === 'driver' ? 'Tercerizado / Repartidores' : 'Propio / Nómina' }}
+                    <span class="text-[10px] font-bold px-2 py-0.5 rounded-full" :class="currentModelMeta.badgeClass">
+                        {{ currentModelMeta.badge }}
                     </span>
                 </div>
                 <p class="text-[11px] text-gray-600 mt-0.5 leading-relaxed">
-                    {{ currentDeliveryModel === 'driver' 
-                        ? 'El cobro del domicilio pertenece al repartidor independiente. En el cierre de caja se liquida registrando un egreso formal para que la caja física cuadre exacta.'
-                        : 'El cobro del domicilio ingresa como venta y beneficio operativo directo del restaurante para cubrir costos fijos o nómina.' }}
+                    {{ currentModelMeta.desc }}
                 </p>
             </div>
         </div>
-        <div class="flex items-center bg-white p-1 rounded-xl border border-orange-200 shadow-2xs shrink-0 self-end sm:self-center">
+        <div class="flex flex-wrap items-center gap-1 bg-white p-1 rounded-xl border border-orange-200 shadow-2xs shrink-0 self-end sm:self-center">
             <button type="button" @click="setDeliveryModel('driver')"
                 class="px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer"
                 :class="currentDeliveryModel === 'driver' ? 'bg-orange-500 text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'">
@@ -161,11 +188,47 @@ onUnmounted(() => {
                 :class="currentDeliveryModel === 'restaurant' ? 'bg-blue-600 text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'">
                 Propio
             </button>
+            <button type="button" @click="setDeliveryModel('included')"
+                class="px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer"
+                :class="currentDeliveryModel === 'included' ? 'bg-emerald-600 text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'">
+                Incluido ($0)
+            </button>
+            <button type="button" @click="setDeliveryModel('disabled')"
+                class="px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer"
+                :class="currentDeliveryModel === 'disabled' ? 'bg-rose-600 text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'">
+                Sin Domicilios
+            </button>
         </div>
     </div>
 
+    <!-- Aviso cuando las zonas están omitidas o bloqueadas -->
+    <div v-if="currentDeliveryModel === 'included' || currentDeliveryModel === 'disabled'"
+        class="p-6 bg-white rounded-2xl border shadow-xs flex flex-col sm:flex-row items-center justify-between gap-4"
+        :class="currentDeliveryModel === 'disabled' ? 'border-rose-200 bg-rose-50/40' : 'border-emerald-200 bg-emerald-50/40'">
+        <div class="flex items-center gap-3.5">
+            <div class="w-11 h-11 rounded-2xl flex items-center justify-center text-lg shrink-0"
+                :class="currentDeliveryModel === 'disabled' ? 'bg-rose-100 text-rose-600' : 'bg-emerald-100 text-emerald-600'">
+                <i class="fas" :class="currentDeliveryModel === 'disabled' ? 'fa-ban' : 'fa-check-circle'"></i>
+            </div>
+            <div>
+                <h4 class="text-sm font-black text-gray-900">
+                    {{ currentDeliveryModel === 'disabled' ? 'Servicio a domicilio deshabilitado' : 'Zonas y cobro de domicilio ocultos' }}
+                </h4>
+                <p class="text-xs text-gray-600 mt-0.5 leading-relaxed">
+                    {{ currentDeliveryModel === 'disabled'
+                        ? 'Tus clientes y el asistente IA solo verán pedidos Para Recoger o Local. Tus zonas guardadas se conservan intactas por si luego reactivas domicilios.'
+                        : 'Al tener el domicilio incluido en el precio de los platos, no se solicita zona ni se suma costo de envío en formularios, caja ni IA. Tus zonas guardadas permanecen respaldadas.' }}
+                </p>
+            </div>
+        </div>
+        <button type="button" @click="setDeliveryModel('driver')"
+            class="px-3.5 py-2 rounded-xl text-xs font-bold bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 cursor-pointer shrink-0 shadow-2xs">
+            Volver a Tarifas por Zona
+        </button>
+    </div>
+
     <!-- Header / Barra de controles -->
-    <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-white p-4 rounded-2xl shadow-sm border border-gray-100">
+    <div v-if="currentDeliveryModel !== 'included' && currentDeliveryModel !== 'disabled'" class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-white p-4 rounded-2xl shadow-sm border border-gray-100">
         <div>
             <h3 class="text-sm font-black text-gray-900 flex items-center gap-2">
                 <i class="fas fa-motorcycle text-orange-500"></i> Zonas de Domicilio
@@ -203,6 +266,7 @@ onUnmounted(() => {
     </div>
 
     <!-- Cards en Vertical (Grid) -->
+    <template v-if="currentDeliveryModel !== 'included' && currentDeliveryModel !== 'disabled'">
     <div v-if="filteredZones.length > 0" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
         <div
             v-for="zone in filteredZones"
@@ -316,6 +380,7 @@ onUnmounted(() => {
             {{ searchTerm ? 'No se encontraron zonas que coincidan con la búsqueda.' : 'Crea tu primera zona pulsando "Nueva Zona"' }}
         </p>
     </div>
+    </template>
 </template>
 
 <style scoped>

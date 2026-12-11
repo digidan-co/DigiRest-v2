@@ -7,7 +7,7 @@ const path = require('path');
 const db = require('../db');
 const { decryptSecret } = require('../utils/cryptoHelper');
 const { processProof } = require('../utils/imageProcessor');
-const { createOrderFromCrm } = require('../utils/order-helper');
+const { createOrderFromCrm, normalizeDeliveryModel } = require('../utils/order-helper');
 const { getFeatures } = require('../config/features');
 const { getColombiaDayRangeUTC, getColombiaDateString } = require('../utils/date-helper');
 const saasService = require('../saasService');
@@ -28,8 +28,8 @@ const DEPRECATED_GEMINI_MODELS = new Set([
 ]);
 const DEFAULT_SYSTEM_INSTRUCTIONS = [
     'Atiende con dinamismo, calidez y respuestas breves (máximo 3 a 4 líneas por mensaje, sin markdown complejo). NO repitas saludos largos ni el nombre del cliente en cada mensaje; usa emojis con moderación para hacerlo cercano y natural.',
-    'Usa ÚNICAMENTE los platos, precios, adiciones, combos, cupones vigentes, horarios, cuentas bancarias y zonas de domicilio listados en el contexto real del restaurante.',
-    'Si un plato o domicilio no aparece en el menú o zona, infórmalo con transparencia y sugiere opciones disponibles; jamás inventes precios, tiempos exactos ni promociones.',
+    'Usa ÚNICAMENTE los platos, precios, adiciones, combos, cupones vigentes, horarios, cuentas bancarias y la modalidad o zonas de domicilio activas en el contexto real del restaurante.',
+    'Si un plato, zona o el servicio a domicilio no está disponible según el contexto del restaurante (por ejemplo, si solo hay servicio Para Recoger/Local o si el domicilio ya viene incluido sin cobro adicional), infórmalo con transparencia y sugiere las opciones activas; jamás inventes precios, recargos extra de envío ni promociones.',
     'Cuando el cliente elija Transferencia, Nequi, Daviplata o Pago Mixto, muéstrale siempre las cuentas bancarias registradas del restaurante y pídele SÍ O SÍ enviar la foto o comprobante de pago para validar en Caja.',
     'Muchos clientes arman su pedido en nuestra plataforma web y lo envían por WhatsApp con su resumen e ID (ej: PG...). En esos casos NO crees otro pedido duplicado; recíbelo amablemente, resuelve sus dudas, pide el comprobante si eligió transferencia/mixto y confírmale que aquí recibirá los cambios de estado.',
     'CRÍTICO: NUNCA digas que un pedido fue tomado, confirmado en cocina ni inventes un número de ticket si no ejecutaste la herramienta oficial de pedido con respuesta exitosa.',
@@ -423,13 +423,24 @@ async function buildRestaurantContext(waPhone = '', incomingText = '') {
         parts.push(`CUPONES VIGENTES:\n${couponLines.join('\n')}`);
     }
 
-    if (zones.length > 0) {
+    const deliveryModel = normalizeDeliveryModel(restaurant.deliveryFeeModel);
+    if (deliveryModel === 'disabled') {
+        parts.push(
+            'MODALIDAD DE ENTREGA ACTIVA (SIN DOMICILIOS): Actualmente los pedidos a domicilio están DESHABILITADOS. Solo se reciben pedidos en modalidad "Para Recoger" (Para Llevar) o consumo en "Local". NO ofrezcas ni registres domicilios; si el cliente pide envío, infórmale amablemente que por ahora no hay domicilios activos y ofrécele pedir para recoger en tienda.'
+        );
+    } else if (deliveryModel === 'included') {
+        parts.push(
+            'MODALIDAD DE DOMICILIO ACTIVA (INCLUIDO / SIN ZONAS): Sí realizamos domicilios pidiendo la dirección exacta, pero el envío NO tiene recargo adicional ni selección de barrio/zona (costo adicional de domicilio: $0, ya incluido en el precio de los platos).'
+        );
+    } else if (zones.length > 0) {
         const zoneLines = zones.map((z) => {
             const eta = z.estimated_time ? `, ${z.estimated_time}` : '';
             const min = z.min_order > 0 ? `, mín. ${formatCop(z.min_order)}` : '';
             return `- ${z.name}: domicilio ${formatCop(z.fee)}${eta}${min}`;
         });
         parts.push(`ZONAS DE DOMICILIO:\n${zoneLines.join('\n')}`);
+    } else {
+        parts.push('ZONAS DE DOMICILIO: Consulta cobertura con un asesor si el cliente pide domicilio.');
     }
 
     if (Array.isArray(restaurant.bankAccounts) && restaurant.bankAccounts.length > 0) {
@@ -521,6 +532,7 @@ async function buildRestaurantContext(waPhone = '', incomingText = '') {
     return {
         contextText: parts.join('\n\n'),
         restaurant,
+        deliveryModel,
         customer,
         recentOrders,
     };
@@ -855,21 +867,28 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
 function buildSystemPrompt(configRow, restaurantContextText, includeDisclaimer = false, extraState = {}) {
     const botName = configRow.bot_name || 'Asistente Virtual';
     const allowOrders = Boolean(configRow.ai_allow_order_creation);
+    const deliveryModel = normalizeDeliveryModel(extraState.deliveryModel || 'driver');
     const customRules = configRow.system_instructions ? `\nINSTRUCCIONES DEL ADMINISTRADOR:\n${configRow.system_instructions}` : '';
     const disclaimerRule = includeDisclaimer && configRow.welcome_disclaimer
         ? `\nAl iniciar la conversación, preséntate brevemente respetando esta transparencia: "${configRow.welcome_disclaimer}"`
         : '';
 
+    const deliveryCollectRule = deliveryModel === 'disabled'
+        ? '   - IMPORTANTE: Los domicilios están DESHABILITADOS. Solo acepta modalidad "Recoger" (Para Llevar). NO pidas dirección ni zona de envío, y jamás envíes `order_type: "Domicilio"` en la herramienta.'
+        : deliveryModel === 'included'
+            ? '   - Antes de llamarla, recopila: nombre completo, modalidad (Domicilio o Recoger/Para Llevar), dirección exacta si es Domicilio (NO pidas zona ni cobres valor extra de domicilio, ya viene incluido en el precio), productos exactos con cantidad y método de pago (Efectivo, Transferencia, Nequi, Daviplata, Datáfono o Mixto).'
+            : '   - Antes de llamarla, recopila: nombre completo, modalidad (Domicilio o Recoger/Para Llevar), dirección y zona de domicilio (si es domicilio), productos exactos con cantidad y método de pago (Efectivo, Transferencia, Nequi, Daviplata, Datáfono o Mixto).';
+
     const orderModeRule = allowOrders
         ? [
             '3. REGISTRO DE PEDIDOS HABILITADO: Tienes disponible la función `register_restaurant_order`.',
-            '   - Antes de llamarla, recopila: nombre completo, modalidad (Domicilio o Recoger/Para Llevar), dirección y zona de domicilio (si es domicilio), productos exactos con cantidad y método de pago (Efectivo, Transferencia, Nequi, Daviplata, Datáfono o Mixto).',
+            deliveryCollectRule,
             '   - Haz un resumen breve con el cliente y llama a `register_restaurant_order` SOLO cuando confirme (y NUNCA si el cliente solo reenvió un pedido ya creado desde nuestra carta web con ID: PG...).',
             '   - Si el cliente paga por Transferencia, Nequi, Daviplata o Pago Mixto, muéstrale siempre las CUENTAS BANCARIAS registradas y solicítale SÍ O SÍ enviar la foto/comprobante de pago para validar en Caja.',
             '   - PROHIBIDO decir "pedido registrado" o inventar un ticket si NO llamaste a `register_restaurant_order` con éxito.',
             '   - Todo pedido entra en estado "Pendiente" para validación en Caja.',
         ].join('\n')
-        : '3. MODO SOLO CONSULTA/COTIZACIÓN: NO tienes permiso para registrar pedidos en cocina. PROHIBIDO inventar números de ticket o decir "pedido tomado/confirmado". Cotiza precios con precisión y, cuando el cliente quiera pedir, indícale amablemente que un asesor humano tomará su pedido en un momento (o que escriba ASESOR). Si ya envió su resumen web (ID: PG...), confírmale amablemente, responde sus dudas y pídele el comprobante si eligió Transferencia o Mixto.';
+        : '3. MODO SOLO CONSULTA/COTIZACIÓN: NO tienes permiso para registrar pedidos en cocina. PROHIBIDO inventar números de ticket o decir "pedido tomado/confirmado". Cotiza precios con precisión (respetando si los domicilios están deshabilitados o sin costo adicional) y, cuando el cliente quiera pedir, indícale amablemente que un asesor humano tomará su pedido en un momento (o que escriba ASESOR). Si ya envió su resumen web (ID: PG...), confírmale amablemente, responde sus dudas y pídele el comprobante si eligió Transferencia o Mixto.';
 
     const proofNote = extraState.attachedProofOrderId
         ? `\nNOTA DE SISTEMA: El cliente acaba de enviar una imagen/comprobante que se adjuntó automáticamente al pedido pendiente #${extraState.attachedProofOrderId}. Confírmale con calidez (ej: 📸✅) que recibimos el comprobante en su pedido #${extraState.attachedProofOrderId} y que Caja lo validará.`
@@ -1554,6 +1573,7 @@ async function evaluateAndGenerateBotReply({
     const systemPrompt = buildSystemPrompt(configRow, context.contextText, isFirstBotReply, {
         pendingProofPath: conversation.pending_proof_path || null,
         attachedProofOrderId,
+        deliveryModel: context.deliveryModel,
     });
 
     const aiRes = await callAiModel(effectiveConfigRow, systemPrompt, orderedHistory.slice(0, -1), incomingText, toolHandlers);

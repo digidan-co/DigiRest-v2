@@ -69,7 +69,7 @@ import { compressImage, compressImageAsBlob, compressProof, compressBanner } fro
 import { setLoading } from './components/ui.js';
 
 // Views
-import { updateCartUI, renderCartList, handleSendOrder, addToCart, updateCheckoutTotals, renderClientView, applyCartCoupon, removeCartCoupon, openClientToppingsModal } from './views/client-view.js';
+import { updateCartUI, renderCartList, handleSendOrder, addToCart, updateCheckoutTotals, renderClientView, applyCartCoupon, removeCartCoupon, openClientToppingsModal, applyClientDeliveryModelUI, getActiveDeliveryModel } from './views/client-view.js';
 window.renderClientView = renderClientView;
 import { handleUpdateChefStatus, handleUpdateWaiterOrderStatus } from './views/chef-view.js';
 import { handleUpdateOrderStatus } from './views/delivery-view.js';
@@ -136,6 +136,20 @@ function buildEditProductOptions() {
             const priceLabel = hasVar ? `Desde ${formatMoney(displayPrice)}` : formatMoney(displayPrice);
             return `<option value="${escapeHtml(String(p.id))}">${escapeHtml(p.name)} - ${priceLabel}${tags ? ` (${tags})` : ''}</option>`;
         }).join('');
+}
+
+function populateOrderEditTypeOptions(typeField, currentType) {
+    if (!typeField) return;
+    const model = getActiveDeliveryModel();
+    const allowDeliveryOption = model !== 'disabled' || currentType === 'Domicilio';
+    typeField.innerHTML = `
+        <option value="Local">Local</option>
+        <option value="Recoger">Para Recoger</option>
+        ${allowDeliveryOption ? '<option value="Domicilio">A Domicilio</option>' : ''}
+    `;
+    typeField.value = currentType || (model === 'disabled' ? 'Recoger' : 'Domicilio');
+    if (!typeField.value) typeField.value = 'Recoger';
+    typeField.disabled = false;
 }
 
 async function populateOrderEditDeliveryZones(currentZoneName, currentFee) {
@@ -287,13 +301,7 @@ window.openOrderEditModal = async (id, isWaiter, bypassAuth = false) => {
             tableField.value = order.table || "";
             tableContainer.classList.remove('hidden');
 
-            typeField.innerHTML = `
-                <option value="Local">Local</option>
-                <option value="Recoger">Para Recoger</option>
-                <option value="Domicilio">A Domicilio</option>
-            `;
-            typeField.value = order.type || "Local";
-            typeField.disabled = false;
+            populateOrderEditTypeOptions(typeField, order.type || "Local");
 
             payField.value = order.payment || "Efectivo";
             statusField.value = order.status || "Pendiente";
@@ -323,13 +331,7 @@ window.openOrderEditModal = async (id, isWaiter, bypassAuth = false) => {
 
             tableField.value = "";
 
-            typeField.innerHTML = `
-                <option value="Local">Local</option>
-                <option value="Recoger">Para Recoger</option>
-                <option value="Domicilio">A Domicilio</option>
-            `;
-            typeField.value = order.type || "Domicilio";
-            typeField.disabled = false;
+            populateOrderEditTypeOptions(typeField, order.type || (getActiveDeliveryModel() === 'disabled' ? 'Recoger' : 'Domicilio'));
 
             payField.value = order.payment || "Efectivo";
             statusField.value = order.status || "Pendiente";
@@ -463,13 +465,7 @@ window.openOfflineOrderEditModal = async (id) => {
     addressField.value = order.address || "";
     tableField.value = "";
 
-    typeField.innerHTML = `
-        <option value="Local">Local</option>
-        <option value="Recoger">Para Recoger</option>
-        <option value="Domicilio">A Domicilio</option>
-    `;
-    typeField.value = order.type || "Domicilio";
-    typeField.disabled = false;
+    populateOrderEditTypeOptions(typeField, order.type || (getActiveDeliveryModel() === 'disabled' ? 'Recoger' : 'Domicilio'));
 
     payField.value = order.payment || "Efectivo";
     statusField.value = order.status || "Pendiente";
@@ -630,7 +626,7 @@ async function loadAdminUsers() {
 
 let _configTabsInitialized = false;
 function switchConfigTab(tabKey = 'business') {
-    const allowed = new Set(['business', 'branding', 'operations', 'system']);
+    const allowed = new Set(['business', 'branding', 'operations', 'reminders', 'system']);
     const target = allowed.has(tabKey) ? tabKey : 'business';
     document.querySelectorAll('#panel-config .config-tab-btn').forEach(btn => {
         const isActive = btn.dataset.configTab === target;
@@ -733,6 +729,29 @@ function loadAdminConfig() {
 
     const acc = state.accountData || {};
     if ($('conf-bank-name')) $('conf-bank-name').value = acc.typeAcount || "";
+
+    // Cargar configuración de DigiRest Bot (Recordatorios)
+    ApiClient.get('/bot-reminders/config')
+        .then((res) => {
+            const cfg = res?.data;
+            if (!cfg) return;
+            if ($('conf-bot-res-enabled')) $('conf-bot-res-enabled').checked = cfg.reservationReminderEnabled !== false;
+            if ($('conf-bot-res-minutes')) $('conf-bot-res-minutes').value = cfg.reservationLeadMinutes ?? 60;
+            if ($('conf-bot-order-enabled')) $('conf-bot-order-enabled').checked = cfg.stalledOrderEnabled !== false;
+            if ($('conf-bot-order-minutes')) $('conf-bot-order-minutes').value = cfg.stalledOrderMinutes ?? 30;
+            if ($('conf-bot-duration')) $('conf-bot-duration').value = cfg.bubbleDurationSeconds ?? 15;
+            if ($('conf-bot-sound')) $('conf-bot-sound').checked = cfg.soundEnabled !== false;
+
+            const statusSet = new Set((cfg.stalledOrderStatuses || []).map(s => String(s).toLowerCase()));
+            document.querySelectorAll('.conf-bot-status').forEach(cb => {
+                cb.checked = statusSet.has(String(cb.value).toLowerCase());
+            });
+            const roleSet = new Set((cfg.targetRoles || []).map(r => String(r).toLowerCase()));
+            document.querySelectorAll('.conf-bot-role').forEach(cb => {
+                cb.checked = roleSet.has(String(cb.value).toLowerCase());
+            });
+        })
+        .catch(() => {});
     if ($('conf-bank-holder')) $('conf-bank-holder').value = acc.name || "";
     if ($('conf-bank-number')) $('conf-bank-number').value = acc.number || "";
     renderConfBankAccounts();
@@ -1452,6 +1471,7 @@ function applyConfig() {
     }
 
     alignSidebarSticky();
+    applyClientDeliveryModelUI();
 
     // Note: The manifest.json is now dynamically served by the Node.js backend
     // to ensure Android/Chrome correctly parses it during the A2HS (Add to Home Screen) event.
@@ -1586,6 +1606,7 @@ window.switchView = (viewName) => {
         initAdminSidebar();
         $('admin-sidebar-container')?.classList.remove('hidden');
         alignSidebarSticky();
+    applyClientDeliveryModelUI();
 
         // Disparar chequeo de anuncios y novedades SaaS para el admin
         window.dispatchEvent(new CustomEvent('saas-check-anuncios'));
@@ -2218,6 +2239,7 @@ $('btn-cancel-login').addEventListener('click', () => $('login-modal').classList
 // Cart
 $('btn-open-cart').addEventListener('click', () => {
     populateClientDeliveryZones();
+    applyClientDeliveryModelUI();
     renderCartList();
     $('cart-modal').classList.remove('hidden');
     // Step 1: show dish list + "Continuar"; hide checkout form
@@ -2708,6 +2730,28 @@ $('config-form').addEventListener('submit', async (e) => {
         await ApiClient.post('/config', { key: 'whatsappTemplates', value: waTemplates });
         state.whatsappTemplates = waTemplates;
 
+        // Save DigiRest Bot Reminders settings
+        if ($('conf-bot-res-enabled')) {
+            const botStatuses = [];
+            document.querySelectorAll('.conf-bot-status:checked').forEach(cb => botStatuses.push(cb.value));
+            if (botStatuses.includes('Terminado')) botStatuses.push('Listo');
+            if (botStatuses.includes('En Reparto')) botStatuses.push('En ruta');
+
+            const botRoles = [];
+            document.querySelectorAll('.conf-bot-role:checked').forEach(cb => botRoles.push(cb.value));
+
+            await ApiClient.put('/bot-reminders/config', {
+                reservationReminderEnabled: $('conf-bot-res-enabled').checked,
+                reservationLeadMinutes: Number($('conf-bot-res-minutes')?.value || 60),
+                stalledOrderEnabled: $('conf-bot-order-enabled')?.checked !== false,
+                stalledOrderMinutes: Number($('conf-bot-order-minutes')?.value || 30),
+                stalledOrderStatuses: botStatuses,
+                bubbleDurationSeconds: Number($('conf-bot-duration')?.value ?? 15),
+                soundEnabled: $('conf-bot-sound')?.checked !== false,
+                targetRoles: botRoles.length > 0 ? botRoles : ['admin', 'cajero', 'supervisor']
+            });
+        }
+
         // Apply visual changes
         applyConfig();
         toast("Configuración guardada", "success");
@@ -2724,6 +2768,22 @@ setupUserScheduleListeners(loadAdminUsers);
 
 // --- THEME PICKER LISTENERS ---
 initThemeListeners();
+
+// --- DIGIREST BOT TEST BUTTONS ---
+$('btn-test-bot-reservation')?.addEventListener('click', async () => {
+    try {
+        await ApiClient.post('/bot-reminders/test', { kind: 'reservation' });
+    } catch (err) {
+        toast(err?.message || 'Error enviando globo de prueba', 'error');
+    }
+});
+$('btn-test-bot-order')?.addEventListener('click', async () => {
+    try {
+        await ApiClient.post('/bot-reminders/test', { kind: 'stalled_order' });
+    } catch (err) {
+        toast(err?.message || 'Error enviando globo de prueba', 'error');
+    }
+});
 
 // --- ADMIN SIDEBAR MOBILE LOGIC ---
 const adminSidebar = $('admin-sidebar');
@@ -3199,15 +3259,17 @@ function renderEditItems() {
         list.appendChild(div);
     });
 
+    const deliveryModel = getActiveDeliveryModel();
     const isDomicilio = $('oe-type')?.value === 'Domicilio';
-    const deliveryFee = isDomicilio ? (parseFloat($('oe-delivery-fee')?.value) || 0) : 0;
+    const chargeDelivery = isDomicilio && deliveryModel !== 'included' && deliveryModel !== 'disabled';
+    const deliveryFee = chargeDelivery ? (parseFloat($('oe-delivery-fee')?.value) || 0) : 0;
     const tip = parseFloat($('oe-tip').value) || 0;
     const desc = parseFloat($('oe-discount').value) || 0;
     const finalTotal = Math.max(0, total + tip - desc + deliveryFee);
 
     const deliveryBadge = $('oe-delivery-badge');
     if (deliveryBadge) {
-        if (isDomicilio && deliveryFee > 0) {
+        if (chargeDelivery && deliveryFee > 0) {
             deliveryBadge.innerText = `+ Domicilio: ${formatMoney(deliveryFee)}`;
             deliveryBadge.classList.remove('hidden');
         } else {
@@ -3218,7 +3280,7 @@ function renderEditItems() {
     $('oe-total').innerText = `Total: ${formatMoney(finalTotal)}`;
     currentEditingOrder.total = finalTotal;
     currentEditingOrder.delivery_fee = deliveryFee;
-    currentEditingOrder.delivery_zone = isDomicilio ? ($('oe-delivery-zone')?.value || '') : '';
+    currentEditingOrder.delivery_zone = chargeDelivery ? ($('oe-delivery-zone')?.value || '') : '';
 }
 
 window.updateEditItemQty = (index, change) => {
@@ -3315,10 +3377,17 @@ function toggleEditFields() {
     const addressParent = $('oe-address')?.parentElement;
     const phoneField = $('oe-phone');
 
+    const deliveryModel = getActiveDeliveryModel();
     if (type === 'Domicilio') {
         if (addressParent) addressParent.classList.remove('hidden');
         if (tableContainer) tableContainer.classList.add('hidden');
-        if (deliveryContainer) deliveryContainer.classList.remove('hidden');
+        if (deliveryModel === 'included' || deliveryModel === 'disabled') {
+            if (deliveryContainer) deliveryContainer.classList.add('hidden');
+            if ($('oe-delivery-fee')) $('oe-delivery-fee').value = 0;
+            if ($('oe-delivery-zone')) $('oe-delivery-zone').value = '';
+        } else if (deliveryContainer) {
+            deliveryContainer.classList.remove('hidden');
+        }
         if (phoneField) phoneField.required = true;
     } else if (type === 'Local') {
         if (tableContainer) tableContainer.classList.remove('hidden');
@@ -3397,8 +3466,9 @@ function toggleEditFields() {
 
 $('oe-type').addEventListener('change', () => {
     const newType = $('oe-type').value;
+    const deliveryModel = getActiveDeliveryModel();
     toggleEditFields();
-    if (newType === 'Domicilio') {
+    if (newType === 'Domicilio' && deliveryModel !== 'included' && deliveryModel !== 'disabled') {
         const zoneSelect = $('oe-delivery-zone');
         if (zoneSelect && !zoneSelect.value) {
             toast("Selecciona una zona de domicilio para calcular el costo de envío", "info");
@@ -3519,13 +3589,20 @@ $('order-edit-form').addEventListener('submit', async (e) => {
         const discountVal = parseFloat($('oe-discount').value) || 0;
         const discountReasonVal = $('oe-discount-reason').value || "";
 
+        const deliveryModel = getActiveDeliveryModel();
         const isDomicilio = $('oe-type').value === 'Domicilio';
-        const deliveryZoneVal = isDomicilio ? ($('oe-delivery-zone')?.value?.trim() || '') : '';
-        const deliveryFeeVal = isDomicilio ? (parseFloat($('oe-delivery-fee')?.value) || 0) : 0;
+        if (isDomicilio && deliveryModel === 'disabled' && currentEditingOrder.type !== 'Domicilio') {
+            toast("Los pedidos a domicilio están deshabilitados en la configuración", "warning");
+            setLoading('btn-save-oe', false);
+            return;
+        }
+        const useZoneDelivery = isDomicilio && deliveryModel !== 'included' && deliveryModel !== 'disabled';
+        const deliveryZoneVal = useZoneDelivery ? ($('oe-delivery-zone')?.value?.trim() || '') : '';
+        const deliveryFeeVal = useZoneDelivery ? (parseFloat($('oe-delivery-fee')?.value) || 0) : 0;
 
         if (isDomicilio) {
             const hasZones = Array.isArray(state.deliveryZones) && state.deliveryZones.length > 0;
-            if (hasZones && !deliveryZoneVal) {
+            if (useZoneDelivery && hasZones && !deliveryZoneVal) {
                 toast("Por favor selecciona una zona de domicilio", "warning");
                 $('oe-delivery-zone')?.focus();
                 setLoading('btn-save-oe', false);
@@ -3989,8 +4066,9 @@ export function renderTransferBankDetails() {
 function getClientCartTotal() {
     const cartSubtotal = (state.cart || []).reduce((a, b) => a + (b.price * b.qty), 0);
     const orderType = $('c-type')?.value;
+    const deliveryModel = getActiveDeliveryModel();
     let deliveryFee = 0;
-    if (orderType === 'Domicilio') {
+    if (orderType === 'Domicilio' && deliveryModel !== 'included' && deliveryModel !== 'disabled') {
         const zoneId = $('c-zone')?.value;
         const selectedZone = (state.deliveryZones || []).find(z => z.id === zoneId);
         if (selectedZone) deliveryFee = parseFloat(selectedZone.fee) || 0;
@@ -4147,21 +4225,14 @@ $('c-pay')?.addEventListener('change', (e) => {
 });
 
 $('c-type')?.addEventListener('change', (e) => {
+    const model = getActiveDeliveryModel();
     const isDomicilio = e.target.value === 'Domicilio';
-    if (isDomicilio) {
+    if (isDomicilio && model === 'disabled') {
+        toast("Los pedidos a domicilio están deshabilitados actualmente", "warning");
+    } else if (isDomicilio && model !== 'included') {
         populateClientDeliveryZones();
-        $('c-address')?.classList.remove('hidden');
-        $('delivery-zone-container')?.classList.remove('hidden');
-    } else {
-        $('c-address')?.classList.add('hidden');
-        $('delivery-zone-container')?.classList.add('hidden');
-        $('c-zone-info')?.classList.add('hidden');
-        $('c-zone-min-order-alert')?.classList.add('hidden');
-        if ($('c-zone')) {
-            $('c-zone').value = '';
-            $('c-zone').selectedIndex = 0;
-        }
     }
+    applyClientDeliveryModelUI();
     updateCheckoutTotals();
     window.validateCheckoutButton();
 });

@@ -570,6 +570,13 @@ function initSchema() {
         synced_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS bot_reminders_log (
+        reminder_key TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        ref_id TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE TABLE IF NOT EXISTS reviews (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         order_id TEXT,
@@ -686,6 +693,7 @@ function initSchema() {
             db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN review_followup_auto_publish INTEGER DEFAULT 1", (err) => { });
             db.run("ALTER TABLE orders ADD COLUMN completed_at DATETIME", (err) => { });
             db.run("ALTER TABLE orders ADD COLUMN review_followup_sent_at DATETIME", (err) => { });
+            db.run("ALTER TABLE orders ADD COLUMN status_updated_at DATETIME", (err) => { });
 
             // Normalize legacy CRM orders created with 'Para Llevar' or empty type to DigiRest canonical 'Recoger'/'Domicilio'
             db.run(
@@ -850,7 +858,9 @@ function initSchema() {
                 "CREATE INDEX IF NOT EXISTS idx_crm_conversations_status_last_msg ON crm_conversations(status, last_message_at)",
                 "CREATE INDEX IF NOT EXISTS idx_crm_messages_conv_created ON crm_messages(conversation_id, created_at)",
                 "CREATE INDEX IF NOT EXISTS idx_crm_messages_created_at ON crm_messages(created_at)",
-                "CREATE INDEX IF NOT EXISTS idx_orders_waiter_name_ts ON orders(waiterName, timestamp)"
+                "CREATE INDEX IF NOT EXISTS idx_orders_waiter_name_ts ON orders(waiterName, timestamp)",
+                "CREATE INDEX IF NOT EXISTS idx_orders_status_updated_at ON orders(status, status_updated_at)",
+                "CREATE INDEX IF NOT EXISTS idx_reservations_date ON reservations(reservation_date)"
             ];
 
             indexes.forEach(idxSql => {

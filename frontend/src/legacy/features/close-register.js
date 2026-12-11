@@ -422,16 +422,21 @@ function renderSummaryModal(data) {
     const pendingAmountEl = $('summary-delivery-pending-amount');
     const btnLiquidateAll = $('btn-liquidate-all-drivers');
 
-    const isDriverModel = (state.restaurantData?.deliveryFeeModel || 'driver') === 'driver';
+    const deliveryModel = state.restaurantData?.deliveryFeeModel || 'driver';
+    const isDriverModel = deliveryModel === 'driver';
     const totalFee = data.totalDeliveryFees || 0;
     const delCount = data.deliveryOrdersCount || 0;
 
     if (deliveryTotalEl) deliveryTotalEl.innerText = formatter.format(totalFee);
     if (deliveryCountEl) deliveryCountEl.innerText = `${delCount} pedido${delCount === 1 ? '' : 's'}`;
     if (deliveryDescEl) {
-        deliveryDescEl.innerText = isDriverModel
-            ? 'Modelo: Domiciliarios Tercerizados (Liquidación como egreso de caja)'
-            : 'Modelo: Domiciliarios Propios (Ingreso operativo directo del restaurante)';
+        const modelDescriptions = {
+            driver: 'Modelo: Domiciliarios Tercerizados (Liquidación como egreso de caja)',
+            restaurant: 'Modelo: Domiciliarios Propios (Ingreso operativo directo del restaurante)',
+            included: 'Modelo: Domicilio Incluido en el precio de los platos (Recargo $0)',
+            disabled: 'Modelo: Sin servicio a domicilio (Solo Para Recoger / Local)'
+        };
+        deliveryDescEl.innerText = modelDescriptions[deliveryModel] || modelDescriptions.driver;
     }
 
     const gastosRows = data.gastosRows || [];
@@ -737,7 +742,7 @@ async function printReport() {
                 <span class="bold">${formatter.format(data.totalDeliveryFees)} (${data.deliveryOrdersCount} ped)</span>
             </div>
             <div style="font-size: 9px; color: #555; margin-bottom: 4px;">
-                Modelo: ${(state.restaurantData?.deliveryFeeModel || 'driver') === 'driver' ? 'Tercerizado (Fondo Repartidores)' : 'Propio (Ingreso Operativo)'}
+                Modelo: ${({ driver: 'Tercerizado (Fondo Repartidores)', restaurant: 'Propio (Ingreso Operativo)', included: 'Incluido en Platos ($0)', disabled: 'Solo Recoger / Sin Domicilios' })[state.restaurantData?.deliveryFeeModel || 'driver'] || 'Tercerizado (Fondo Repartidores)'}
             </div>
             ${(data.driverBreakdown || []).map(d => `
                 <div style="display:flex; justify-content:space-between; font-size: 10px;">

@@ -3,6 +3,32 @@ const { calculateOrderCombos } = require('./combo-calculator');
 const { filterActiveCampaigns, calculateOrderCampaignDiscount } = require('./campaign-calculator');
 
 const STAFF_ORDER_ROOMS = ['admin', 'cajero', 'supervisor', 'chef', 'cocinero', 'mesero', 'waiter'];
+const ALLOWED_DELIVERY_MODELS = new Set(['driver', 'restaurant', 'included', 'disabled']);
+
+function normalizeDeliveryModel(value) {
+    const clean = String(value || '').trim().toLowerCase();
+    return ALLOWED_DELIVERY_MODELS.has(clean) ? clean : 'driver';
+}
+
+async function getRestaurantDeliveryModel() {
+    try {
+        const rows = await dbAllAsync(
+            "SELECT key, value FROM config WHERE key IN ('dataRestaurant', 'restaurantData')"
+        );
+        let legacyVal = null;
+        let primaryVal = null;
+        for (const r of rows) {
+            try {
+                const parsed = JSON.parse(r.value);
+                if (r.key === 'dataRestaurant') primaryVal = parsed?.deliveryFeeModel;
+                if (r.key === 'restaurantData') legacyVal = parsed?.deliveryFeeModel;
+            } catch (_) {}
+        }
+        return normalizeDeliveryModel(primaryVal || legacyVal || 'driver');
+    } catch (_) {
+        return 'driver';
+    }
+}
 
 function sanitizeOrderForPublicTracker(orderObj) {
     return {
@@ -74,11 +100,12 @@ async function generateOrderId(type) {
  * combos, and delivery zone fees directly from SQLite.
  */
 async function recalculatePublicOrderPricing(rawItems, rawDeliveryZone, orderType, rawDeliveryFee) {
-    const [products, toppings, combos, zones] = await Promise.all([
+    const [products, toppings, combos, zones, deliveryModel] = await Promise.all([
         dbAllAsync('SELECT id, name, price, category, available, is_promo, promo_price, has_variants, variants_config FROM products'),
         dbAllAsync('SELECT id, name, price FROM toppings'),
         dbAllAsync('SELECT id, name, type, combo_price, discount_value FROM promotions_combos'),
         dbAllAsync('SELECT id, name, fee, min_order, available FROM delivery_zones'),
+        getRestaurantDeliveryModel(),
     ]);
 
     const prodById = new Map();
@@ -230,7 +257,7 @@ async function recalculatePublicOrderPricing(rawItems, rawDeliveryZone, orderTyp
 
     let verifiedDeliveryFee = 0;
     let matchedZoneObj = null;
-    if (orderType === 'Domicilio' || rawDeliveryZone) {
+    if (deliveryModel !== 'included' && deliveryModel !== 'disabled' && (orderType === 'Domicilio' || rawDeliveryZone)) {
         const cleanZone = String(rawDeliveryZone || '').trim().toLowerCase();
         const matchedZone = cleanZone
             ? zones.find((z) => String(z.id).toLowerCase() === cleanZone || String(z.name || '').trim().toLowerCase() === cleanZone)
@@ -250,6 +277,7 @@ async function recalculatePublicOrderPricing(rawItems, rawDeliveryZone, orderTyp
         verifiedDeliveryFee,
         matchedZone: matchedZoneObj,
         prodById,
+        deliveryModel,
     };
 }
 
@@ -315,6 +343,10 @@ async function createOrderFromCrm({
     io = null,
 }) {
     const cleanType = resolveOrderType(type);
+    const deliveryModel = await getRestaurantDeliveryModel();
+    if (cleanType === 'Domicilio' && deliveryModel === 'disabled') {
+        throw new Error('Los pedidos a domicilio están deshabilitados actualmente. Solo atendemos Para Recoger o Local.');
+    }
     const campaignChannel = cleanType === 'Recoger' ? 'Para Llevar' : cleanType;
     const cleanClient = String(client || '').trim();
     const cleanPhone = String(phone || '').replace(/\D/g, '').trim();
@@ -345,15 +377,17 @@ async function createOrderFromCrm({
         throw new Error(`Los siguientes platos están agotados hoy: ${unavailable.map((u) => u.name).join(', ')}.`);
     }
 
-    if (cleanType === 'Domicilio' && deliveryZone && !pricing.matchedZone) {
+    if (cleanType === 'Domicilio' && deliveryModel !== 'included' && deliveryZone && !pricing.matchedZone) {
         throw new Error(`La zona de domicilio "${deliveryZone}" no coincide con las zonas activas.`);
     }
 
     // Strip internal matching flags before saving JSON
     const persistedItems = pricing.sanitizedItems.map(({ _matchedDbProduct, _available, ...rest }) => rest);
 
-    let delivery_fee = pricing.verifiedDeliveryFee;
-    const finalZoneName = pricing.matchedZone ? pricing.matchedZone.name : (deliveryZone || null);
+    let delivery_fee = (cleanType === 'Domicilio' && deliveryModel === 'included') ? 0 : pricing.verifiedDeliveryFee;
+    const finalZoneName = (cleanType === 'Domicilio' && deliveryModel === 'included')
+        ? null
+        : (pricing.matchedZone ? pricing.matchedZone.name : (deliveryZone || null));
     let discount = pricing.comboCalc.totalComboDiscount;
     let discount_reason = pricing.comboCalc.discountReason || '';
 
@@ -524,6 +558,8 @@ async function createOrderFromCrm({
 
 module.exports = {
     STAFF_ORDER_ROOMS,
+    normalizeDeliveryModel,
+    getRestaurantDeliveryModel,
     sanitizeOrderForPublicTracker,
     generateOrderId,
     recalculatePublicOrderPricing,

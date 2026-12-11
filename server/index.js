@@ -338,6 +338,7 @@ const authorizationsRouter = require('./routes/authorizations')(io);
 const promotionsCombosRouter = require('./routes/promotions-combos')(io);
 const couponsCampaignsRouter = require('./routes/coupons-campaigns')(io);
 const aiCrmRouter = require('./routes/ai-crm')(io);
+const botRemindersRouter = require('./routes/bot-reminders')(io);
 const checkFeature = require('./middleware/checkFeature');
 const { getFeatures } = require('./config/features');
 
@@ -367,6 +368,7 @@ app.use('/api', gastosDiaRouter);
 app.use('/api', inventoryRouter);
 app.use('/api', cashflowRouter);
 app.use('/api', authorizationsRouter);
+app.use('/api/bot-reminders', botRemindersRouter);
 app.use('/api/ai-crm', checkFeature('aiCrm'), aiCrmRouter);
 
 // SaaS Manager — estado de suscripción, webhook firmado y anuncios desde panel.digidan.co
@@ -813,6 +815,10 @@ scheduleDailyBackup();
 // Start the 30-min post-order WhatsApp follow-up & review scheduler
 const { startPostOrderReviewScheduler } = require('./services/aiCrmService');
 startPostOrderReviewScheduler(io);
+
+// Start DigiRest Bot reminders scheduler (upcoming reservations + stalled orders)
+const { startDigiRestBotScheduler } = require('./services/digirestBotService');
+startDigiRestBotScheduler(io);
 
 // 404 handler (must be after all routes)
 app.use(notFoundHandler);

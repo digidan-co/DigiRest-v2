@@ -1392,6 +1392,11 @@
                                 <i class="fas fa-cash-register text-xs"></i>
                                 <span>Pagos, Caja y Domicilios</span>
                             </button>
+                            <button type="button" data-config-tab="reminders"
+                                class="config-tab-btn text-gray-600 hover:bg-white px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer">
+                                <i class="fas fa-bell text-xs"></i>
+                                <span>DigiRest Bot</span>
+                            </button>
                             <button type="button" data-config-tab="system"
                                 class="config-tab-btn text-gray-600 hover:bg-white px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer">
                                 <i class="fas fa-sliders-h text-xs"></i>
@@ -1838,6 +1843,30 @@
                                                     </p>
                                                 </div>
                                             </label>
+                                            <label class="cursor-pointer bg-white p-3.5 rounded-xl border border-gray-200/80 hover:border-emerald-400 shadow-2xs transition-all flex items-start gap-3 has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50/40 has-[:checked]:ring-2 has-[:checked]:ring-emerald-400/30">
+                                                <input type="radio" name="conf-delivery-fee-model" value="included" class="mt-1 text-emerald-600 focus:ring-emerald-500 cursor-pointer">
+                                                <div class="space-y-1">
+                                                    <div class="flex items-center gap-1.5">
+                                                        <span class="font-bold text-xs text-gray-900">Domicilio Incluido (Sin Zonas ni Recargo)</span>
+                                                        <span class="text-[9px] bg-emerald-100 text-emerald-700 font-bold px-1.5 py-0.5 rounded-full border border-emerald-200">Tarifa $0</span>
+                                                    </div>
+                                                    <p class="text-[10px] text-gray-500 leading-relaxed">
+                                                        Los costos de envío ya están incluidos en los platos. Oculta las zonas y el valor de domicilio en pedidos.
+                                                    </p>
+                                                </div>
+                                            </label>
+                                            <label class="cursor-pointer bg-white p-3.5 rounded-xl border border-gray-200/80 hover:border-rose-400 shadow-2xs transition-all flex items-start gap-3 has-[:checked]:border-rose-500 has-[:checked]:bg-rose-50/40 has-[:checked]:ring-2 has-[:checked]:ring-rose-400/30">
+                                                <input type="radio" name="conf-delivery-fee-model" value="disabled" class="mt-1 text-rose-600 focus:ring-rose-500 cursor-pointer">
+                                                <div class="space-y-1">
+                                                    <div class="flex items-center gap-1.5">
+                                                        <span class="font-bold text-xs text-gray-900">Sin Servicio a Domicilio (Solo Recoger / Local)</span>
+                                                        <span class="text-[9px] bg-rose-100 text-rose-700 font-bold px-1.5 py-0.5 rounded-full border border-rose-200">Bloqueado</span>
+                                                    </div>
+                                                    <p class="text-[10px] text-gray-500 leading-relaxed">
+                                                        Deshabilita pedidos a domicilio en carta web, caja e IA. Útil sin domiciliarios o alta saturación.
+                                                    </p>
+                                                </div>
+                                            </label>
                                         </div>
                                     </div>
                                 </div>
@@ -1881,6 +1910,148 @@
                                         <div class="md:col-span-2">
                                             <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">Anulado</label>
                                             <textarea id="conf-wa-anulado" rows="2" class="w-full p-2 bg-white border border-gray-200 rounded-lg outline-none focus:border-green-500 transition-colors text-xs resize-none" placeholder="Mensaje para estado Anulado"></textarea>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- PESTAÑA 4: DIGIREST BOT & RECORDATORIOS -->
+                            <div data-config-pane="reminders" class="hidden space-y-5">
+                                <div class="bg-gray-50/80 p-5 rounded-2xl border border-gray-200/70 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                                    <div class="flex items-center gap-3.5">
+                                        <div class="relative shrink-0">
+                                            <img src="/img/icon.png" alt="DigiRest Bot" class="w-12 h-12 rounded-full object-cover border-2 border-white shadow-sm bg-white p-0.5">
+                                            <span class="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white"></span>
+                                        </div>
+                                        <div>
+                                            <h4 class="font-bold text-gray-800 text-sm">DigiRest Bot — Recordatorios Operativos</h4>
+                                            <p class="text-xs text-gray-500 mt-0.5">
+                                                Envía globos flotantes arriba a la derecha cuando se acerque una reserva o un pedido lleve demasiado tiempo en el mismo estado.
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <div class="flex flex-wrap items-center gap-2 shrink-0">
+                                        <button type="button" id="btn-test-bot-reservation"
+                                            class="px-3 py-2 rounded-xl bg-white border border-gray-200 hover:bg-gray-100 text-gray-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors">
+                                            <i class="fas fa-calendar-check text-indigo-500"></i>
+                                            Probar Reserva
+                                        </button>
+                                        <button type="button" id="btn-test-bot-order"
+                                            class="px-3 py-2 rounded-xl bg-white border border-gray-200 hover:bg-gray-100 text-gray-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors">
+                                            <i class="fas fa-clock text-amber-500"></i>
+                                            Probar Pedido
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                                    <!-- Recordatorio de Reservas -->
+                                    <div class="bg-gray-50/70 p-5 rounded-2xl border border-gray-200/70 space-y-4">
+                                        <div class="flex items-center justify-between gap-2 pb-2.5 border-b border-gray-200/70">
+                                            <h5 class="font-bold text-gray-800 text-sm flex items-center gap-2">
+                                                <i class="fas fa-calendar-alt text-indigo-500"></i>
+                                                Recordatorio de Reservas
+                                            </h5>
+                                            <label class="inline-flex items-center gap-2 cursor-pointer text-xs font-bold text-gray-700">
+                                                <input type="checkbox" id="conf-bot-res-enabled" checked class="w-4 h-4 accent-gray-900 rounded cursor-pointer">
+                                                <span>Activo</span>
+                                            </label>
+                                        </div>
+                                        <div>
+                                            <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">Minutos de anticipación antes de la reserva</label>
+                                            <input type="number" id="conf-bot-res-minutes" min="5" max="1440" value="60"
+                                                class="w-full mt-1 p-2.5 bg-white border border-gray-200 rounded-lg outline-none focus:border-blue-500 text-xs font-mono font-bold">
+                                            <p class="text-[11px] text-gray-500 mt-1.5">
+                                                Por defecto: <strong>60 minutos</strong> (1 hora antes de la hora registrada).
+                                            </p>
+                                        </div>
+                                    </div>
+
+                                    <!-- Pedidos Estancados -->
+                                    <div class="bg-gray-50/70 p-5 rounded-2xl border border-gray-200/70 space-y-4">
+                                        <div class="flex items-center justify-between gap-2 pb-2.5 border-b border-gray-200/70">
+                                            <h5 class="font-bold text-gray-800 text-sm flex items-center gap-2">
+                                                <i class="fas fa-hourglass-half text-amber-500"></i>
+                                                Pedidos sin Cambio de Estado
+                                            </h5>
+                                            <label class="inline-flex items-center gap-2 cursor-pointer text-xs font-bold text-gray-700">
+                                                <input type="checkbox" id="conf-bot-order-enabled" checked class="w-4 h-4 accent-gray-900 rounded cursor-pointer">
+                                                <span>Activo</span>
+                                            </label>
+                                        </div>
+                                        <div>
+                                            <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">Minutos máximos en el mismo estado</label>
+                                            <input type="number" id="conf-bot-order-minutes" min="5" max="720" value="30"
+                                                class="w-full mt-1 p-2.5 bg-white border border-gray-200 rounded-lg outline-none focus:border-blue-500 text-xs font-mono font-bold">
+                                        </div>
+                                        <div>
+                                            <label class="text-[10px] font-bold text-gray-400 uppercase ml-1 block mb-1.5">Estados a vigilar</label>
+                                            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+                                                <label class="flex items-center gap-1.5 bg-white p-2 rounded-lg border border-gray-200 cursor-pointer">
+                                                    <input type="checkbox" class="conf-bot-status accent-gray-900" value="Pendiente" checked> Pendiente
+                                                </label>
+                                                <label class="flex items-center gap-1.5 bg-white p-2 rounded-lg border border-gray-200 cursor-pointer">
+                                                    <input type="checkbox" class="conf-bot-status accent-gray-900" value="Recibido" checked> Recibido
+                                                </label>
+                                                <label class="flex items-center gap-1.5 bg-white p-2 rounded-lg border border-gray-200 cursor-pointer">
+                                                    <input type="checkbox" class="conf-bot-status accent-gray-900" value="En Preparación" checked> En Preparación
+                                                </label>
+                                                <label class="flex items-center gap-1.5 bg-white p-2 rounded-lg border border-gray-200 cursor-pointer">
+                                                    <input type="checkbox" class="conf-bot-status accent-gray-900" value="En Cocina" checked> En Cocina
+                                                </label>
+                                                <label class="flex items-center gap-1.5 bg-white p-2 rounded-lg border border-gray-200 cursor-pointer">
+                                                    <input type="checkbox" class="conf-bot-status accent-gray-900" value="Terminado" checked> Terminado
+                                                </label>
+                                                <label class="flex items-center gap-1.5 bg-white p-2 rounded-lg border border-gray-200 cursor-pointer">
+                                                    <input type="checkbox" class="conf-bot-status accent-gray-900" value="En Reparto" checked> En Reparto
+                                                </label>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Visibilidad del Globo y Roles -->
+                                <div class="bg-gray-50/70 p-5 rounded-2xl border border-gray-200/70 grid grid-cols-1 lg:grid-cols-2 gap-5">
+                                    <div class="space-y-3">
+                                        <h5 class="font-bold text-gray-800 text-sm flex items-center gap-2">
+                                            <i class="fas fa-desktop text-gray-500"></i>
+                                            Comportamiento del Globo en Pantalla
+                                        </h5>
+                                        <div>
+                                            <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">Segundos visible en pantalla (0 = fijo hasta cerrar)</label>
+                                            <input type="number" id="conf-bot-duration" min="0" max="120" value="15"
+                                                class="w-full mt-1 p-2.5 bg-white border border-gray-200 rounded-lg outline-none focus:border-blue-500 text-xs font-mono font-bold">
+                                        </div>
+                                        <label class="flex items-center gap-2.5 p-2.5 bg-white rounded-xl border border-gray-200 cursor-pointer text-xs font-semibold text-gray-700">
+                                            <input type="checkbox" id="conf-bot-sound" checked class="w-4 h-4 accent-gray-900 rounded cursor-pointer">
+                                            <span>Reproducir sonido sutil al aparecer el globo</span>
+                                        </label>
+                                    </div>
+
+                                    <div class="space-y-3">
+                                        <h5 class="font-bold text-gray-800 text-sm flex items-center gap-2">
+                                            <i class="fas fa-users text-gray-500"></i>
+                                            Roles que reciben los recordatorios
+                                        </h5>
+                                        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+                                            <label class="flex items-center gap-1.5 bg-white p-2 rounded-lg border border-gray-200 cursor-pointer">
+                                                <input type="checkbox" class="conf-bot-role accent-gray-900" value="admin" checked> Admin
+                                            </label>
+                                            <label class="flex items-center gap-1.5 bg-white p-2 rounded-lg border border-gray-200 cursor-pointer">
+                                                <input type="checkbox" class="conf-bot-role accent-gray-900" value="cajero" checked> Caja
+                                            </label>
+                                            <label class="flex items-center gap-1.5 bg-white p-2 rounded-lg border border-gray-200 cursor-pointer">
+                                                <input type="checkbox" class="conf-bot-role accent-gray-900" value="supervisor" checked> Supervisor
+                                            </label>
+                                            <label class="flex items-center gap-1.5 bg-white p-2 rounded-lg border border-gray-200 cursor-pointer">
+                                                <input type="checkbox" class="conf-bot-role accent-gray-900" value="chef"> Cocina
+                                            </label>
+                                            <label class="flex items-center gap-1.5 bg-white p-2 rounded-lg border border-gray-200 cursor-pointer">
+                                                <input type="checkbox" class="conf-bot-role accent-gray-900" value="waiter"> Meseros
+                                            </label>
+                                            <label class="flex items-center gap-1.5 bg-white p-2 rounded-lg border border-gray-200 cursor-pointer">
+                                                <input type="checkbox" class="conf-bot-role accent-gray-900" value="delivery"> Domicilios
+                                            </label>
                                         </div>
                                     </div>
                                 </div>
@@ -5444,6 +5615,9 @@
 
     <!-- Master Role Switcher Modal (digidanMasterAdmin) -->
     <div id="master-role-switcher-mount"></div>
+
+    <!-- DigiRest Bot Floating Reminders Mount (Staff) -->
+    <div id="digirest-bot-mount"></div>
 
     <!-- Modal Cambiar Contraseña Maestro (digidanMasterAdmin) -->
     <div id="modal-master-password" class="fixed inset-0 bg-black/60 z-[99999] hidden flex justify-center items-center p-3 sm:p-4 backdrop-blur-sm">

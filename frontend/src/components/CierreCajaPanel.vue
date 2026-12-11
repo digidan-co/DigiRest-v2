@@ -159,7 +159,7 @@ watch(() => state.user, (u) => {
             </div>
             <div class="flex items-center gap-3 w-full sm:w-auto">
                 <span class="text-xs bg-orange-50 text-orange-700 border border-orange-200 px-2.5 py-1.5 rounded-lg font-bold flex items-center gap-1.5 shadow-2xs whitespace-nowrap">
-                    <i class="fas fa-motorcycle text-orange-500"></i> Domicilios: {{ (state.restaurantData?.deliveryFeeModel || 'driver') === 'driver' ? 'Tercerizado' : 'Propio' }}
+                    <i class="fas fa-motorcycle text-orange-500"></i> Domicilios: {{ ({ driver: 'Tercerizado', restaurant: 'Propio', included: 'Incluido ($0)', disabled: 'Deshabilitados' })[state.restaurantData?.deliveryFeeModel || 'driver'] || 'Tercerizado' }}
                 </span>
                 <div class="relative w-full sm:w-auto">
                     <input type="date" v-model="filterDate"

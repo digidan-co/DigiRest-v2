@@ -27,6 +27,7 @@ import SaasStatusPanel from './components/SaasStatusPanel.vue';
 import SaasWarningModal from './components/SaasWarningModal.vue';
 import NovedadesModal from './components/NovedadesModal.vue';
 import StaffHeader from './components/StaffHeader.vue';
+import DigiRestBotBubble from './components/DigiRestBotBubble.vue';
 
 
 // Bootstrap the original application logic. This module is loaded as a deferred
@@ -263,6 +264,14 @@ if (masterRoleMount) {
     const masterRoleApp = createApp(MasterRoleSwitcher);
     masterRoleApp.use(pinia);
     masterRoleApp.mount(masterRoleMount);
+}
+
+// DigiRest Bot Floating Reminders (Staff sessions)
+const digiBotMount = document.getElementById('digirest-bot-mount');
+if (digiBotMount) {
+    const digiBotApp = createApp(DigiRestBotBubble);
+    digiBotApp.use(pinia);
+    digiBotApp.mount(digiBotMount);
 }
 
 // Expose for debugging and for future migrated components.

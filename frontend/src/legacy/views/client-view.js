@@ -1929,7 +1929,10 @@ export function updateCheckoutTotals() {
         if (couponRow) couponRow.classList.add('hidden');
     }
 
-    if (isDomicilio) {
+    const deliveryModel = state.restaurantData?.deliveryFeeModel || 'driver';
+    const chargeZoneDelivery = isDomicilio && deliveryModel !== 'included' && deliveryModel !== 'disabled';
+
+    if (chargeZoneDelivery) {
         if (selectedZone) {
             deliveryFee = parseFloat(selectedZone.fee) || 0;
             if (zoneInfo) zoneInfo.classList.remove('hidden');
@@ -1953,7 +1956,7 @@ export function updateCheckoutTotals() {
         if (deliveryRow) deliveryRow.classList.add('hidden');
         if (breakdownContainer && (subtotal > 0 || comboDiscount > 0 || campaignDiscount > 0 || couponDiscount > 0)) {
             breakdownContainer.classList.remove('hidden');
-        } else if (breakdownContainer && !isDomicilio) {
+        } else if (breakdownContainer && !chargeZoneDelivery) {
             breakdownContainer.classList.add('hidden');
         }
     }
@@ -1966,6 +1969,65 @@ export function updateCheckoutTotals() {
         window.updateClientMixedBalance();
     }
 }
+
+export function getActiveDeliveryModel() {
+    return state.restaurantData?.deliveryFeeModel || 'driver';
+}
+
+export function applyClientDeliveryModelUI() {
+    const model = getActiveDeliveryModel();
+    const typeSelect = $('c-type');
+    const generalBtnSpan = document.querySelector('#btn-order-general span');
+    if (generalBtnSpan) {
+        generalBtnSpan.textContent = model === 'disabled' ? 'Pedido General (Para Recoger)' : 'Pedido General';
+    }
+    if (!typeSelect) return;
+
+    const domOpt = Array.from(typeSelect.options).find(o => o.value === 'Domicilio');
+    if (model === 'disabled') {
+        if (domOpt) {
+            domOpt.disabled = true;
+            domOpt.hidden = true;
+        }
+        if (typeSelect.value === 'Domicilio' || !typeSelect.value) {
+            typeSelect.value = 'Recoger';
+        }
+        $('c-address')?.classList.add('hidden');
+        $('delivery-zone-container')?.classList.add('hidden');
+        $('c-zone-info')?.classList.add('hidden');
+        $('c-zone-min-order-alert')?.classList.add('hidden');
+        if ($('c-zone')) {
+            $('c-zone').value = '';
+            $('c-zone').selectedIndex = 0;
+        }
+    } else {
+        if (domOpt) {
+            domOpt.disabled = false;
+            domOpt.hidden = false;
+        }
+        const isDom = typeSelect.value === 'Domicilio';
+        if (isDom) {
+            $('c-address')?.classList.remove('hidden');
+            if (model === 'included') {
+                $('delivery-zone-container')?.classList.add('hidden');
+                $('c-zone-info')?.classList.add('hidden');
+                $('c-zone-min-order-alert')?.classList.add('hidden');
+                if ($('c-zone')) {
+                    $('c-zone').value = '';
+                    $('c-zone').selectedIndex = 0;
+                }
+            } else {
+                $('delivery-zone-container')?.classList.remove('hidden');
+            }
+        } else {
+            $('c-address')?.classList.add('hidden');
+            $('delivery-zone-container')?.classList.add('hidden');
+            $('c-zone-info')?.classList.add('hidden');
+            $('c-zone-min-order-alert')?.classList.add('hidden');
+        }
+    }
+}
+window.applyDeliveryModelUI = applyClientDeliveryModelUI;
 
 function extractCleanCouponErrorMessage(rawMsg) {
     if (!rawMsg) return 'Cupón inválido';
@@ -2271,6 +2333,11 @@ export async function handleSendOrder() {
         return showModalAlert("Tipo de Entrega Requerido", "Debes seleccionar el tipo de entrega", "error");
     }
 
+    const deliveryModel = getActiveDeliveryModel();
+    if (orderType === 'Domicilio' && deliveryModel === 'disabled') {
+        return showModalAlert("Domicilios Deshabilitados", "Actualmente no hay servicio a domicilio. Por favor selecciona Para Recoger en tienda.", "warning");
+    }
+
     const address = $('c-address').value.trim();
     if (orderType === 'Domicilio' && !address) {
         return showModalAlert("Dirección Requerida", "La dirección es obligatoria para pedidos a domicilio", "error");
@@ -2283,7 +2350,7 @@ export async function handleSendOrder() {
     const cartSubtotal = comboCalc.subtotalBase;
     const comboDiscount = comboCalc.totalComboDiscount;
 
-    if (orderType === 'Domicilio') {
+    if (orderType === 'Domicilio' && deliveryModel !== 'included') {
         const zoneId = $('c-zone')?.value;
         selectedZone = (state.deliveryZones || []).find(z => z.id === zoneId);
         if (!selectedZone) {
@@ -2513,6 +2580,7 @@ export function resetOrderForm() {
     $('btn-send-wa')?.classList.add('hidden');
 
     removeCartCoupon(true);
+    applyClientDeliveryModelUI();
     updateCheckoutTotals();
     if (window.validateCheckoutButton) window.validateCheckoutButton();
 }

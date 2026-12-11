@@ -11,6 +11,7 @@ const { logAudit } = require('../utils/auditLogger');
 const { isSameDayOrder } = require('../utils/date-helper');
 const { verifyAdminCode, consumeAdminVerification } = require('../utils/admin-verifier');
 const { notifyOrderStatusViaWhatsApp } = require('../services/aiCrmService');
+const { getRestaurantDeliveryModel } = require('../utils/order-helper');
 
 const STAFF_ORDER_ROOMS = ['admin', 'cajero', 'supervisor', 'chef', 'cocinero', 'mesero', 'waiter'];
 
@@ -23,8 +24,13 @@ module.exports = (io) => {
         const tip = parseFloat(req.body.tip) || 0;
         const discount = parseFloat(req.body.discount) || 0;
         const discount_reason = req.body.discount_reason || "";
-        const delivery_zone = req.body.delivery_zone !== undefined ? String(req.body.delivery_zone).trim() : '';
-        const delivery_fee = (type === 'Domicilio') ? Math.max(0, parseFloat(req.body.delivery_fee) || 0) : 0;
+        const deliveryModel = await getRestaurantDeliveryModel();
+        const delivery_zone = (type === 'Domicilio' && deliveryModel === 'included')
+            ? ''
+            : (req.body.delivery_zone !== undefined ? String(req.body.delivery_zone).trim() : '');
+        const delivery_fee = (type === 'Domicilio' && deliveryModel !== 'included' && deliveryModel !== 'disabled')
+            ? Math.max(0, parseFloat(req.body.delivery_fee) || 0)
+            : 0;
 
         const itemsJson = typeof items === 'string' ? items : JSON.stringify(items || []);
 
@@ -58,6 +64,13 @@ module.exports = (io) => {
             db.get('SELECT proof, type, waiterId, waiterName, timestamp, status, delivery_zone, delivery_fee FROM orders WHERE id = ?', [id], async (err, currentOrder) => {
                 if (err) return res.status(500).json({ error: err.message });
                 if (!currentOrder) return res.status(404).json({ error: 'Order not found' });
+
+                if (type === 'Domicilio' && deliveryModel === 'disabled' && currentOrder.type !== 'Domicilio') {
+                    return res.status(400).json({
+                        error: 'Los pedidos a domicilio están deshabilitados actualmente. Selecciona Local o Para Recoger.',
+                        code: 'DELIVERY_DISABLED'
+                    });
+                }
 
                 const isSameDay = isSameDayOrder(currentOrder.timestamp);
 
@@ -96,6 +109,9 @@ module.exports = (io) => {
             const completedClause = (status === 'Entregado' || status === 'Cobrado')
                 ? ', completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP)'
                 : '';
+            const statusUpdatedClause = (currentOrder.status !== status)
+                ? ', status_updated_at = CURRENT_TIMESTAMP'
+                : '';
             let sql, params;
 
             if (shouldReplaceProof) {
@@ -104,7 +120,7 @@ module.exports = (io) => {
                          client = ?, phone = ?, address = ?, notes = ?, 
                          type = ?, payment = ?, status = ?, tableNum = ?, items = ?, total = ?, tip = ?, discount = ?, discount_reason = ?,
                          account_id = ?, cash_amount = ?, transfer_amount = ?, cash_account_id = ?, transfer_account_id = ?, payment_details = ?,
-                         delivery_zone = ?, delivery_fee = ?, proof = ?${completedClause}
+                         delivery_zone = ?, delivery_fee = ?, proof = ?${completedClause}${statusUpdatedClause}
                          WHERE id = ?`;
                 params = [client, phone, address, notes, type, payment, status, table, itemsJson, total, tip, discount, discount_reason, account_id, cash_amount, transfer_amount, cash_account_id, transfer_account_id, payment_details, delivery_zone, delivery_fee, newProofPath, id];
             } else if (shouldRemoveProof) {
@@ -113,7 +129,7 @@ module.exports = (io) => {
                          client = ?, phone = ?, address = ?, notes = ?, 
                          type = ?, payment = ?, status = ?, tableNum = ?, items = ?, total = ?, tip = ?, discount = ?, discount_reason = ?,
                          account_id = ?, cash_amount = ?, transfer_amount = ?, cash_account_id = ?, transfer_account_id = ?, payment_details = ?,
-                         delivery_zone = ?, delivery_fee = ?, proof = NULL${completedClause}
+                         delivery_zone = ?, delivery_fee = ?, proof = NULL${completedClause}${statusUpdatedClause}
                          WHERE id = ?`;
                 params = [client, phone, address, notes, type, payment, status, table, itemsJson, total, tip, discount, discount_reason, account_id, cash_amount, transfer_amount, cash_account_id, transfer_account_id, payment_details, delivery_zone, delivery_fee, id];
             } else {
@@ -122,7 +138,7 @@ module.exports = (io) => {
                          client = ?, phone = ?, address = ?, notes = ?, 
                          type = ?, payment = ?, status = ?, tableNum = ?, items = ?, total = ?, tip = ?, discount = ?, discount_reason = ?,
                          account_id = ?, cash_amount = ?, transfer_amount = ?, cash_account_id = ?, transfer_account_id = ?, payment_details = ?,
-                         delivery_zone = ?, delivery_fee = ?${completedClause}
+                         delivery_zone = ?, delivery_fee = ?${completedClause}${statusUpdatedClause}
                          WHERE id = ?`;
                 params = [client, phone, address, notes, type, payment, status, table, itemsJson, total, tip, discount, discount_reason, account_id, cash_amount, transfer_amount, cash_account_id, transfer_account_id, payment_details, delivery_zone, delivery_fee, id];
             }

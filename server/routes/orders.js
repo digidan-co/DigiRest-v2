@@ -25,7 +25,8 @@ const {
     STAFF_ORDER_ROOMS,
     sanitizeOrderForPublicTracker,
     generateOrderId,
-    recalculatePublicOrderPricing
+    recalculatePublicOrderPricing,
+    getRestaurantDeliveryModel
 } = require('../utils/order-helper');
 
 // Idempotency and anti-duplicate order cache (TTL: 60s)
@@ -86,6 +87,14 @@ module.exports = (io) => {
         }
 
         const { client, phone, address, notes, type, payment, table, items, total } = req.body;
+        const deliveryModel = await getRestaurantDeliveryModel();
+        if (type === 'Domicilio' && deliveryModel === 'disabled') {
+            return res.status(400).json({
+                error: 'Los pedidos a domicilio están deshabilitados en este momento. Selecciona Para Recoger o Local.',
+                code: 'DELIVERY_DISABLED'
+            });
+        }
+
         const waiterId = staffUser ? (req.body.waiterId || staffUser.id) : null;
         const waiterName = staffUser ? (req.body.waiterName || staffUser.name) : null;
 
@@ -108,8 +117,8 @@ module.exports = (io) => {
         let tip = Math.max(0, parseFloat(req.body.tip) || 0);
         let discount = staffUser ? Math.max(0, parseFloat(req.body.discount) || 0) : 0;
         let discount_reason = staffUser ? (req.body.discount_reason || "") : "";
-        const delivery_zone = req.body.delivery_zone || "";
-        let delivery_fee = Math.max(0, parseFloat(req.body.delivery_fee) || 0);
+        let delivery_zone = (type === 'Domicilio' && deliveryModel === 'included') ? "" : (req.body.delivery_zone || "");
+        let delivery_fee = (type === 'Domicilio' && deliveryModel === 'included') ? 0 : Math.max(0, parseFloat(req.body.delivery_fee) || 0);
 
         // Anti-duplicate protection: check client_order_id / _offlineId and short-window waiter duplicate
         const clientOrderId = req.body.client_order_id || req.body._offlineId;
@@ -626,7 +635,7 @@ module.exports = (io) => {
         handleUpdateFlow();
 
         function performStatusUpdate() {
-            const updates = ['status = ?'];
+            const updates = ['status = ?', 'status_updated_at = CURRENT_TIMESTAMP'];
             const values = [status];
 
             if (status === 'Entregado' || status === 'Cobrado') {
@@ -882,6 +891,7 @@ module.exports = (io) => {
             const sql = `
                 UPDATE orders SET
                     status = 'Cobrado',
+                    status_updated_at = CURRENT_TIMESTAMP,
                     payment = ?,
                     account_id = ?,
                     cash_amount = ?,

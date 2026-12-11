@@ -126,7 +126,7 @@ module.exports = (io) => {
                         // Automatically cancel the order in database
                         const reasonWithAuth = `${auth.reason} (Autorizado por: ${resolverName})`;
                         db.run(
-                            "UPDATE orders SET status = 'Anulado', cancel_reason = ? WHERE id = ?",
+                            "UPDATE orders SET status = 'Anulado', status_updated_at = CURRENT_TIMESTAMP, cancel_reason = ? WHERE id = ?",
                             [reasonWithAuth, auth.order_id],
                             (cancelErr) => {
                                 if (cancelErr) {
