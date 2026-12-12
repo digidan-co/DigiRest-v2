@@ -2,7 +2,7 @@
 import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } from 'vue';
 import { ApiClient } from '@/legacy/services/api-client.js';
 import { getSocket } from '@/legacy/services/order-service.js';
-import { toast } from '@/legacy/components/ui.js';
+import { toast, showConfirmModal } from '@/legacy/components/ui.js';
 import { useUiStore } from '@/stores/ui.js';
 
 const props = defineProps({
@@ -53,6 +53,9 @@ const isLoadingList = ref(false);
 const isLoadingThread = ref(false);
 const isSending = ref(false);
 const isUpdatingMode = ref(false);
+const selectionMode = ref(false);
+const selectedMessageIds = ref([]);
+const isDeletingMessages = ref(false);
 
 const draftMessage = ref('');
 const simComposerRole = ref('customer');
@@ -276,6 +279,88 @@ async function deleteSimulatedChat() {
     }
 }
 
+function toggleSelectionMode() {
+    if (!props.isAdmin) return;
+    selectionMode.value = !selectionMode.value;
+    selectedMessageIds.value = [];
+}
+
+function toggleMessageSelection(msgId) {
+    if (!msgId) return;
+    const idx = selectedMessageIds.value.indexOf(msgId);
+    if (idx >= 0) {
+        selectedMessageIds.value.splice(idx, 1);
+    } else {
+        selectedMessageIds.value.push(msgId);
+    }
+}
+
+function toggleSelectAllMessages() {
+    if (selectedMessageIds.value.length === messages.value.length) {
+        selectedMessageIds.value = [];
+    } else {
+        selectedMessageIds.value = messages.value.map((m) => m.id).filter(Boolean);
+    }
+}
+
+function confirmDeleteSelectedMessages() {
+    if (!props.isAdmin || !selectedConv.value?.id || selectedMessageIds.value.length === 0 || isDeletingMessages.value) return;
+    const convId = selectedConv.value.id;
+    const idsToDelete = [...selectedMessageIds.value];
+    showConfirmModal(
+        'Eliminar mensajes seleccionados',
+        `¿Eliminar ${idsToDelete.length} mensaje(s) del historial local en DigiRest? Esto no borra pedidos ni mensajes en el celular del cliente.`,
+        async () => {
+            isDeletingMessages.value = true;
+            try {
+                const res = await ApiClient.post(`/ai-crm/conversations/${encodeURIComponent(convId)}/messages/delete`, {
+                    messageIds: idsToDelete,
+                });
+                const idSet = new Set(idsToDelete);
+                messages.value = messages.value.filter((m) => !idSet.has(m.id));
+                selectedMessageIds.value = [];
+                selectionMode.value = false;
+                if (res?.conversation) {
+                    onSocketConversationUpdated(res.conversation);
+                }
+                toast(`${res?.deletedCount ?? idsToDelete.length} mensaje(s) eliminado(s).`, 'success');
+            } catch (err) {
+                toast(extractError(err, 'No se pudieron eliminar los mensajes.'), 'error');
+            } finally {
+                isDeletingMessages.value = false;
+            }
+        }
+    );
+}
+
+function confirmClearConversation() {
+    if (!props.isAdmin || !selectedConv.value?.id || isDeletingMessages.value) return;
+    const convId = selectedConv.value.id;
+    showConfirmModal(
+        'Vaciar historial del chat',
+        '¿Vaciar todos los mensajes de esta conversación en DigiRest? El cliente y sus pedidos se conservarán intactos.',
+        async () => {
+            isDeletingMessages.value = true;
+            try {
+                const res = await ApiClient.delete(`/ai-crm/conversations/${encodeURIComponent(convId)}/messages`);
+                messages.value = [];
+                selectedMessageIds.value = [];
+                selectionMode.value = false;
+                if (res?.conversation) {
+                    onSocketConversationUpdated(res.conversation);
+                }
+                toast('Historial de mensajes vaciado.', 'success');
+            } catch (err) {
+                toast(extractError(err, 'No se pudo vaciar la conversación.'), 'error');
+            } finally {
+                isDeletingMessages.value = false;
+            }
+        },
+        null,
+        'Vaciar chat'
+    );
+}
+
 async function sendTemplateMessage() {
     if (!selectedConv.value?.id || isSending.value) return;
     const tpl = approvedTemplates.value.find((t) => `${t.name}::${t.language}` === selectedTemplateKey.value);
@@ -423,6 +508,21 @@ function onSocketMessageStatus(payload) {
     }
 }
 
+function onSocketMessagesDeleted(payload) {
+    if (!payload?.conversationId || selectedConv.value?.id !== payload.conversationId) return;
+    if (payload.clearedAll) {
+        messages.value = [];
+        selectedMessageIds.value = [];
+        selectionMode.value = false;
+        return;
+    }
+    if (Array.isArray(payload.deletedIds) && payload.deletedIds.length > 0) {
+        const idSet = new Set(payload.deletedIds);
+        messages.value = messages.value.filter((m) => !idSet.has(m.id));
+        selectedMessageIds.value = selectedMessageIds.value.filter((id) => !idSet.has(id));
+    }
+}
+
 function onSocketHumanHandoff(payload) {
     if (!payload?.conversationId) return;
     const existing = conversations.value.find((c) => c.id === payload.conversationId);
@@ -449,6 +549,11 @@ watch(searchQuery, () => {
     searchDebounce = setTimeout(loadConversations, 280);
 });
 
+watch(selectedId, () => {
+    selectionMode.value = false;
+    selectedMessageIds.value = [];
+});
+
 watch(statusFilter, () => {
     loadConversations();
 });
@@ -467,6 +572,7 @@ onMounted(() => {
         sock.on('crm_conversation_updated', onSocketConversationUpdated);
         sock.on('crm_message_created', onSocketMessageCreated);
         sock.on('crm_message_status', onSocketMessageStatus);
+        sock.on('crm_messages_deleted', onSocketMessagesDeleted);
         sock.on('crm_human_handoff_requested', onSocketHumanHandoff);
     }
     window.addEventListener('digirest:ai-crm-tab-opened', handleTabRefresh);
@@ -479,6 +585,7 @@ onUnmounted(() => {
         sock.off('crm_conversation_updated', onSocketConversationUpdated);
         sock.off('crm_message_created', onSocketMessageCreated);
         sock.off('crm_message_status', onSocketMessageStatus);
+        sock.off('crm_messages_deleted', onSocketMessagesDeleted);
         sock.off('crm_human_handoff_requested', onSocketHumanHandoff);
     }
     window.removeEventListener('digirest:ai-crm-tab-opened', handleTabRefresh);
@@ -816,6 +923,31 @@ onUnmounted(() => {
                                 Cerrar
                             </button>
                             <button
+                                v-if="isAdmin && messages.length > 0"
+                                type="button"
+                                @click="toggleSelectionMode"
+                                :class="[
+                                    'px-2 py-1 rounded-lg border text-[10.5px] font-bold cursor-pointer transition-colors',
+                                    selectionMode
+                                        ? 'border-gray-900 bg-gray-900 text-white'
+                                        : 'border-gray-200 bg-white hover:bg-gray-100 text-gray-700'
+                                ]"
+                                :title="selectionMode ? 'Salir de selección' : 'Seleccionar mensajes para eliminar'"
+                            >
+                                <i :class="['fas mr-1', selectionMode ? 'fa-times' : 'fa-check-square']"></i>
+                                {{ selectionMode ? 'Cancelar' : 'Seleccionar' }}
+                            </button>
+                            <button
+                                v-if="isAdmin && messages.length > 0 && !selectionMode"
+                                type="button"
+                                @click="confirmClearConversation"
+                                :disabled="isDeletingMessages"
+                                class="px-2 py-1 rounded-lg border border-amber-200 bg-white hover:bg-amber-50 text-amber-700 text-[10.5px] font-bold cursor-pointer disabled:opacity-50"
+                                title="Vaciar historial de mensajes"
+                            >
+                                <i class="fas fa-broom mr-1"></i>Vaciar chat
+                            </button>
+                            <button
                                 v-if="isAdmin && (selectedConv.isSimulated || selectedConv.is_simulated)"
                                 type="button"
                                 @click="deleteSimulatedChat"
@@ -827,6 +959,32 @@ onUnmounted(() => {
                         </div>
                     </div>
 
+                    <!-- Barra de acciones en modo selección (solo Admin) -->
+                    <div
+                        v-if="isAdmin && selectionMode"
+                        class="px-3 py-1.5 bg-red-50/90 border-b border-red-200 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                    >
+                        <div class="flex items-center gap-2 font-bold text-red-900">
+                            <span>{{ selectedMessageIds.length }} seleccionado(s)</span>
+                            <button
+                                type="button"
+                                @click="toggleSelectAllMessages"
+                                class="px-2 py-0.5 rounded-md bg-white border border-red-200 text-red-700 hover:bg-red-100 text-[10.5px] font-bold cursor-pointer"
+                            >
+                                {{ selectedMessageIds.length === messages.length ? 'Desmarcar todos' : 'Seleccionar todos' }}
+                            </button>
+                        </div>
+                        <button
+                            type="button"
+                            @click="confirmDeleteSelectedMessages"
+                            :disabled="selectedMessageIds.length === 0 || isDeletingMessages"
+                            class="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[10.5px] font-bold cursor-pointer disabled:opacity-40 flex items-center gap-1"
+                        >
+                            <i class="fas fa-trash-alt"></i>
+                            <span>Eliminar ({{ selectedMessageIds.length }})</span>
+                        </button>
+                    </div>
+
                     <!-- Messages Thread -->
                     <div ref="threadEl" class="flex-1 overflow-y-auto px-3 py-2.5 space-y-2 bg-slate-50">
                         <div v-if="isLoadingThread" class="text-center py-6 text-xs text-gray-400">
@@ -836,16 +994,29 @@ onUnmounted(() => {
                         <div
                             v-for="msg in messages"
                             :key="msg.id"
-                            :class="['flex', msg.direction === 'inbound' ? 'justify-start' : 'justify-end']"
+                            @click="selectionMode && toggleMessageSelection(msg.id)"
+                            :class="[
+                                'flex items-start gap-2',
+                                msg.direction === 'inbound' ? 'justify-start' : 'justify-end',
+                                selectionMode ? 'cursor-pointer rounded-xl px-1 py-0.5 hover:bg-red-50/50 transition-colors' : ''
+                            ]"
                         >
+                            <input
+                                v-if="selectionMode && msg.direction === 'inbound'"
+                                type="checkbox"
+                                :checked="selectedMessageIds.includes(msg.id)"
+                                @click.stop="toggleMessageSelection(msg.id)"
+                                class="mt-2 h-3.5 w-3.5 accent-red-600 rounded cursor-pointer shrink-0"
+                            />
                             <div
                                 :class="[
-                                    'max-w-[78%] sm:max-w-[66%] rounded-xl px-2.5 py-1.5 text-[12px] shadow-xs',
+                                    'max-w-[78%] sm:max-w-[66%] rounded-xl px-2.5 py-1.5 text-[12px] shadow-xs transition-all',
                                     msg.direction === 'inbound'
                                         ? 'bg-white text-gray-800 border border-gray-200 rounded-tl-xs'
                                         : msg.sender_type === 'bot'
                                             ? 'bg-emerald-700 text-white rounded-tr-xs'
-                                            : 'bg-gray-900 text-white rounded-tr-xs'
+                                            : 'bg-gray-900 text-white rounded-tr-xs',
+                                    selectionMode && selectedMessageIds.includes(msg.id) ? 'ring-2 ring-red-500 ring-offset-1' : ''
                                 ]"
                             >
                                 <div v-if="msg.direction === 'outbound'" class="flex items-center justify-between gap-2 mb-0.5 opacity-80 text-[9.5px] font-bold">
@@ -856,7 +1027,7 @@ onUnmounted(() => {
                                     </span>
                                 </div>
 
-                                <a v-if="msg.media_url" :href="msg.media_url" target="_blank" rel="noopener noreferrer" class="block mb-1.5">
+                                <a v-if="msg.media_url" :href="msg.media_url" target="_blank" rel="noopener noreferrer" @click="selectionMode && $event.preventDefault()" class="block mb-1.5">
                                     <img :src="msg.media_url" alt="Comprobante adjunto" class="max-h-40 rounded-lg border border-black/10 object-cover" />
                                 </a>
                                 <p class="whitespace-pre-wrap leading-snug">{{ msg.content }}</p>
@@ -870,6 +1041,13 @@ onUnmounted(() => {
                                     <i v-if="msg.direction === 'outbound'" :class="msgStatusIcon(msg.status)"></i>
                                 </div>
                             </div>
+                            <input
+                                v-if="selectionMode && msg.direction !== 'inbound'"
+                                type="checkbox"
+                                :checked="selectedMessageIds.includes(msg.id)"
+                                @click.stop="toggleMessageSelection(msg.id)"
+                                class="mt-2 h-3.5 w-3.5 accent-red-600 rounded cursor-pointer shrink-0"
+                            />
                         </div>
                     </div>
 

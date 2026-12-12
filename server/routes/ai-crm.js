@@ -1027,6 +1027,131 @@ module.exports = function (io) {
         }
     });
 
+    async function emitConversationSyncAfterDelete(convId, { clearedAll = false, deletedIds = [] } = {}) {
+        const latest = clearedAll
+            ? null
+            : await getAsync(
+                `SELECT content, template_name, message_type, created_at
+                 FROM crm_messages
+                 WHERE conversation_id = ?
+                 ORDER BY created_at DESC, rowid DESC
+                 LIMIT 1`,
+                [convId]
+            );
+
+        if (latest) {
+            const preview = String(latest.content || latest.template_name || `[${latest.message_type || 'text'}]`)
+                .replace(/\s+/g, ' ')
+                .trim()
+                .slice(0, 120);
+            await runAsync(
+                `UPDATE crm_conversations
+                 SET last_message_preview = ?,
+                     last_message_at = ?,
+                     updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ?`,
+                [preview, latest.created_at || null, convId]
+            );
+        } else {
+            await runAsync(
+                `UPDATE crm_conversations
+                 SET last_message_preview = '',
+                     unread_count = 0,
+                     pending_proof_path = NULL,
+                     ${clearedAll ? 'human_requested_at = NULL,' : ''}
+                     updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ?`,
+                [convId]
+            );
+        }
+
+        const updatedConv = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [convId]);
+        if (!updatedConv) return null;
+
+        const simulated = await isSimulatedConversation(updatedConv);
+        const enriched = {
+            ...updatedConv,
+            optedOut: Boolean(updatedConv.opted_out),
+            isSimulated: simulated,
+            within24h: isWithin24Hours(updatedConv.last_customer_msg_at),
+            humanRequested: Boolean(updatedConv.human_requested_at),
+        };
+
+        if (io) {
+            io.to(CRM_INBOX_ROOMS).emit('crm_messages_deleted', {
+                conversationId: convId,
+                clearedAll,
+                deletedIds,
+            });
+            io.to(CRM_INBOX_ROOMS).emit('crm_conversation_updated', enriched);
+        }
+
+        return enriched;
+    }
+
+    router.delete('/conversations/:id/messages', verifyToken, requireRole(['admin']), checkFeature('aiCrmInbox'), async (req, res) => {
+        try {
+            const { id } = req.params;
+            const conv = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [id]);
+            if (!conv) {
+                return res.status(404).json({ error: 'Conversación no encontrada' });
+            }
+
+            const delRes = await runAsync('DELETE FROM crm_messages WHERE conversation_id = ?', [id]);
+            const enriched = await emitConversationSyncAfterDelete(id, { clearedAll: true, deletedIds: [] });
+
+            logAudit('CRM_CHAT_CLEARED', req.user?.id || 'admin', req.ip, {
+                conversationId: id,
+                deletedCount: delRes?.changes || 0,
+                userName: req.user?.name,
+            });
+            return res.json({
+                success: true,
+                deletedCount: delRes?.changes || 0,
+                conversation: enriched,
+            });
+        } catch (err) {
+            return res.status(500).json({ error: 'No se pudo vaciar el historial de mensajes' });
+        }
+    });
+
+    router.post('/conversations/:id/messages/delete', verifyToken, requireRole(['admin']), checkFeature('aiCrmInbox'), async (req, res) => {
+        try {
+            const { id } = req.params;
+            const rawIds = Array.isArray(req.body?.messageIds) ? req.body.messageIds : [];
+            const cleanIds = [...new Set(rawIds.map((m) => String(m || '').trim()).filter(Boolean))].slice(0, 250);
+
+            if (cleanIds.length === 0) {
+                return res.status(400).json({ error: 'Selecciona al menos un mensaje para eliminar' });
+            }
+
+            const conv = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [id]);
+            if (!conv) {
+                return res.status(404).json({ error: 'Conversación no encontrada' });
+            }
+
+            const placeholders = cleanIds.map(() => '?').join(', ');
+            const delRes = await runAsync(
+                `DELETE FROM crm_messages WHERE conversation_id = ? AND id IN (${placeholders})`,
+                [id, ...cleanIds]
+            );
+            const enriched = await emitConversationSyncAfterDelete(id, { clearedAll: false, deletedIds: cleanIds });
+
+            logAudit('CRM_MESSAGES_DELETED', req.user?.id || 'admin', req.ip, {
+                conversationId: id,
+                deletedCount: delRes?.changes || 0,
+                userName: req.user?.name,
+            });
+            return res.json({
+                success: true,
+                deletedCount: delRes?.changes || 0,
+                conversation: enriched,
+            });
+        } catch (err) {
+            return res.status(500).json({ error: 'No se pudieron eliminar los mensajes seleccionados' });
+        }
+    });
+
     router.delete('/conversations/:id', verifyToken, requireRole(['admin']), checkFeature('aiCrmInbox'), async (req, res) => {
         try {
             const { id } = req.params;
