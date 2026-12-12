@@ -1473,6 +1473,17 @@ function applyConfig() {
     alignSidebarSticky();
     applyClientDeliveryModelUI();
 
+    const privacyLinkEl = $('checkout-privacy-link');
+    if (privacyLinkEl && typeof window !== 'undefined') {
+        const host = String(window.location.hostname || '').toLowerCase();
+        if (host.endsWith('.digidan.co') && host !== 'www.digidan.co') {
+            const sub = host.replace(/\.digidan\.co$/, '').trim();
+            privacyLinkEl.href = sub ? `https://digidan.co/privacidad?cliente=${encodeURIComponent(sub)}` : 'https://digidan.co/privacidad';
+        } else {
+            privacyLinkEl.href = 'https://digidan.co/privacidad';
+        }
+    }
+
     // Note: The manifest.json is now dynamically served by the Node.js backend
     // to ensure Android/Chrome correctly parses it during the A2HS (Add to Home Screen) event.
 }
@@ -1607,6 +1618,17 @@ window.switchView = (viewName) => {
         $('admin-sidebar-container')?.classList.remove('hidden');
         alignSidebarSticky();
     applyClientDeliveryModelUI();
+
+    const privacyLinkEl = $('checkout-privacy-link');
+    if (privacyLinkEl && typeof window !== 'undefined') {
+        const host = String(window.location.hostname || '').toLowerCase();
+        if (host.endsWith('.digidan.co') && host !== 'www.digidan.co') {
+            const sub = host.replace(/\.digidan\.co$/, '').trim();
+            privacyLinkEl.href = sub ? `https://digidan.co/privacidad?cliente=${encodeURIComponent(sub)}` : 'https://digidan.co/privacidad';
+        } else {
+            privacyLinkEl.href = 'https://digidan.co/privacidad';
+        }
+    }
 
         // Disparar chequeo de anuncios y novedades SaaS para el admin
         window.dispatchEvent(new CustomEvent('saas-check-anuncios'));
@@ -2248,6 +2270,7 @@ $('btn-open-cart').addEventListener('click', () => {
     $('cart-coupon-container')?.classList.add('hidden');
     $('btn-go-checkout').classList.remove('hidden');
     $('msg-send-wa').classList.add('hidden');
+    $('checkout-privacy-notice')?.classList.add('hidden');
     $('btn-send-wa').classList.add('hidden');
     updateCheckoutTotals();
     window.validateCheckoutButton();
@@ -2273,6 +2296,7 @@ $('btn-go-checkout').addEventListener('click', () => {
     $('cart-coupon-container')?.classList.remove('hidden');
     $('btn-go-checkout').classList.add('hidden');
     $('msg-send-wa').classList.remove('hidden');
+    $('checkout-privacy-notice')?.classList.remove('hidden');
     $('btn-send-wa').classList.remove('hidden');
     updateCheckoutTotals();
     window.validateCheckoutButton();
@@ -2285,6 +2309,7 @@ $('btn-back-to-cart').addEventListener('click', () => {
     $('cart-coupon-container')?.classList.add('hidden');
     $('btn-go-checkout').classList.remove('hidden');
     $('msg-send-wa').classList.add('hidden');
+    $('checkout-privacy-notice')?.classList.add('hidden');
     $('btn-send-wa').classList.add('hidden');
 });
 

@@ -1823,52 +1823,52 @@
                                                 <p class="text-[10px] text-gray-500">Define cómo se contabiliza el domicilio en el cierre de caja</p>
                                             </div>
                                         </div>
-                                        <div class="space-y-3">
-                                            <label class="cursor-pointer bg-white p-3.5 rounded-xl border border-gray-200/80 hover:border-orange-400 shadow-2xs transition-all flex items-start gap-3 has-[:checked]:border-orange-500 has-[:checked]:bg-orange-50/40 has-[:checked]:ring-2 has-[:checked]:ring-orange-400/30">
-                                                <input type="radio" name="conf-delivery-fee-model" value="driver" class="mt-1 text-orange-600 focus:ring-orange-500 cursor-pointer" checked>
-                                                <div class="space-y-1">
-                                                    <div class="flex items-center gap-1.5">
-                                                        <span class="font-bold text-xs text-gray-900">Domiciliarios Tercerizados / Independientes</span>
+                                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                            <label class="cursor-pointer bg-white p-3 rounded-xl border border-gray-200/80 hover:border-orange-400 shadow-2xs transition-all flex items-start gap-2.5 has-[:checked]:border-orange-500 has-[:checked]:bg-orange-50/40 has-[:checked]:ring-2 has-[:checked]:ring-orange-400/30">
+                                                <input type="radio" name="conf-delivery-fee-model" value="driver" class="mt-0.5 text-orange-600 focus:ring-orange-500 cursor-pointer shrink-0" checked>
+                                                <div class="space-y-0.5 min-w-0">
+                                                    <div class="flex items-center gap-1.5 flex-wrap">
+                                                        <span class="font-bold text-xs text-gray-900">Tercerizados</span>
                                                         <span class="text-[9px] bg-orange-100 text-orange-700 font-bold px-1.5 py-0.5 rounded-full border border-orange-200">Recomendado</span>
                                                     </div>
-                                                    <p class="text-[10px] text-gray-500 leading-relaxed">
-                                                        El domicilio pertenece al repartidor. En el cierre se liquida como <strong>egreso de caja</strong> sin inflar la venta neta.
+                                                    <p class="text-[10px] text-gray-500 leading-snug">
+                                                        Va al repartidor; se liquida como <strong>egreso de caja</strong> en el cierre.
                                                     </p>
                                                 </div>
                                             </label>
-                                            <label class="cursor-pointer bg-white p-3.5 rounded-xl border border-gray-200/80 hover:border-blue-400 shadow-2xs transition-all flex items-start gap-3 has-[:checked]:border-blue-500 has-[:checked]:bg-blue-50/40 has-[:checked]:ring-2 has-[:checked]:ring-blue-400/30">
-                                                <input type="radio" name="conf-delivery-fee-model" value="restaurant" class="mt-1 text-blue-600 focus:ring-blue-500 cursor-pointer">
-                                                <div class="space-y-1">
-                                                    <div class="flex items-center gap-1.5">
-                                                        <span class="font-bold text-xs text-gray-900">Domiciliarios Propios / Nómina Fija</span>
+                                            <label class="cursor-pointer bg-white p-3 rounded-xl border border-gray-200/80 hover:border-blue-400 shadow-2xs transition-all flex items-start gap-2.5 has-[:checked]:border-blue-500 has-[:checked]:bg-blue-50/40 has-[:checked]:ring-2 has-[:checked]:ring-blue-400/30">
+                                                <input type="radio" name="conf-delivery-fee-model" value="restaurant" class="mt-0.5 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0">
+                                                <div class="space-y-0.5 min-w-0">
+                                                    <div class="flex items-center gap-1.5 flex-wrap">
+                                                        <span class="font-bold text-xs text-gray-900">Propios / Nómina</span>
                                                         <span class="text-[9px] bg-blue-100 text-blue-700 font-bold px-1.5 py-0.5 rounded-full border border-blue-200">Operativo</span>
                                                     </div>
-                                                    <p class="text-[10px] text-gray-500 leading-relaxed">
-                                                        El restaurante asume nómina de entrega; el recaudo del domicilio ingresa como <strong>venta neta</strong>.
+                                                    <p class="text-[10px] text-gray-500 leading-snug">
+                                                        Ingresa directamente como <strong>venta neta</strong> del restaurante.
                                                     </p>
                                                 </div>
                                             </label>
-                                            <label class="cursor-pointer bg-white p-3.5 rounded-xl border border-gray-200/80 hover:border-emerald-400 shadow-2xs transition-all flex items-start gap-3 has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50/40 has-[:checked]:ring-2 has-[:checked]:ring-emerald-400/30">
-                                                <input type="radio" name="conf-delivery-fee-model" value="included" class="mt-1 text-emerald-600 focus:ring-emerald-500 cursor-pointer">
-                                                <div class="space-y-1">
-                                                    <div class="flex items-center gap-1.5">
-                                                        <span class="font-bold text-xs text-gray-900">Domicilio Incluido (Sin Zonas ni Recargo)</span>
+                                            <label class="cursor-pointer bg-white p-3 rounded-xl border border-gray-200/80 hover:border-emerald-400 shadow-2xs transition-all flex items-start gap-2.5 has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50/40 has-[:checked]:ring-2 has-[:checked]:ring-emerald-400/30">
+                                                <input type="radio" name="conf-delivery-fee-model" value="included" class="mt-0.5 text-emerald-600 focus:ring-emerald-500 cursor-pointer shrink-0">
+                                                <div class="space-y-0.5 min-w-0">
+                                                    <div class="flex items-center gap-1.5 flex-wrap">
+                                                        <span class="font-bold text-xs text-gray-900">Incluido en Platos</span>
                                                         <span class="text-[9px] bg-emerald-100 text-emerald-700 font-bold px-1.5 py-0.5 rounded-full border border-emerald-200">Tarifa $0</span>
                                                     </div>
-                                                    <p class="text-[10px] text-gray-500 leading-relaxed">
-                                                        Los costos de envío ya están incluidos en los platos. Oculta las zonas y el valor de domicilio en pedidos.
+                                                    <p class="text-[10px] text-gray-500 leading-snug">
+                                                        Oculta zonas y recargos de domicilio en pedidos e IA.
                                                     </p>
                                                 </div>
                                             </label>
-                                            <label class="cursor-pointer bg-white p-3.5 rounded-xl border border-gray-200/80 hover:border-rose-400 shadow-2xs transition-all flex items-start gap-3 has-[:checked]:border-rose-500 has-[:checked]:bg-rose-50/40 has-[:checked]:ring-2 has-[:checked]:ring-rose-400/30">
-                                                <input type="radio" name="conf-delivery-fee-model" value="disabled" class="mt-1 text-rose-600 focus:ring-rose-500 cursor-pointer">
-                                                <div class="space-y-1">
-                                                    <div class="flex items-center gap-1.5">
-                                                        <span class="font-bold text-xs text-gray-900">Sin Servicio a Domicilio (Solo Recoger / Local)</span>
+                                            <label class="cursor-pointer bg-white p-3 rounded-xl border border-gray-200/80 hover:border-rose-400 shadow-2xs transition-all flex items-start gap-2.5 has-[:checked]:border-rose-500 has-[:checked]:bg-rose-50/40 has-[:checked]:ring-2 has-[:checked]:ring-rose-400/30">
+                                                <input type="radio" name="conf-delivery-fee-model" value="disabled" class="mt-0.5 text-rose-600 focus:ring-rose-500 cursor-pointer shrink-0">
+                                                <div class="space-y-0.5 min-w-0">
+                                                    <div class="flex items-center gap-1.5 flex-wrap">
+                                                        <span class="font-bold text-xs text-gray-900">Sin Domicilios</span>
                                                         <span class="text-[9px] bg-rose-100 text-rose-700 font-bold px-1.5 py-0.5 rounded-full border border-rose-200">Bloqueado</span>
                                                     </div>
-                                                    <p class="text-[10px] text-gray-500 leading-relaxed">
-                                                        Deshabilita pedidos a domicilio en carta web, caja e IA. Útil sin domiciliarios o alta saturación.
+                                                    <p class="text-[10px] text-gray-500 leading-snug">
+                                                        Solo permite pedidos Para Recoger o en Local.
                                                     </p>
                                                 </div>
                                             </label>
@@ -2651,6 +2651,9 @@
                 <p id="msg-send-wa" class="hidden text-center text-xs text-orange-500 mb-2 font-bold"><i
                         class="fas fa-exclamation-triangle mr-2 text-xl"></i> El pedido se enviará por whatsapp y
                     posteriormente a nuestro sistema</p>
+                <p id="checkout-privacy-notice" class="hidden text-center text-[10px] text-gray-400 mb-2 leading-snug">
+                    Al enviar tu pedido aceptas nuestra <a id="checkout-privacy-link" href="https://digidan.co/privacidad" target="_blank" rel="noopener noreferrer" class="underline hover:text-gray-600 transition-colors">Política de Privacidad</a>.
+                </p>
                 <button id="btn-send-wa"
                     class="hidden w-full btn-system-primary py-3 rounded-xl font-bold shadow-lg transition-transform active:scale-95 text-sm cursor-pointer"><i
                         class="fab fa-whatsapp mr-2 text-xl"></i>Enviar

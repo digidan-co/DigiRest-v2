@@ -42,6 +42,7 @@ const {
 
 const ALLOWED_PROVIDERS = new Set(['direct', 'tech_provider']);
 const ALLOWED_CONV_MODES = new Set(['bot', 'human', 'closed']);
+const CURRENT_DPA_VERSION = '2026.1';
 
 let lastWebhookDiagnostic = null;
 
@@ -135,6 +136,11 @@ function sanitizeConfigForClient(row, req, saasAiPolicy = null, isMaster = false
         connectionStatus: row.connection_status || 'disconnected',
         lastVerifiedAt: row.last_verified_at || null,
         updatedAt: row.updated_at || null,
+        dpaAccepted: Boolean(row.dpa_accepted),
+        dpaVersion: row.dpa_version || null,
+        dpaAcceptedAt: row.dpa_accepted_at || null,
+        dpaAcceptedBy: row.dpa_accepted_by || null,
+        currentDpaVersion: CURRENT_DPA_VERSION,
         features: getFeatures(),
     };
 }
@@ -327,6 +333,12 @@ module.exports = function (io) {
             const humanHandoffMinutes = Math.max(5, Math.min(1440, parseInt(body.humanHandoffMinutes, 10) || current.human_handoff_minutes || 45));
 
             const aiEnabled = body.aiEnabled !== undefined ? (body.aiEnabled ? 1 : 0) : current.ai_enabled;
+            if (aiEnabled && !current.dpa_accepted && !isMaster) {
+                return res.status(403).json({
+                    error: 'Debes aceptar primero el Acuerdo de Tratamiento de Datos (DPA) antes de activar el Asistente IA.',
+                    code: 'DPA_REQUIRED',
+                });
+            }
             const activeHoursOnly = body.activeHoursOnly !== undefined ? (body.activeHoursOnly ? 1 : 0) : current.active_hours_only;
             const aiAllowOrderCreation = body.aiAllowOrderCreation !== undefined
                 ? (body.aiAllowOrderCreation ? 1 : 0)
@@ -403,6 +415,49 @@ module.exports = function (io) {
             });
         } catch (err) {
             return res.status(400).json({ error: err.message || 'Error guardando configuración CRM & IA' });
+        }
+    });
+
+    router.post('/dpa/accept', verifyToken, requireRole(['admin']), checkFeature('aiCrm'), async (req, res) => {
+        try {
+            if (req.body?.accepted !== true) {
+                return res.status(400).json({ error: 'Debes confirmar expresamente la aceptación del acuerdo.' });
+            }
+
+            await ensureConfigRow();
+            const isMaster = isSupportMasterUser(req.user);
+            const acceptedBy = String(req.user?.name || req.user?.username || req.user?.id || 'Administrador').trim().slice(0, 120);
+            const acceptedIp = String(req.ip || '').trim().slice(0, 80);
+
+            await runAsync(
+                `UPDATE crm_whatsapp_config SET
+                    dpa_accepted = 1,
+                    dpa_version = ?,
+                    dpa_accepted_at = CURRENT_TIMESTAMP,
+                    dpa_accepted_by = ?,
+                    dpa_accepted_ip = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                 WHERE id = 'default'`,
+                [CURRENT_DPA_VERSION, acceptedBy, acceptedIp]
+            );
+
+            logAudit('CRM_DPA_ACCEPTED', req.user?.id || 'admin', req.ip, {
+                version: CURRENT_DPA_VERSION,
+                acceptedBy,
+                userName: req.user?.name,
+            });
+
+            const updated = await ensureConfigRow();
+            let saasAiPolicy = null;
+            try { saasAiPolicy = await getAiPolicy(); } catch (_) {}
+
+            return res.json({
+                success: true,
+                message: 'Acuerdo de Tratamiento de Datos aceptado correctamente.',
+                data: sanitizeConfigForClient(updated, req, saasAiPolicy, isMaster),
+            });
+        } catch (err) {
+            return res.status(500).json({ error: 'No se pudo registrar la aceptación del acuerdo.' });
         }
     });
 
@@ -1494,6 +1549,12 @@ module.exports = function (io) {
             }
 
             const current = await ensureConfigRow();
+            if (!current.dpa_accepted && !isSupportMasterUser(req.user)) {
+                return res.status(403).json({
+                    error: 'Debes aceptar primero el Acuerdo de Tratamiento de Datos (DPA) y Términos del Servicio antes de vincular WhatsApp.',
+                    code: 'DPA_REQUIRED',
+                });
+            }
             const saasCfg = getSaasConfig();
             let result = null;
 

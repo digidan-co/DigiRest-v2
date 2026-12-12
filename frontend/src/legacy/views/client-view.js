@@ -2578,6 +2578,7 @@ export function resetOrderForm() {
     $('cart-coupon-container')?.classList.add('hidden');
     $('btn-go-checkout')?.classList.remove('hidden');
     $('msg-send-wa')?.classList.add('hidden');
+    $('checkout-privacy-notice')?.classList.add('hidden');
     $('btn-send-wa')?.classList.add('hidden');
 
     removeCartCoupon(true);

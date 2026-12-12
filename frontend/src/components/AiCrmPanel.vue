@@ -37,6 +37,10 @@ const embeddedInfo = ref(null);
 const isConnectingEmbedded = ref(false);
 const embeddedError = ref('');
 const coexistenceMode = ref(false);
+const showDpaModal = ref(false);
+const dpaModalCheckbox = ref(false);
+const isAcceptingDpa = ref(false);
+const pendingAfterDpaAction = ref(null);
 
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const DEFAULT_RESTAURANT_INSTRUCTIONS = [
@@ -109,6 +113,11 @@ const form = reactive({
     connectionStatus: 'disconnected',
     lastVerifiedAt: null,
     updatedAt: null,
+    dpaAccepted: false,
+    dpaVersion: null,
+    dpaAcceptedAt: null,
+    dpaAcceptedBy: null,
+    currentDpaVersion: '2026.1',
     saasAiPolicy: { managed: false },
 });
 
@@ -305,6 +314,11 @@ function applyConfigData(data) {
     form.connectionStatus = data.connectionStatus || 'disconnected';
     form.lastVerifiedAt = data.lastVerifiedAt || null;
     form.updatedAt = data.updatedAt || null;
+    form.dpaAccepted = Boolean(data.dpaAccepted);
+    form.dpaVersion = data.dpaVersion || null;
+    form.dpaAcceptedAt = data.dpaAcceptedAt || null;
+    form.dpaAcceptedBy = data.dpaAcceptedBy || null;
+    form.currentDpaVersion = data.currentDpaVersion || '2026.1';
     if (data.webhookDiagnostic !== undefined) {
         webhookDiagnostic.value = data.webhookDiagnostic;
     }
@@ -391,8 +405,45 @@ async function deleteReview(review) {
     }
 }
 
+async function openDpaModal(afterAcceptAction = null) {
+    pendingAfterDpaAction.value = afterAcceptAction;
+    dpaModalCheckbox.value = Boolean(form.dpaAccepted);
+    showDpaModal.value = true;
+}
+
+async function confirmAcceptDpa() {
+    if (!dpaModalCheckbox.value || isAcceptingDpa.value) return;
+    isAcceptingDpa.value = true;
+    try {
+        const res = await ApiClient.post('/ai-crm/dpa/accept', { accepted: true });
+        if (res?.data) {
+            applyConfigData(res.data);
+        } else {
+            form.dpaAccepted = true;
+        }
+        showDpaModal.value = false;
+        const nextAction = pendingAfterDpaAction.value;
+        pendingAfterDpaAction.value = null;
+        toast('Acuerdo de Tratamiento de Datos aceptado.', 'success');
+        if (nextAction === 'embedded') {
+            await launchEmbeddedSignup();
+        } else if (nextAction === 'save') {
+            await saveConfig();
+        }
+    } catch (err) {
+        toast(extractErrorMessage(err, 'No se pudo registrar la aceptación del acuerdo.'), 'error');
+    } finally {
+        isAcceptingDpa.value = false;
+    }
+}
+
 async function saveConfig() {
     if (!isEnabledAndAdmin.value || isSaving.value) return;
+    if (form.aiEnabled && !form.dpaAccepted && !isMasterAdmin.value) {
+        openDpaModal('save');
+        toast('Acepta primero el Acuerdo de Tratamiento de Datos para activar el Asistente IA.', 'info');
+        return;
+    }
     isSaving.value = true;
     try {
         const payload = {
@@ -636,6 +687,10 @@ function ensureMetaSdkLoaded(appId, version = 'v21.0') {
 
 async function launchEmbeddedSignup() {
     if (!isEnabledAndAdmin.value || isConnectingEmbedded.value) return;
+    if (!form.dpaAccepted && !isMasterAdmin.value) {
+        openDpaModal('embedded');
+        return;
+    }
     embeddedError.value = '';
     const appId = String(embeddedInfo.value?.metaAppId || form.metaAppId || '').trim();
     const configId = String(embeddedInfo.value?.embeddedConfigId || form.embeddedConfigId || '').trim();
@@ -1127,6 +1182,49 @@ onUnmounted(() => {
                             </span>
                         </div>
                     </label>
+
+                    <!-- Acuerdo de Tratamiento de Datos (DPA) y Términos SaaS -->
+                    <div
+                        v-if="form.dpaAccepted"
+                        class="px-3.5 py-2 rounded-xl bg-emerald-50/70 border border-emerald-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-800"
+                    >
+                        <div class="flex items-center gap-2 min-w-0">
+                            <i class="fas fa-file-signature text-emerald-600 shrink-0"></i>
+                            <span class="truncate">
+                                <strong>Acuerdo de Datos (v{{ form.dpaVersion || form.currentDpaVersion }})</strong> aceptado
+                                <template v-if="form.dpaAcceptedBy"> por {{ form.dpaAcceptedBy }}</template>
+                                <template v-if="form.dpaAcceptedAt"> · {{ formatDateTime(form.dpaAcceptedAt) }}</template>
+                            </span>
+                        </div>
+                        <button
+                            type="button"
+                            @click="openDpaModal(null)"
+                            class="text-[11px] font-bold underline text-emerald-700 hover:text-emerald-900 cursor-pointer shrink-0"
+                        >
+                            Ver acuerdo
+                        </button>
+                    </div>
+                    <div
+                        v-else
+                        class="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900"
+                    >
+                        <div class="space-y-0.5">
+                            <p class="font-bold flex items-center gap-1.5">
+                                <i class="fas fa-shield-alt text-amber-600"></i>
+                                Aceptación única requerida antes de vincular WhatsApp o activar la IA
+                            </p>
+                            <p class="text-[11px] text-amber-800/90 leading-snug">
+                                Define responsabilidades sobre tratamiento de datos de tus clientes, uso responsable de IA y políticas antispam de Meta.
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            @click="openDpaModal(null)"
+                            class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer shrink-0 shadow-2xs"
+                        >
+                            Leer y Aceptar Acuerdo
+                        </button>
+                    </div>
 
                     <div class="flex flex-wrap items-center gap-3">
                         <button
@@ -2212,6 +2310,90 @@ onUnmounted(() => {
                             </button>
                         </div>
                     </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Modal de Acuerdo de Tratamiento de Datos (DPA) y Términos SaaS (Restaurante) -->
+        <div
+            v-if="showDpaModal"
+            class="fixed inset-0 bg-black/60 z-[120] flex items-center justify-center p-4 backdrop-blur-xs"
+            @click.self="showDpaModal = false"
+        >
+            <div class="bg-white rounded-2xl border border-gray-200 shadow-2xl w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden">
+                <div class="px-5 py-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/70">
+                    <div class="flex items-center gap-2.5">
+                        <span class="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                            <i class="fas fa-file-signature text-sm"></i>
+                        </span>
+                        <div>
+                            <h3 class="text-sm font-black text-gray-900">Acuerdo de Tratamiento de Datos y Uso de IA</h3>
+                            <p class="text-[11px] text-gray-500">Versión {{ form.dpaVersion || form.currentDpaVersion }} · Aceptación única por establecimiento</p>
+                        </div>
+                    </div>
+                    <button
+                        type="button"
+                        @click="showDpaModal = false"
+                        class="w-7 h-7 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 flex items-center justify-center cursor-pointer"
+                    >
+                        <i class="fas fa-times text-xs"></i>
+                    </button>
+                </div>
+
+                <div class="p-5 overflow-y-auto space-y-3 text-xs text-gray-700 leading-relaxed">
+                    <p>
+                        Para vincular tu canal oficial de <strong>WhatsApp Business</strong> y utilizar el <strong>Asistente Virtual con IA</strong> de <strong>DigiRest / Digidan.co</strong>, el establecimiento declara y acepta las siguientes condiciones operativas:
+                    </p>
+                    <ul class="space-y-2 list-disc pl-4">
+                        <li>
+                            <strong>Roles legales (Ley 1581 de 2012 y normativa vigente):</strong> El Establecimiento actúa como <em>Responsable</em> de los datos personales de sus clientes y pedidos. <strong>Digidan.co</strong> actúa como <em>Encargado tecnológico</em> procesando los datos únicamente para prestar el servicio contratado.
+                        </li>
+                        <li>
+                            <strong>Autorización de clientes finales:</strong> El Establecimiento garantiza contar con autorización o relación comercial válida para atender y notificar pedidos o reservas a sus clientes vía carta web y WhatsApp, respetando inmediatamente las solicitudes de baja (<code>STOP</code> / <code>BAJA</code>).
+                        </li>
+                        <li>
+                            <strong>Infraestructura y subencargados de IA:</strong> El Establecimiento autoriza el alojamiento en infraestructura cloud administrada por Digidan.co y el uso de API empresarial de Inteligencia Artificial exclusivamente para responder y gestionar pedidos de su propio negocio, sin mezclar ni comercializar datos con terceros.
+                        </li>
+                        <li>
+                            <strong>Límites de la IA y políticas de Meta:</strong> El Asistente IA es una herramienta de apoyo; el Establecimiento debe verificar sus precios, carta, cuentas bancarias e instrucciones configuradas, y cumplir las políticas antispam de WhatsApp/Meta.
+                        </li>
+                        <li>
+                            <strong>Protección de datos financieros:</strong> Queda prohibido solicitar por WhatsApp claves bancarias, códigos CVV o datos completos de tarjetas; únicamente se admiten comprobantes de transferencia. Consulta los detalles completos en
+                            <a href="https://digidan.co/privacidad" target="_blank" rel="noopener noreferrer" class="text-emerald-700 font-semibold underline">digidan.co/privacidad</a>.
+                        </li>
+                    </ul>
+
+                    <div v-if="form.dpaAccepted" class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800 font-medium">
+                        <i class="fas fa-check-circle mr-1.5 text-emerald-600"></i>
+                        Este acuerdo ya fue aceptado el {{ formatDateTime(form.dpaAcceptedAt) }}<template v-if="form.dpaAcceptedBy"> por {{ form.dpaAcceptedBy }}</template>.
+                    </div>
+
+                    <label v-else class="flex items-start gap-2.5 p-3 rounded-xl bg-gray-50 border border-gray-200 cursor-pointer hover:border-emerald-300 transition-colors">
+                        <input v-model="dpaModalCheckbox" type="checkbox" class="mt-0.5 h-4 w-4 accent-emerald-600 rounded cursor-pointer shrink-0" />
+                        <span class="text-[11.5px] font-semibold text-gray-800">
+                            He leído y acepto el Acuerdo de Tratamiento de Datos y Términos de Uso de IA en representación del establecimiento.
+                        </span>
+                    </label>
+                </div>
+
+                <div class="px-5 py-3.5 border-t border-gray-100 bg-gray-50/70 flex items-center justify-end gap-2">
+                    <button
+                        type="button"
+                        @click="showDpaModal = false"
+                        class="px-3.5 py-2 rounded-xl border border-gray-200 bg-white hover:bg-gray-100 text-gray-700 text-xs font-bold cursor-pointer"
+                    >
+                        {{ form.dpaAccepted ? 'Cerrar' : 'Cancelar' }}
+                    </button>
+                    <button
+                        v-if="!form.dpaAccepted"
+                        type="button"
+                        @click="confirmAcceptDpa"
+                        :disabled="!dpaModalCheckbox || isAcceptingDpa"
+                        class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                    >
+                        <i :class="['fas', isAcceptingDpa ? 'fa-spinner fa-spin' : 'fa-check']"></i>
+                        {{ isAcceptingDpa ? 'Registrando...' : 'Aceptar Acuerdo y Continuar' }}
+                    </button>
                 </div>
             </div>
         </div>

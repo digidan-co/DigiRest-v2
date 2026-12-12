@@ -691,6 +691,11 @@ function initSchema() {
             db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN review_followup_enabled INTEGER DEFAULT 1", (err) => { });
             db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN review_followup_minutes INTEGER DEFAULT 30", (err) => { });
             db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN review_followup_auto_publish INTEGER DEFAULT 1", (err) => { });
+            db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN dpa_accepted INTEGER DEFAULT 0", (err) => { });
+            db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN dpa_version TEXT", (err) => { });
+            db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN dpa_accepted_at DATETIME", (err) => { });
+            db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN dpa_accepted_by TEXT", (err) => { });
+            db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN dpa_accepted_ip TEXT", (err) => { });
             db.run("ALTER TABLE orders ADD COLUMN completed_at DATETIME", (err) => { });
             db.run("ALTER TABLE orders ADD COLUMN review_followup_sent_at DATETIME", (err) => { });
             db.run("ALTER TABLE orders ADD COLUMN status_updated_at DATETIME", (err) => { });
