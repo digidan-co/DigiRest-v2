@@ -2575,6 +2575,7 @@ export function resetOrderForm() {
     // Restore cart modal to Step 1
     $('cart-items-list')?.classList.remove('hidden');
     $('checkout-section')?.classList.add('hidden');
+    $('cart-coupon-container')?.classList.add('hidden');
     $('btn-go-checkout')?.classList.remove('hidden');
     $('msg-send-wa')?.classList.add('hidden');
     $('btn-send-wa')?.classList.add('hidden');

@@ -5,52 +5,33 @@ import { formatMoney } from '@/legacy/utils/helpers.js';
 import { getDeliveryZones, toggleDeliveryZone, deleteDeliveryZone, listenToDeliveryZones, importDeliveryZonesCSV, exportDeliveryZonesCSV } from '@/legacy/services/delivery-service.js';
 import { openDeliveryZoneModal, populateClientDeliveryZones } from '@/legacy/features/delivery-zones-manager.js';
 import { toast, showConfirmModal } from '@/legacy/components/ui.js';
-import { ApiClient } from '@/legacy/services/api-client.js';
 
 const currentDeliveryModel = computed(() => state.restaurantData?.deliveryFeeModel || 'driver');
 
 const DELIVERY_MODEL_META = {
     driver: {
         badge: 'Tercerizado / Repartidores',
-        badgeClass: 'bg-orange-100 text-orange-800 border border-orange-300',
-        desc: 'El cobro del domicilio pertenece al repartidor independiente. En el cierre de caja se liquida registrando un egreso formal para que la caja física cuadre exacta.',
-        toastMsg: 'Modelo configurado: Domiciliarios Tercerizados'
+        badgeClass: 'bg-orange-50 text-orange-700 border border-orange-200/80',
+        shortDesc: 'Se liquida como egreso de caja para repartidores',
     },
     restaurant: {
         badge: 'Propio / Nómina',
-        badgeClass: 'bg-blue-100 text-blue-800 border border-blue-300',
-        desc: 'El cobro del domicilio ingresa como venta y beneficio operativo directo del restaurante para cubrir costos fijos o nómina.',
-        toastMsg: 'Modelo configurado: Domiciliarios Propios'
+        badgeClass: 'bg-blue-50 text-blue-700 border border-blue-200/80',
+        shortDesc: 'Ingresa como venta operativa del restaurante',
     },
     included: {
         badge: 'Incluido en Platos ($0)',
-        badgeClass: 'bg-emerald-100 text-emerald-800 border border-emerald-300',
-        desc: 'El domicilio ya está incluido en el precio de los platos. Se ocultará la selección de zonas y el valor de envío en pedidos web, caja e IA.',
-        toastMsg: 'Modelo configurado: Domicilio Incluido (Sin Zonas ni Recargo)'
+        badgeClass: 'bg-emerald-50 text-emerald-700 border border-emerald-200/80',
+        shortDesc: 'Zonas y tarifa adicional ocultas en pedidos e IA',
     },
     disabled: {
-        badge: 'Sin Servicio a Domicilio',
-        badgeClass: 'bg-rose-100 text-rose-800 border border-rose-300',
-        desc: 'Los pedidos a domicilio están bloqueados en toda la plataforma. Los clientes y la IA solo podrán pedir Para Recoger o Local.',
-        toastMsg: 'Modelo configurado: Sin Domicilios (Solo Recoger / Local)'
+        badge: 'Sin Domicilios',
+        badgeClass: 'bg-rose-50 text-rose-700 border border-rose-200/80',
+        shortDesc: 'Solo disponible modalidad Para Recoger o Local',
     }
 };
 
 const currentModelMeta = computed(() => DELIVERY_MODEL_META[currentDeliveryModel.value] || DELIVERY_MODEL_META.driver);
-
-async function setDeliveryModel(model) {
-    if (currentDeliveryModel.value === model) return;
-    try {
-        const newData = { ...state.restaurantData, deliveryFeeModel: model };
-        await ApiClient.post('/config', { key: 'dataRestaurant', value: newData });
-        state.restaurantData.deliveryFeeModel = model;
-        if (typeof window.applyDeliveryModelUI === 'function') window.applyDeliveryModelUI();
-        toast(DELIVERY_MODEL_META[model]?.toastMsg || 'Modelo actualizado', 'success');
-    } catch (err) {
-        console.error(err);
-        toast('Error guardando configuración', 'error');
-    }
-}
 
 const searchTerm = ref('');
 const openMenuId = ref(null);
@@ -159,72 +140,39 @@ onUnmounted(() => {
 </script>
 
 <template>
-    <!-- Banner de Modelo de Recaudo de Domicilios -->
-    <div class="bg-gradient-to-r from-orange-50 to-amber-50/50 p-4 rounded-2xl border border-orange-200/80 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
-        <div class="flex items-start gap-3">
-            <span class="w-8 h-8 rounded-xl bg-orange-500 text-white flex items-center justify-center shrink-0 shadow-sm mt-0.5">
-                <i class="fas fa-hand-holding-usd text-xs"></i>
+    <!-- Indicador sutil de Modelo Activo (configurable desde Configuración) -->
+    <div class="bg-gray-50/70 px-3.5 py-2 rounded-xl border border-gray-200/70 flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div class="flex items-center gap-2 min-w-0 text-[11px] text-gray-600">
+            <i class="fas fa-info-circle text-gray-400 text-xs shrink-0"></i>
+            <span class="font-semibold text-gray-700 shrink-0">Modelo de domicilio:</span>
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0" :class="currentModelMeta.badgeClass">
+                {{ currentModelMeta.badge }}
             </span>
-            <div>
-                <div class="flex items-center gap-2 flex-wrap">
-                    <h4 class="font-extrabold text-xs text-gray-900">Modelo Contable de Recaudo por Domicilio</h4>
-                    <span class="text-[10px] font-bold px-2 py-0.5 rounded-full" :class="currentModelMeta.badgeClass">
-                        {{ currentModelMeta.badge }}
-                    </span>
-                </div>
-                <p class="text-[11px] text-gray-600 mt-0.5 leading-relaxed">
-                    {{ currentModelMeta.desc }}
-                </p>
-            </div>
+            <span class="text-gray-500 truncate hidden md:inline">· {{ currentModelMeta.shortDesc }}</span>
         </div>
-        <div class="flex flex-wrap items-center gap-1 bg-white p-1 rounded-xl border border-orange-200 shadow-2xs shrink-0 self-end sm:self-center">
-            <button type="button" @click="setDeliveryModel('driver')"
-                class="px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer"
-                :class="currentDeliveryModel === 'driver' ? 'bg-orange-500 text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'">
-                Tercerizado
-            </button>
-            <button type="button" @click="setDeliveryModel('restaurant')"
-                class="px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer"
-                :class="currentDeliveryModel === 'restaurant' ? 'bg-blue-600 text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'">
-                Propio
-            </button>
-            <button type="button" @click="setDeliveryModel('included')"
-                class="px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer"
-                :class="currentDeliveryModel === 'included' ? 'bg-emerald-600 text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'">
-                Incluido ($0)
-            </button>
-            <button type="button" @click="setDeliveryModel('disabled')"
-                class="px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer"
-                :class="currentDeliveryModel === 'disabled' ? 'bg-rose-600 text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'">
-                Sin Domicilios
-            </button>
-        </div>
+        <span class="text-[10px] text-gray-400 font-medium shrink-0">
+            Configurable en Configuración
+        </span>
     </div>
 
     <!-- Aviso cuando las zonas están omitidas o bloqueadas -->
     <div v-if="currentDeliveryModel === 'included' || currentDeliveryModel === 'disabled'"
-        class="p-6 bg-white rounded-2xl border shadow-xs flex flex-col sm:flex-row items-center justify-between gap-4"
-        :class="currentDeliveryModel === 'disabled' ? 'border-rose-200 bg-rose-50/40' : 'border-emerald-200 bg-emerald-50/40'">
-        <div class="flex items-center gap-3.5">
-            <div class="w-11 h-11 rounded-2xl flex items-center justify-center text-lg shrink-0"
-                :class="currentDeliveryModel === 'disabled' ? 'bg-rose-100 text-rose-600' : 'bg-emerald-100 text-emerald-600'">
-                <i class="fas" :class="currentDeliveryModel === 'disabled' ? 'fa-ban' : 'fa-check-circle'"></i>
-            </div>
-            <div>
-                <h4 class="text-sm font-black text-gray-900">
-                    {{ currentDeliveryModel === 'disabled' ? 'Servicio a domicilio deshabilitado' : 'Zonas y cobro de domicilio ocultos' }}
-                </h4>
-                <p class="text-xs text-gray-600 mt-0.5 leading-relaxed">
-                    {{ currentDeliveryModel === 'disabled'
-                        ? 'Tus clientes y el asistente IA solo verán pedidos Para Recoger o Local. Tus zonas guardadas se conservan intactas por si luego reactivas domicilios.'
-                        : 'Al tener el domicilio incluido en el precio de los platos, no se solicita zona ni se suma costo de envío en formularios, caja ni IA. Tus zonas guardadas permanecen respaldadas.' }}
-                </p>
-            </div>
+        class="p-5 bg-white rounded-2xl border shadow-2xs flex items-center gap-3.5"
+        :class="currentDeliveryModel === 'disabled' ? 'border-rose-200/80 bg-rose-50/30' : 'border-emerald-200/80 bg-emerald-50/30'">
+        <div class="w-10 h-10 rounded-xl flex items-center justify-center text-base shrink-0"
+            :class="currentDeliveryModel === 'disabled' ? 'bg-rose-100 text-rose-600' : 'bg-emerald-100 text-emerald-600'">
+            <i class="fas" :class="currentDeliveryModel === 'disabled' ? 'fa-ban' : 'fa-check-circle'"></i>
         </div>
-        <button type="button" @click="setDeliveryModel('driver')"
-            class="px-3.5 py-2 rounded-xl text-xs font-bold bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 cursor-pointer shrink-0 shadow-2xs">
-            Volver a Tarifas por Zona
-        </button>
+        <div>
+            <h4 class="text-xs font-bold text-gray-900">
+                {{ currentDeliveryModel === 'disabled' ? 'Servicio a domicilio deshabilitado' : 'Zonas y cobro de domicilio ocultos' }}
+            </h4>
+            <p class="text-[11px] text-gray-600 mt-0.5 leading-relaxed">
+                {{ currentDeliveryModel === 'disabled'
+                    ? 'Tus clientes y el asistente IA solo verán pedidos Para Recoger o Local. Tus zonas guardadas se conservan intactas y puedes reactivarlas en Configuración.'
+                    : 'Al tener el domicilio incluido en el precio de los platos, no se solicita zona ni se suma costo de envío. Puedes volver a tarifas por zona desde Configuración.' }}
+            </p>
+        </div>
     </div>
 
     <!-- Header / Barra de controles -->

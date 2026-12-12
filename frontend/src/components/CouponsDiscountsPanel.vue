@@ -168,22 +168,20 @@ async function handleToggleCoupon(c) {
     }
 }
 
-async function handleDeleteCoupon(c) {
-    const ok = await showConfirmModal({
-        title: '¿Eliminar Cupón?',
-        message: `¿Estás seguro de eliminar permanentemente el cupón "${c.code}"?`,
-        confirmText: 'Sí, eliminar',
-        cancelText: 'Cancelar',
-        type: 'danger'
-    });
-    if (!ok) return;
-    try {
-        await deleteCoupon(c.id);
-        toast(`Cupón ${c.code} eliminado`, 'success');
-        await loadCoupons();
-    } catch (e) {
-        toast('Error eliminando cupón', 'error');
-    }
+function handleDeleteCoupon(c) {
+    showConfirmModal(
+        '¿Eliminar Cupón?',
+        `¿Estás seguro de eliminar permanentemente el cupón "${c.code}"?`,
+        async () => {
+            try {
+                await deleteCoupon(c.id);
+                toast(`Cupón ${c.code} eliminado`, 'success');
+                await loadCoupons();
+            } catch (e) {
+                toast('Error eliminando cupón', 'error');
+            }
+        }
+    );
 }
 
 // ==========================================
@@ -351,26 +349,24 @@ async function handleToggleCampaign(c) {
     }
 }
 
-async function handleDeleteCampaign(c) {
-    const ok = await showConfirmModal({
-        title: '¿Eliminar Campaña?',
-        message: `¿Estás seguro de eliminar permanentemente la campaña "${c.name}"?`,
-        confirmText: 'Sí, eliminar',
-        cancelText: 'Cancelar',
-        type: 'danger'
-    });
-    if (!ok) return;
-    try {
-        await deleteDiscountCampaign(c.id);
-        toast(`Campaña ${c.name} eliminada`, 'success');
-        await loadCampaigns();
-        try {
-            const activeRes = await getActiveDiscounts();
-            state.activeCampaigns = activeRes.activeCampaigns || [];
-        } catch (_) {}
-    } catch (e) {
-        toast('Error eliminando campaña', 'error');
-    }
+function handleDeleteCampaign(c) {
+    showConfirmModal(
+        '¿Eliminar Campaña?',
+        `¿Estás seguro de eliminar permanentemente la campaña "${c.name}"?`,
+        async () => {
+            try {
+                await deleteDiscountCampaign(c.id);
+                toast(`Campaña ${c.name} eliminada`, 'success');
+                await loadCampaigns();
+                try {
+                    const activeRes = await getActiveDiscounts();
+                    state.activeCampaigns = activeRes.activeCampaigns || [];
+                } catch (_) {}
+            } catch (e) {
+                toast('Error eliminando campaña', 'error');
+            }
+        }
+    );
 }
 
 function handleEscapeKey(e) {

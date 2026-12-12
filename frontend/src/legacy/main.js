@@ -2245,6 +2245,7 @@ $('btn-open-cart').addEventListener('click', () => {
     // Step 1: show dish list + "Continuar"; hide checkout form
     $('cart-items-list').classList.remove('hidden');
     $('checkout-section').classList.add('hidden');
+    $('cart-coupon-container')?.classList.add('hidden');
     $('btn-go-checkout').classList.remove('hidden');
     $('msg-send-wa').classList.add('hidden');
     $('btn-send-wa').classList.add('hidden');
@@ -2269,6 +2270,7 @@ $('btn-remove-coupon')?.addEventListener('click', () => removeCartCoupon(false))
 $('btn-go-checkout').addEventListener('click', () => {
     $('cart-items-list').classList.add('hidden');
     $('checkout-section').classList.remove('hidden');
+    $('cart-coupon-container')?.classList.remove('hidden');
     $('btn-go-checkout').classList.add('hidden');
     $('msg-send-wa').classList.remove('hidden');
     $('btn-send-wa').classList.remove('hidden');
@@ -2280,6 +2282,7 @@ $('btn-go-checkout').addEventListener('click', () => {
 $('btn-back-to-cart').addEventListener('click', () => {
     $('cart-items-list').classList.remove('hidden');
     $('checkout-section').classList.add('hidden');
+    $('cart-coupon-container')?.classList.add('hidden');
     $('btn-go-checkout').classList.remove('hidden');
     $('msg-send-wa').classList.add('hidden');
     $('btn-send-wa').classList.add('hidden');
