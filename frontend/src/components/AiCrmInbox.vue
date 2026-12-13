@@ -986,7 +986,7 @@ onUnmounted(() => {
                     </div>
 
                     <!-- Messages Thread -->
-                    <div ref="threadEl" class="flex-1 overflow-y-auto px-3 py-2.5 space-y-2 bg-slate-50">
+                    <div ref="threadEl" class="flex-1 overflow-y-auto px-3 pb-2.5 pt-3.5 space-y-2.5 bg-slate-50">
                         <div v-if="isLoadingThread" class="text-center py-6 text-xs text-gray-400">
                             <i class="fas fa-spinner fa-spin mr-1"></i>Cargando mensajes...
                         </div>
@@ -998,6 +998,7 @@ onUnmounted(() => {
                             :class="[
                                 'flex items-start gap-2',
                                 msg.direction === 'inbound' ? 'justify-start' : 'justify-end',
+                                msg.direction === 'outbound' && msg.sender_type === 'bot' && uiStore.hasFeature('aiCrmBot') ? 'mt-1.5' : '',
                                 selectionMode ? 'cursor-pointer rounded-xl px-1 py-0.5 hover:bg-red-50/50 transition-colors' : ''
                             ]"
                         >
@@ -1010,7 +1011,7 @@ onUnmounted(() => {
                             />
                             <div
                                 :class="[
-                                    'max-w-[78%] sm:max-w-[66%] rounded-xl px-2.5 py-1.5 text-[12px] shadow-xs transition-all',
+                                    'relative max-w-[78%] sm:max-w-[66%] rounded-xl px-2.5 py-1.5 text-[12px] shadow-xs transition-all',
                                     msg.direction === 'inbound'
                                         ? 'bg-white text-gray-800 border border-gray-200 rounded-tl-xs'
                                         : msg.sender_type === 'bot'
@@ -1019,7 +1020,19 @@ onUnmounted(() => {
                                     selectionMode && selectedMessageIds.includes(msg.id) ? 'ring-2 ring-red-500 ring-offset-1' : ''
                                 ]"
                             >
-                                <div v-if="msg.direction === 'outbound'" class="flex items-center justify-between gap-2 mb-0.5 opacity-80 text-[9.5px] font-bold">
+                                <!-- Insignia flotante semitransparente en el borde para respuestas de IA -->
+                                <span
+                                    v-if="msg.direction === 'outbound' && msg.sender_type === 'bot' && uiStore.hasFeature('aiCrmBot')"
+                                    title="Respuesta generada por Asistente IA"
+                                    class="absolute -top-2.5 -left-2 z-10 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-950/55 backdrop-blur-xs border border-white/25 text-white/95 text-[8.5px] font-extrabold tracking-wider shadow-xs pointer-events-none select-none"
+                                >
+                                    <svg class="w-2.5 h-2.5 text-emerald-200 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                        <path d="M12 2l2.1 6.3L20.4 10l-6.3 1.7L12 18l-2.1-6.3L3.6 10l6.3-1.7L12 2zm7 13l1.1 3.1L23 19.2l-2.9 1.1L19 23.4l-1.1-3.1L15 19.2l2.9-1.1L19 15z" />
+                                    </svg>
+                                    <span>IA</span>
+                                </span>
+
+                                <div v-if="msg.direction === 'outbound' && (msg.sender_type !== 'bot' || msg.message_type === 'template' || !uiStore.hasFeature('aiCrmBot'))" class="flex items-center justify-between gap-2 mb-0.5 opacity-80 text-[9.5px] font-bold">
                                     <span>
                                         <i :class="['fas mr-1', msg.sender_type === 'bot' ? 'fa-robot' : 'fa-user-tie']"></i>
                                         {{ msg.sender_type === 'bot' ? 'Asistente IA' : 'Asesor Humano' }}
