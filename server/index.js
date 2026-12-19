@@ -782,14 +782,48 @@ function archivePreviousDayNotes() {
                     db.run('PRAGMA wal_checkpoint(PASSIVE)', (cpErr) => {
                         if (cpErr) console.warn('Nightly WAL checkpoint notice:', cpErr.message);
                     });
+                    cleanupOldWhatsAppAudios();
                 }
             );
         }
     );
 }
 
-// Start the nightly scheduler
+// Auto-limpieza nocturna de notas de voz de WhatsApp (wa_audio_*) mayores a AUDIO_RETENTION_DAYS (default: 60 días)
+function cleanupOldWhatsAppAudios() {
+    const retentionDays = Math.max(7, Number(process.env.AUDIO_RETENTION_DAYS) || 60);
+    const cutoffMs = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
+    const uploadsDir = path.join(__dirname, 'uploads');
+    if (!fs.existsSync(uploadsDir)) return;
+
+    let deletedCount = 0;
+    let freedBytes = 0;
+    try {
+        const files = fs.readdirSync(uploadsDir);
+        for (const file of files) {
+            if (!/^wa_audio_/i.test(file)) continue;
+            const fp = path.join(uploadsDir, file);
+            try {
+                const stat = fs.statSync(fp);
+                if (!stat.isFile() || stat.mtimeMs >= cutoffMs) continue;
+                fs.unlinkSync(fp);
+                deletedCount++;
+                freedBytes += stat.size;
+                const mediaUrl = `/uploads/${file}`;
+                db.run('UPDATE crm_messages SET media_url = NULL WHERE media_url = ?', [mediaUrl], () => {});
+            } catch (_) {}
+        }
+        if (deletedCount > 0) {
+            console.log(`🧹 [Audio Cleanup] Eliminados ${deletedCount} audio(s) de WhatsApp >${retentionDays} días (${(freedBytes / 1024).toFixed(1)} KB liberados).`);
+        }
+    } catch (err) {
+        console.warn('⚠️ [Audio Cleanup]:', err.message);
+    }
+}
+
+// Start the nightly scheduler (+ primera limpieza suave al iniciar)
 scheduleNightlyNotesArchive();
+setTimeout(() => cleanupOldWhatsAppAudios(), 15000).unref();
 
 // Public customer reviews endpoint (never exposes customer phone PII)
 // Mantener solo las últimas 10 reseñas de 4 y 5 estrellas en BD

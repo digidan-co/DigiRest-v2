@@ -900,17 +900,15 @@ onUnmounted(() => {
         <!-- Main Capsules + Sliding Chat Column -->
         <div
             :class="[
-                'bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden flex flex-col lg:flex-row transition-all duration-300',
-                popout ? 'h-[calc(100vh-7.5rem)] min-h-[440px]' : 'h-[540px] min-h-[440px]'
+                'crm-split-shell bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden transition-all duration-300',
+                popout ? 'is-popout' : ''
             ]"
         >
             <!-- Capsules Area (Full width when no chat open; 50% left split on desktop when a chat opens) -->
             <div
                 :class="[
-                    'flex flex-col h-full overflow-hidden transition-all duration-300',
-                    selectedConv
-                        ? 'hidden lg:flex lg:w-1/2 lg:border-r border-gray-100 shrink-0'
-                        : 'w-full'
+                    'crm-capsules-pane',
+                    selectedConv ? 'is-split' : ''
                 ]"
             >
                 <div class="p-2.5 border-b border-gray-100 flex items-center justify-between gap-2 bg-gray-50/40">
@@ -939,10 +937,8 @@ onUnmounted(() => {
                 <div v-else class="flex-1 overflow-y-auto p-2.5" @click.self="activeCapsuleId = null">
                     <div
                         :class="[
-                            'grid gap-2',
-                            selectedConv
-                                ? 'grid-cols-2 xl:grid-cols-3'
-                                : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6'
+                            'crm-capsules-grid',
+                            selectedConv ? 'is-split' : ''
                         ]"
                     >
                         <div
@@ -1011,7 +1007,7 @@ onUnmounted(() => {
                             <div
                                 v-if="activeCapsuleId === conv.id"
                                 @click.stop
-                                class="absolute inset-0 bg-gray-900/75 backdrop-blur-[1.5px] rounded-xl flex items-center justify-center gap-1.5 px-1.5 animate-fade-in"
+                                class="crm-capsule-overlay"
                             >
                                 <button
                                     type="button"
@@ -1064,123 +1060,130 @@ onUnmounted(() => {
             </div>
 
             <!-- Sliding Right Column: Active Thread (50% on desktop when a conversation is opened) -->
-            <div v-if="selectedConv" class="w-full lg:w-1/2 flex flex-col h-full overflow-hidden min-w-0 bg-white">
-                    <!-- Conversation Header -->
-                    <div class="px-3.5 py-2 border-b border-gray-100 bg-gray-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <div class="min-w-0">
-                            <div class="flex flex-wrap items-center gap-1.5">
+            <div v-if="selectedConv" class="crm-thread-pane bg-white">
+                    <!-- Conversation Header (Compact 2-row layout for 50% split) -->
+                    <div class="crm-thread-header border-b border-gray-100 bg-gray-50/80">
+                        <div class="crm-thread-header-row">
+                            <div class="crm-thread-identity">
                                 <button
                                     type="button"
                                     @click="closeConversationPanel"
-                                    class="w-7 h-7 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 text-gray-600 inline-flex items-center justify-center cursor-pointer shrink-0 lg:hidden"
+                                    class="crm-back-mobile w-6 h-6 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 text-gray-600 items-center justify-center cursor-pointer shrink-0"
                                     title="Volver a conversaciones"
                                 >
-                                    <i class="fas fa-arrow-left text-[11px]"></i>
+                                    <i class="fas fa-arrow-left text-[10px]"></i>
                                 </button>
-                                <h4 class="text-xs sm:text-sm font-bold text-gray-800 truncate">{{ selectedConv.customer_name || selectedConv.wa_phone }}</h4>
-                                <span class="text-[10.5px] font-mono text-gray-500">{{ selectedConv.wa_phone }}</span>
-                                <span :class="['px-2 py-0.5 rounded-full text-[9.5px] font-bold border inline-flex items-center gap-1', convBadge(selectedConv).classes]">
-                                    <i v-if="selectedConv.humanRequested || selectedConv.human_requested_at" class="fas fa-headset text-[9px]"></i>
+                                <h4 class="text-xs font-bold text-gray-800 truncate min-w-0">{{ selectedConv.customer_name || selectedConv.wa_phone }}</h4>
+                                <span :class="['px-1.5 py-0 rounded-full text-[9px] font-bold border inline-flex items-center gap-1 shrink-0 whitespace-nowrap', convBadge(selectedConv).classes]">
+                                    <i v-if="selectedConv.humanRequested || selectedConv.human_requested_at" class="fas fa-headset text-[8.5px]"></i>
                                     {{ convBadge(selectedConv).text }}
                                 </span>
                                 <span
                                     v-if="selectedConv.isSimulated || selectedConv.is_simulated"
-                                    class="px-2 py-0.5 rounded-full text-[9.5px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                    class="px-1.5 py-0 rounded-full text-[9px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0 whitespace-nowrap"
                                 >
-                                    Simulador Local
+                                    Sim
                                 </span>
                             </div>
-                            <div v-if="selectedCustomer || recentOrders.length > 0" class="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10.5px] text-gray-600">
-                                <span v-if="selectedCustomer">
-                                    <i class="fas fa-shopping-bag text-gray-400 mr-1"></i>
-                                    {{ selectedCustomer.total_orders || 0 }} pedidos ({{ formatCop(selectedCustomer.total_spent) }})
-                                </span>
-                                <span v-if="selectedCustomer?.address" class="truncate max-w-[200px]">· {{ selectedCustomer.address }}</span>
-                                <span v-if="recentOrders[0]" class="px-1.5 py-0 rounded bg-white border border-gray-200 font-semibold">
-                                    Último #{{ recentOrders[0].id }}: {{ recentOrders[0].status }}
-                                </span>
+
+                            <div class="crm-thread-actions">
+                                <button
+                                    v-if="selectedConv.optedOut || selectedConv.opted_out"
+                                    type="button"
+                                    @click="changeMode('bot', true)"
+                                    :disabled="isUpdatingMode"
+                                    class="px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                                    title="Quitar Opt-Out"
+                                >
+                                    <i class="fas fa-undo mr-1"></i>Reactivar
+                                </button>
+                                <button
+                                    v-else-if="selectedConv.status !== 'human' || selectedConv.humanRequested || selectedConv.human_requested_at"
+                                    type="button"
+                                    @click="changeMode('human')"
+                                    :disabled="isUpdatingMode"
+                                    class="px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                                    title="Tomar control humano"
+                                >
+                                    <i class="fas fa-headset mr-1"></i>Tomar
+                                </button>
+                                <button
+                                    v-if="selectedConv.status === 'human'"
+                                    type="button"
+                                    @click="changeMode('bot')"
+                                    :disabled="isUpdatingMode"
+                                    class="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                                    title="Reactivar Bot IA"
+                                >
+                                    <i class="fas fa-robot mr-1"></i>Bot IA
+                                </button>
+                                <button
+                                    v-if="selectedConv.status !== 'closed'"
+                                    type="button"
+                                    @click="changeMode('closed')"
+                                    :disabled="isUpdatingMode"
+                                    class="w-6 h-6 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 text-gray-600 inline-flex items-center justify-center cursor-pointer shrink-0"
+                                    title="Finalizar / cerrar estado de la conversación"
+                                >
+                                    <i class="fas fa-check text-[10px]"></i>
+                                </button>
+                                <button
+                                    v-if="isAdmin && messages.length > 0"
+                                    type="button"
+                                    @click="toggleSelectionMode"
+                                    :class="[
+                                        'w-6 h-6 rounded-lg border inline-flex items-center justify-center cursor-pointer transition-colors shrink-0',
+                                        selectionMode
+                                            ? 'border-gray-900 bg-gray-900 text-white'
+                                            : 'border-gray-200 bg-white hover:bg-gray-100 text-gray-600'
+                                    ]"
+                                    :title="selectionMode ? 'Salir de selección' : 'Seleccionar mensajes para eliminar'"
+                                >
+                                    <i :class="['fas text-[10px]', selectionMode ? 'fa-ban' : 'fa-check-square']"></i>
+                                </button>
+                                <button
+                                    v-if="isAdmin && messages.length > 0 && !selectionMode"
+                                    type="button"
+                                    @click="confirmClearConversation"
+                                    :disabled="isDeletingMessages"
+                                    class="w-6 h-6 rounded-lg border border-amber-200 bg-white hover:bg-amber-50 text-amber-700 inline-flex items-center justify-center cursor-pointer disabled:opacity-50 shrink-0"
+                                    title="Vaciar historial de mensajes"
+                                >
+                                    <i class="fas fa-broom text-[10px]"></i>
+                                </button>
+                                <button
+                                    v-if="isAdmin && (selectedConv.isSimulated || selectedConv.is_simulated)"
+                                    type="button"
+                                    @click="deleteSimulatedChat"
+                                    class="w-6 h-6 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-600 inline-flex items-center justify-center cursor-pointer shrink-0"
+                                    title="Eliminar chat simulado"
+                                >
+                                    <i class="fas fa-trash-alt text-[10px]"></i>
+                                </button>
+                                <button
+                                    type="button"
+                                    @click="closeConversationPanel"
+                                    class="w-6 h-6 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 text-gray-600 hover:text-gray-900 inline-flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                                    title="Cerrar panel de conversación"
+                                >
+                                    <i class="fas fa-times text-[10px]"></i>
+                                </button>
                             </div>
                         </div>
 
-                        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
-                            <button
-                                v-if="selectedConv.optedOut || selectedConv.opted_out"
-                                type="button"
-                                @click="changeMode('bot', true)"
-                                :disabled="isUpdatingMode"
-                                class="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10.5px] font-bold cursor-pointer"
-                            >
-                                Quitar Opt-Out
-                            </button>
-                            <button
-                                v-else-if="selectedConv.status !== 'human' || selectedConv.humanRequested || selectedConv.human_requested_at"
-                                type="button"
-                                @click="changeMode('human')"
-                                :disabled="isUpdatingMode"
-                                class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10.5px] font-bold cursor-pointer"
-                            >
-                                <i class="fas fa-headset mr-1"></i>Tomar Control
-                            </button>
-                            <button
-                                v-if="selectedConv.status === 'human'"
-                                type="button"
-                                @click="changeMode('bot')"
-                                :disabled="isUpdatingMode"
-                                class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10.5px] font-bold cursor-pointer"
-                            >
-                                <i class="fas fa-robot mr-1"></i>Reactivar Bot IA
-                            </button>
-                            <button
-                                v-if="selectedConv.status !== 'closed'"
-                                type="button"
-                                @click="changeMode('closed')"
-                                :disabled="isUpdatingMode"
-                                class="px-2.5 py-1 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 text-gray-700 text-[10.5px] font-bold cursor-pointer"
-                            >
-                                Cerrar
-                            </button>
-                            <button
-                                v-if="isAdmin && messages.length > 0"
-                                type="button"
-                                @click="toggleSelectionMode"
-                                :class="[
-                                    'px-2 py-1 rounded-lg border text-[10.5px] font-bold cursor-pointer transition-colors',
-                                    selectionMode
-                                        ? 'border-gray-900 bg-gray-900 text-white'
-                                        : 'border-gray-200 bg-white hover:bg-gray-100 text-gray-700'
-                                ]"
-                                :title="selectionMode ? 'Salir de selección' : 'Seleccionar mensajes para eliminar'"
-                            >
-                                <i :class="['fas mr-1', selectionMode ? 'fa-times' : 'fa-check-square']"></i>
-                                {{ selectionMode ? 'Cancelar' : 'Seleccionar' }}
-                            </button>
-                            <button
-                                v-if="isAdmin && messages.length > 0 && !selectionMode"
-                                type="button"
-                                @click="confirmClearConversation"
-                                :disabled="isDeletingMessages"
-                                class="px-2 py-1 rounded-lg border border-amber-200 bg-white hover:bg-amber-50 text-amber-700 text-[10.5px] font-bold cursor-pointer disabled:opacity-50"
-                                title="Vaciar historial de mensajes"
-                            >
-                                <i class="fas fa-broom mr-1"></i>Vaciar chat
-                            </button>
-                            <button
-                                v-if="isAdmin && (selectedConv.isSimulated || selectedConv.is_simulated)"
-                                type="button"
-                                @click="deleteSimulatedChat"
-                                class="px-2 py-1 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-600 text-[10.5px] font-bold cursor-pointer"
-                                title="Eliminar chat simulado"
-                            >
-                                <i class="fas fa-trash-alt"></i>
-                            </button>
-                            <button
-                                type="button"
-                                @click="closeConversationPanel"
-                                class="w-7 h-7 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 text-gray-600 hover:text-gray-900 inline-flex items-center justify-center cursor-pointer transition-colors"
-                                title="Cerrar conversación"
-                            >
-                                <i class="fas fa-times text-xs"></i>
-                            </button>
+                        <div class="crm-thread-meta text-[10px] text-gray-500">
+                            <span class="font-mono shrink-0">{{ selectedConv.wa_phone }}</span>
+                            <template v-if="selectedCustomer">
+                                <span>·</span>
+                                <span class="shrink-0">
+                                    <i class="fas fa-shopping-bag text-gray-400 mr-0.5"></i>
+                                    {{ selectedCustomer.total_orders || 0 }} ped. ({{ formatCop(selectedCustomer.total_spent) }})
+                                </span>
+                                <span v-if="selectedCustomer.address" class="truncate min-w-0">· {{ selectedCustomer.address }}</span>
+                            </template>
+                            <span v-if="recentOrders[0]" class="px-1.5 py-0 rounded bg-white border border-gray-200 font-semibold text-gray-700 shrink-0 whitespace-nowrap ml-auto">
+                                #{{ recentOrders[0].id }}: {{ recentOrders[0].status }}
+                            </span>
                         </div>
                     </div>
 
@@ -1500,6 +1503,156 @@ onUnmounted(() => {
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
     pointer-events: none;
     user-select: none;
+}
+
+.crm-split-shell {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 540px;
+    min-height: 440px;
+}
+
+.crm-split-shell.is-popout {
+    height: calc(100vh - 7.5rem);
+}
+
+.crm-capsules-pane {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+}
+
+.crm-capsules-pane.is-split {
+    display: none;
+}
+
+.crm-thread-pane {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    min-width: 0;
+}
+
+.crm-thread-header {
+    padding: 0.45rem 0.7rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.crm-thread-header-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.crm-thread-identity {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.crm-thread-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex: 0 0 auto;
+}
+
+.crm-thread-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+.crm-back-mobile {
+    display: inline-flex;
+}
+
+.crm-capsules-grid {
+    display: grid;
+    gap: 0.5rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (min-width: 640px) {
+    .crm-capsules-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+@media (min-width: 768px) {
+    .crm-capsules-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}
+
+@media (min-width: 1024px) {
+    .crm-split-shell {
+        flex-direction: row;
+    }
+
+    .crm-capsules-pane.is-split {
+        display: flex;
+        width: 50%;
+        flex: 0 0 50%;
+        border-right: 1px solid #e5e7eb;
+    }
+
+    .crm-thread-pane {
+        width: 50%;
+        flex: 0 0 50%;
+    }
+
+    .crm-back-mobile {
+        display: none;
+    }
+
+    .crm-capsules-grid {
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+
+    .crm-capsules-grid.is-split {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (min-width: 1280px) {
+    .crm-capsules-grid {
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+
+    .crm-capsules-grid.is-split {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+.crm-capsule-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 15;
+    border-radius: 0.75rem;
+    background: rgba(15, 23, 42, 0.72);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    padding: 0 0.375rem;
+    animation: crmCapsuleFade 0.16s ease-out;
 }
 
 .animate-fade-in {

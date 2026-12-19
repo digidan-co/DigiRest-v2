@@ -269,8 +269,13 @@ export async function updateQuotaWidget() {
         el.style.width = `${storagePct}%`;
         el.className = `h-1.5 rounded-full transition-all duration-500 ${storagePct > 90 ? 'bg-red-500' : storagePct > 70 ? 'bg-yellow-500' : 'bg-blue-500'}`;
     });
+    const audiosCount = stats?.images?.audiosCount ?? 0;
+    const audiosSizeFormatted = stats?.images?.audiosSizeFormatted ?? '0 KB';
+    const visualSizeFormatted = stats?.images?.visualSizeFormatted ?? imgSizeFormatted;
+
     document.querySelectorAll('#cap-storage-text').forEach(el => {
         el.innerText = `${imgSizeFormatted} / ${maxStorageMB} MB (${storagePct.toFixed(0)}%)`;
+        el.title = `Imágenes/comprobantes: ${visualSizeFormatted} • Audios WhatsApp: ${audiosSizeFormatted} (${audiosCount})`;
     });
 
     // Health Status
@@ -284,9 +289,13 @@ export async function updateQuotaWidget() {
         }
     });
 
-    // Files count and breakdown (Dishes vs Receipts)
+    // Files count and breakdown (Dishes, Receipts & WhatsApp Audios)
     document.querySelectorAll('#cap-images-count').forEach(el => {
-        el.innerHTML = `<i class="fas fa-images mr-1"></i>${imgCount} archivos (${productsImgCount} platos • ${proofsCount} comp.)`;
+        if (audiosCount > 0) {
+            el.innerHTML = `<i class="fas fa-images mr-1"></i>${imgCount} arch. (${visualSizeFormatted} img: ${productsImgCount} platos • ${proofsCount} comp. | ${audiosSizeFormatted} audio: ${audiosCount})`;
+        } else {
+            el.innerHTML = `<i class="fas fa-images mr-1"></i>${imgCount} archivos (${productsImgCount} platos • ${proofsCount} comp.)`;
+        }
     });
 }
 

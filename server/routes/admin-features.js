@@ -293,10 +293,15 @@ module.exports = (io) => {
                 }
             }
 
-            // Measure images count and total size in uploads directory
+            // Measure files count and total size in uploads directory (images/proofs vs WhatsApp audios)
             const uploadsDir = path.resolve(__dirname, '../uploads');
+            const AUDIO_EXT_RE = /\.(ogg|opus|mp3|m4a|aac|wav|webm|amr)$/i;
             let imgCount = 0;
             let imgSizeBytes = 0;
+            let audiosCount = 0;
+            let audiosSizeBytes = 0;
+            let visualCount = 0;
+            let visualSizeBytes = 0;
             if (fs.existsSync(uploadsDir)) {
                 try {
                     const files = fs.readdirSync(uploadsDir);
@@ -307,6 +312,13 @@ module.exports = (io) => {
                         if (stat.isFile()) {
                             imgCount++;
                             imgSizeBytes += stat.size;
+                            if (/^wa_audio_/i.test(file) || AUDIO_EXT_RE.test(file)) {
+                                audiosCount++;
+                                audiosSizeBytes += stat.size;
+                            } else {
+                                visualCount++;
+                                visualSizeBytes += stat.size;
+                            }
                         }
                     }
                 } catch (e) {}
@@ -361,7 +373,13 @@ module.exports = (io) => {
                     limitBytes: maxStorageBytes,
                     percentUsed: storagePercentUsed,
                     proofsCount: proofsCount,
-                    productsCount: productsWithImgCount
+                    productsCount: productsWithImgCount,
+                    visualCount: visualCount,
+                    visualSizeBytes: visualSizeBytes,
+                    visualSizeFormatted: formatBytes(visualSizeBytes),
+                    audiosCount: audiosCount,
+                    audiosSizeBytes: audiosSizeBytes,
+                    audiosSizeFormatted: formatBytes(audiosSizeBytes)
                 },
                 health: 'ok',
                 timestamp: new Date().toISOString()
