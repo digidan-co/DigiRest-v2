@@ -1741,6 +1741,11 @@ module.exports = function (io) {
             await runAsync(
                 `UPDATE crm_whatsapp_config SET
                     access_token_enc = NULL,
+                    waba_id = NULL,
+                    phone_number_id = NULL,
+                    display_phone = NULL,
+                    verified_name = NULL,
+                    quality_rating = NULL,
                     connection_status = 'disconnected',
                     updated_at = CURRENT_TIMESTAMP
                  WHERE id = 'default'`

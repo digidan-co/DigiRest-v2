@@ -3,7 +3,7 @@ import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue';
 import { ApiClient } from '@/legacy/services/api-client.js';
 import { getSocket } from '@/legacy/services/order-service.js';
 import { state } from '@/legacy/core/state.js';
-import { toast } from '@/legacy/components/ui.js';
+import { toast, showConfirmModal } from '@/legacy/components/ui.js';
 import { useUiStore } from '@/stores/ui.js';
 import AiCrmInbox from './AiCrmInbox.vue';
 
@@ -395,14 +395,19 @@ async function toggleReviewPublished(review) {
 
 async function deleteReview(review) {
     if (!isAdmin.value || !review?.id) return;
-    if (typeof window !== 'undefined' && !window.confirm(`¿Eliminar la reseña de ${review.customer_name || 'Cliente'}?`)) return;
-    try {
-        await ApiClient.delete(`/ai-crm/reviews/${review.id}`);
-        reviewsList.value = reviewsList.value.filter(r => r.id !== review.id);
-        toast('Reseña eliminada.', 'success');
-    } catch (err) {
-        toast(extractErrorMessage(err, 'No se pudo eliminar la reseña.'), 'error');
-    }
+    showConfirmModal(
+        'Eliminar Reseña',
+        `¿Eliminar la reseña de ${review.customer_name || 'Cliente'}? Esta acción no se puede deshacer.`,
+        async () => {
+            try {
+                await ApiClient.delete(`/ai-crm/reviews/${review.id}`);
+                reviewsList.value = reviewsList.value.filter(r => r.id !== review.id);
+                toast('Reseña eliminada.', 'success');
+            } catch (err) {
+                toast(extractErrorMessage(err, 'No se pudo eliminar la reseña.'), 'error');
+            }
+        }
+    );
 }
 
 async function openDpaModal(afterAcceptAction = null) {
@@ -774,20 +779,31 @@ async function launchEmbeddedSignup() {
 
 async function disconnectEmbedded() {
     if (!isEnabledAndAdmin.value || isConnectingEmbedded.value) return;
-    if (typeof window !== 'undefined' && !window.confirm(isMasterAdmin.value ? '¿Desvincular este número WhatsApp del flujo Tech Provider?' : '¿Seguro que deseas desvincular esta línea de WhatsApp?')) return;
-    isConnectingEmbedded.value = true;
-    try {
-        const res = await ApiClient.post('/ai-crm/embedded-signup/disconnect', {});
-        if (res?.data) {
-            applyConfigData(res.data);
-        }
-        await loadEmbeddedConfig();
-        toast(res?.message || 'WhatsApp desvinculado.', 'success');
-    } catch (err) {
-        toast(extractErrorMessage(err, 'No se pudo desvincular.'), 'error');
-    } finally {
-        isConnectingEmbedded.value = false;
-    }
+    const msg = isMasterAdmin.value
+        ? '¿Desvincular este número WhatsApp del flujo Tech Provider? Podrás conectar otra línea en 1 clic sin perder tus chats ni configuración de IA.'
+        : '¿Seguro que deseas desvincular esta línea de WhatsApp? Podrás volver a conectarla cuando lo necesites.';
+    showConfirmModal(
+        'Desvincular WhatsApp',
+        msg,
+        async () => {
+            isConnectingEmbedded.value = true;
+            try {
+                const res = await ApiClient.post('/ai-crm/embedded-signup/disconnect', {});
+                if (res?.data) {
+                    applyConfigData(res.data);
+                }
+                embeddedError.value = '';
+                await loadEmbeddedConfig();
+                toast(res?.message || 'WhatsApp desvinculado.', 'success');
+            } catch (err) {
+                toast(extractErrorMessage(err, 'No se pudo desvincular.'), 'error');
+            } finally {
+                isConnectingEmbedded.value = false;
+            }
+        },
+        null,
+        'Desvincular'
+    );
 }
 
 function handleTabOpened() {
