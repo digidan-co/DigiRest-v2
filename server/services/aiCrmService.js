@@ -2409,12 +2409,34 @@ async function notifyOrderStatusViaWhatsApp(orderOrId, rawStatus, io = null) {
     return { sent: true, mode: 'text_24h', orderId: order.id, statusKey };
 }
 
+function getColombiaMonthRangeUTC(dateStr) {
+    const clean = /^\d{4}-\d{2}-\d{2}$/.test(String(dateStr || '')) ? String(dateStr) : getColombiaDateString();
+    const [yStr, mStr] = clean.split('-');
+    const year = Number(yStr);
+    const month = Number(mStr); // 1-12
+    const nextYear = month === 12 ? year + 1 : year;
+    const nextMonth = month === 12 ? 1 : month + 1;
+    const monthKey = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
+    const nextMonthKey = `${String(nextYear).padStart(4, '0')}-${String(nextMonth).padStart(2, '0')}`;
+    return {
+        monthKey,
+        startIso: new Date(`${monthKey}-01T00:00:00.000-05:00`).toISOString(),
+        endIso: new Date(`${nextMonthKey}-01T00:00:00.000-05:00`).toISOString(),
+    };
+}
+
 async function getCrmMetricsSummary() {
     const { dateStr, startIso, endIso } = getColombiaDayRangeUTC();
+    const { monthKey, startIso: monthStartIso, endIso: monthEndIso } = getColombiaMonthRangeUTC(dateStr);
+    const metaFreeLimit = Math.max(1, Number(process.env.META_FREE_SERVICE_LIMIT) || 1000);
+    const serviceRateUsd = Number(process.env.META_CO_SERVICE_MSG_USD) || 0.002;
+    const usdToCop = Number(process.env.META_USD_TO_COP) || 4200;
+
     const [
         convTotals,
         convToday,
         msgToday,
+        msgMonthMeta,
         ordersToday,
         reservationsToday,
     ] = await Promise.all([
@@ -2444,6 +2466,34 @@ async function getCrmMetricsSummary() {
         ),
         getAsync(
             `SELECT
+                SUM(CASE WHEN direction = 'outbound'
+                          AND COALESCE(message_type, 'text') != 'template'
+                          AND COALESCE(status, '') NOT IN ('failed', 'simulated')
+                          AND COALESCE(wa_message_id, '') NOT LIKE 'sim_%'
+                         THEN 1 ELSE 0 END) AS service_sent_month,
+                SUM(CASE WHEN direction = 'outbound'
+                          AND sender_type = 'bot'
+                          AND COALESCE(message_type, 'text') != 'template'
+                          AND COALESCE(status, '') NOT IN ('failed', 'simulated')
+                          AND COALESCE(wa_message_id, '') NOT LIKE 'sim_%'
+                         THEN 1 ELSE 0 END) AS service_bot_month,
+                SUM(CASE WHEN direction = 'outbound'
+                          AND sender_type = 'human'
+                          AND COALESCE(message_type, 'text') != 'template'
+                          AND COALESCE(status, '') NOT IN ('failed', 'simulated')
+                          AND COALESCE(wa_message_id, '') NOT LIKE 'sim_%'
+                         THEN 1 ELSE 0 END) AS service_human_month,
+                SUM(CASE WHEN direction = 'outbound'
+                          AND message_type = 'template'
+                          AND COALESCE(status, '') NOT IN ('failed', 'simulated')
+                          AND COALESCE(wa_message_id, '') NOT LIKE 'sim_%'
+                         THEN 1 ELSE 0 END) AS templates_sent_month
+             FROM crm_messages
+             WHERE datetime(created_at) >= datetime(?) AND datetime(created_at) < datetime(?)`,
+            [monthStartIso, monthEndIso]
+        ),
+        getAsync(
+            `SELECT
                 COUNT(*) AS orders_wa_today,
                 COALESCE(SUM(CASE WHEN status != 'Anulado' THEN total ELSE 0 END), 0) AS revenue_wa_today
              FROM orders
@@ -2462,6 +2512,13 @@ async function getCrmMetricsSummary() {
         ),
     ]);
 
+    const serviceSentMonth = Number(msgMonthMeta?.service_sent_month) || 0;
+    const extraServiceMessages = Math.max(0, serviceSentMonth - metaFreeLimit);
+    const remainingFreeMessages = Math.max(0, metaFreeLimit - serviceSentMonth);
+    const usagePercent = Math.min(100, Math.round((serviceSentMonth / metaFreeLimit) * 100));
+    const estimatedExtraUsd = Number((extraServiceMessages * serviceRateUsd).toFixed(4));
+    const estimatedExtraCop = Math.round(estimatedExtraUsd * usdToCop);
+
     return {
         date: dateStr,
         totalConversations: Number(convTotals?.total_conversations) || 0,
@@ -2475,6 +2532,21 @@ async function getCrmMetricsSummary() {
         ordersViaWaToday: Number(ordersToday?.orders_wa_today) || 0,
         ordersViaWaRevenueToday: Number(ordersToday?.revenue_wa_today) || 0,
         reservationsViaWaToday: Number(reservationsToday?.reservations_wa_today) || 0,
+        metaMonthly: {
+            month: monthKey,
+            freeLimit: metaFreeLimit,
+            serviceSent: serviceSentMonth,
+            serviceBot: Number(msgMonthMeta?.service_bot_month) || 0,
+            serviceHuman: Number(msgMonthMeta?.service_human_month) || 0,
+            templatesSent: Number(msgMonthMeta?.templates_sent_month) || 0,
+            remainingFree: remainingFreeMessages,
+            extraMessages: extraServiceMessages,
+            usagePercent,
+            rateUsd: serviceRateUsd,
+            usdToCop,
+            estimatedExtraUsd,
+            estimatedExtraCop,
+        },
     };
 }
 

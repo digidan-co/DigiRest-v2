@@ -639,6 +639,13 @@ function restoreDefaultInstructions() {
     toast('Instrucciones óptimas restauradas. Recuerda guardar los cambios.', 'success');
 }
 
+function formatMetaMonth(yyyyMm) {
+    if (!yyyyMm || !/^\d{4}-\d{2}$/.test(String(yyyyMm))) return 'Mes actual';
+    const [y, m] = String(yyyyMm).split('-').map(Number);
+    const months = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+    return `${months[(m - 1) % 12] || ''} ${y}`;
+}
+
 function formatDateTime(iso) {
     if (!iso) return '—';
     const d = new Date(iso);
@@ -1055,6 +1062,78 @@ onUnmounted(() => {
                     <i class="fas fa-calendar-check text-xs"></i>
                 </span>
             </div>
+        </div>
+
+        <!-- Contador Mensual de Mensajes de Servicio (Cupo Gratis Meta 1.000/mes) -->
+        <div
+            v-if="isAdmin && crmMetrics?.metaMonthly && uiStore.hasFeature('aiCrmInbox')"
+            :class="[
+                'px-3.5 py-2.5 rounded-xl border shadow-xs flex flex-col gap-2 transition-colors',
+                crmMetrics.metaMonthly.extraMessages > 0
+                    ? 'bg-orange-50/70 border-orange-200'
+                    : (crmMetrics.metaMonthly.usagePercent >= 80 ? 'bg-amber-50/70 border-amber-200' : 'bg-white border-gray-100')
+            ]"
+        >
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                    <span
+                        :class="[
+                            'w-7 h-7 rounded-lg flex items-center justify-center shrink-0',
+                            crmMetrics.metaMonthly.extraMessages > 0
+                                ? 'bg-orange-100 text-orange-700'
+                                : (crmMetrics.metaMonthly.usagePercent >= 80 ? 'bg-amber-100 text-amber-700' : 'bg-emerald-50 text-emerald-600')
+                        ]"
+                    >
+                        <i class="fab fa-whatsapp text-xs"></i>
+                    </span>
+                    <div class="min-w-0">
+                        <p class="text-[10.5px] font-bold text-gray-800 leading-tight">
+                            Cupo Mensual Meta ({{ formatMetaMonth(crmMetrics.metaMonthly.month) }})
+                        </p>
+                        <p class="text-[10px] text-gray-500 leading-tight">
+                            IA: <strong class="text-gray-700">{{ crmMetrics.metaMonthly.serviceBot }}</strong>
+                            · Manual: <strong class="text-gray-700">{{ crmMetrics.metaMonthly.serviceHuman }}</strong>
+                            <span v-if="crmMetrics.metaMonthly.templatesSent > 0">
+                                · Plantillas mes: <strong class="text-gray-700">{{ crmMetrics.metaMonthly.templatesSent }}</strong>
+                            </span>
+                        </p>
+                    </div>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2 text-right">
+                    <span class="text-xs font-extrabold text-gray-800 font-mono">
+                        {{ Number(crmMetrics.metaMonthly.serviceSent || 0).toLocaleString('es-CO') }} / {{ Number(crmMetrics.metaMonthly.freeLimit || 1000).toLocaleString('es-CO') }}
+                    </span>
+                    <span
+                        v-if="crmMetrics.metaMonthly.extraMessages > 0"
+                        class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-orange-100 text-orange-800 border border-orange-200"
+                    >
+                        +{{ Number(crmMetrics.metaMonthly.extraMessages).toLocaleString('es-CO') }} extra · ~${{ Number(crmMetrics.metaMonthly.estimatedExtraCop || 0).toLocaleString('es-CO') }} COP (~${{ crmMetrics.metaMonthly.estimatedExtraUsd }} USD)
+                    </span>
+                    <span
+                        v-else
+                        class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200"
+                    >
+                        {{ Number(crmMetrics.metaMonthly.remainingFree || 0).toLocaleString('es-CO') }} gratis restantes · $0 a Meta
+                    </span>
+                </div>
+            </div>
+
+            <div class="w-full h-1.5 rounded-full bg-gray-100 overflow-hidden">
+                <div
+                    :class="[
+                        'h-full rounded-full transition-all duration-300',
+                        crmMetrics.metaMonthly.extraMessages > 0
+                            ? 'bg-orange-500'
+                            : (crmMetrics.metaMonthly.usagePercent >= 80 ? 'bg-amber-500' : 'bg-emerald-500')
+                    ]"
+                    :style="{ width: `${crmMetrics.metaMonthly.usagePercent || 0}%` }"
+                ></div>
+            </div>
+
+            <p class="text-[9.5px] text-gray-400 leading-tight">
+                Estimado referencial de Meta Cloud API por mensajes de servicio (IA + asesor manual dentro de 24h) a ~${{ crmMetrics.metaMonthly.rateUsd }} USD/msg extra en Colombia. Plantillas de marketing/utilidad fuera de 24h se facturan aparte directo por Meta.
+            </p>
         </div>
 
         <!-- Sub-navigation Tabs (Bandeja En Vivo primero; Admin sees all, Cajero/Supervisor sees only Inbox) -->
