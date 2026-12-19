@@ -791,6 +791,179 @@ module.exports = function (io) {
         }
     });
 
+    const RECOMMENDED_UTILITY_TEMPLATES = [
+        {
+            name: 'actualizacion_pedido',
+            category: 'UTILITY',
+            language: 'es_CO',
+            bodyText: 'Hola {{1}}, te informamos que tu pedido #{{2}} ahora se encuentra en estado: *{{3}}*. Gracias por tu compra.',
+            examples: ['Daniel', 'PG12', 'En Preparación'],
+        },
+        {
+            name: 'pedido_en_camino',
+            category: 'UTILITY',
+            language: 'es_CO',
+            bodyText: 'Hola {{1}}, buenas noticias: tu pedido #{{2}} pasó a *{{3}}* y ya va hacia tu ubicación.',
+            examples: ['Daniel', 'PG12', 'En Ruta'],
+        },
+        {
+            name: 'seguimiento_atencion',
+            category: 'UTILITY',
+            language: 'es_CO',
+            bodyText: 'Hola {{1}}, te escribimos de {{2}} para dar continuidad a tu solicitud pendiente. Responde este mensaje cuando estés listo para continuar.',
+            examples: ['Daniel', 'Restaurante Demo'],
+        },
+    ];
+
+    router.post('/templates/install-recommended', verifyToken, requireRole(['admin']), checkFeature('aiCrmTemplates'), async (req, res) => {
+        try {
+            const current = await ensureConfigRow();
+            const wabaId = String(req.body?.wabaId || current.waba_id || '').trim();
+            const rawToken = decryptSecret(current.access_token_enc);
+
+            if (!wabaId || !rawToken) {
+                return res.status(400).json({ error: 'Conecta primero tu línea de WhatsApp (WABA ID y Token activos) antes de instalar plantillas.' });
+            }
+            if (!/^[0-9]{5,30}$/.test(wabaId)) {
+                return res.status(400).json({ error: 'WABA ID inválido' });
+            }
+
+            // Consultar plantillas existentes para no duplicar
+            const existingRes = await axios.get(
+                `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(wabaId)}/message_templates`,
+                {
+                    params: { fields: 'id,name,language,status', limit: 100 },
+                    headers: { Authorization: `Bearer ${rawToken}` },
+                    timeout: 12000,
+                    maxRedirects: 0,
+                    validateStatus: () => true,
+                }
+            );
+            if (existingRes.status < 200 || existingRes.status >= 300) {
+                const metaErr = existingRes.data?.error?.message || `Estado ${existingRes.status}`;
+                return res.status(400).json({ error: `No se pudo consultar plantillas existentes en Meta: ${metaErr}` });
+            }
+
+            const existingKeys = new Set(
+                (Array.isArray(existingRes.data?.data) ? existingRes.data.data : [])
+                    .map((t) => `${String(t.name || '').trim()}::${String(t.language || '').trim()}`)
+            );
+
+            const created = [];
+            const skipped = [];
+            const errors = [];
+
+            for (const tpl of RECOMMENDED_UTILITY_TEMPLATES) {
+                const key = `${tpl.name}::${tpl.language}`;
+                if (existingKeys.has(key)) {
+                    skipped.push(tpl.name);
+                    continue;
+                }
+
+                const createRes = await axios.post(
+                    `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(wabaId)}/message_templates`,
+                    {
+                        name: tpl.name,
+                        category: 'UTILITY',
+                        language: tpl.language,
+                        components: [
+                            {
+                                type: 'BODY',
+                                text: tpl.bodyText,
+                                example: { body_text: [tpl.examples] },
+                            },
+                        ],
+                    },
+                    {
+                        headers: {
+                            Authorization: `Bearer ${rawToken}`,
+                            'Content-Type': 'application/json',
+                        },
+                        timeout: 15000,
+                        maxRedirects: 0,
+                        validateStatus: () => true,
+                    }
+                );
+
+                if (createRes.status >= 200 && createRes.status < 300) {
+                    created.push(tpl.name);
+                } else {
+                    const metaErr = createRes.data?.error?.error_user_msg
+                        || createRes.data?.error?.message
+                        || `HTTP ${createRes.status}`;
+                    errors.push(`${tpl.name}: ${metaErr}`);
+                }
+            }
+
+            // Re-sincronizar lista local con el estado real en Meta
+            const syncRes = await axios.get(
+                `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(wabaId)}/message_templates`,
+                {
+                    params: { fields: 'id,name,category,language,status,components', limit: 50 },
+                    headers: { Authorization: `Bearer ${rawToken}` },
+                    timeout: 12000,
+                    maxRedirects: 0,
+                    validateStatus: () => true,
+                }
+            );
+            if (syncRes.status >= 200 && syncRes.status < 300) {
+                const templates = Array.isArray(syncRes.data?.data) ? syncRes.data.data : [];
+                await runAsync('DELETE FROM crm_templates');
+                for (const tpl of templates) {
+                    const bodyComp = (tpl.components || []).find((c) => c.type === 'BODY');
+                    await runAsync(
+                        `INSERT INTO crm_templates (id, meta_template_id, name, category, language, status, body_text, components_json, synced_at)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+                        [
+                            crypto.randomUUID(),
+                            tpl.id || null,
+                            tpl.name || 'sin_nombre',
+                            tpl.category || 'UTILITY',
+                            tpl.language || 'es',
+                            tpl.status || 'PENDING',
+                            bodyComp?.text || '',
+                            JSON.stringify(tpl.components || []),
+                        ]
+                    );
+                }
+            }
+
+            const rows = await allAsync('SELECT * FROM crm_templates ORDER BY name ASC');
+            logAudit('CRM_RECOMMENDED_TEMPLATES_INSTALLED', req.user?.id || 'admin', req.ip, {
+                wabaId,
+                created,
+                skipped,
+                errors,
+            });
+
+            if (created.length === 0 && errors.length > 0) {
+                return res.status(400).json({
+                    error: `No se pudieron instalar las plantillas: ${errors.join(' | ')}`,
+                    created,
+                    skipped,
+                    errors,
+                    data: rows,
+                });
+            }
+
+            const parts = [];
+            if (created.length > 0) parts.push(`${created.length} creada(s) en revisión de Meta`);
+            if (skipped.length > 0) parts.push(`${skipped.length} ya existía(n)`);
+            if (errors.length > 0) parts.push(`${errors.length} con error`);
+
+            return res.json({
+                success: true,
+                message: `Plantillas de utilidad: ${parts.join(', ')}.`,
+                created,
+                skipped,
+                errors,
+                data: rows,
+            });
+        } catch (err) {
+            return res.status(502).json({ error: err.message || 'Error de red instalando plantillas en Meta' });
+        }
+    });
+
     // ============================================================
     // 5. PHASE 1: OMNICHANNEL INBOX, REPLY, TEMPLATES & SIMULATOR
     // ============================================================

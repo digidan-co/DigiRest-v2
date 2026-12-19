@@ -2022,13 +2022,67 @@ async function processWebhookPayload(payload, io = null, botFeatureEnabled = tru
     for (const entry of entries) {
         const changes = Array.isArray(entry.changes) ? entry.changes : [];
         for (const change of changes) {
-            if (change.field && change.field !== 'messages') continue;
+            const field = String(change.field || 'messages').trim();
             const value = change.value || {};
             const incomingPhoneId = value?.metadata?.phone_number_id ? String(value.metadata.phone_number_id).trim() : '';
             if (configRow.phone_number_id && incomingPhoneId && incomingPhoneId !== String(configRow.phone_number_id).trim()) {
-                console.warn(`⚠️ [AI-CRM Webhook] Ignorando evento para phone_number_id=${incomingPhoneId} (línea activa=${configRow.phone_number_id}).`);
+                console.warn(`⚠️ [AI-CRM Webhook] Ignorando evento (${field}) para phone_number_id=${incomingPhoneId} (línea activa=${configRow.phone_number_id}).`);
                 continue;
             }
+
+            // Coexistence: sincronizar mensajes enviados desde la app WhatsApp Business del celular hacia DigiRest y pausar IA
+            if (field === 'smb_message_echoes') {
+                const echoes = Array.isArray(value.message_echoes) ? value.message_echoes : [];
+                const mins = Math.max(5, Number(configRow.human_handoff_minutes) || 45);
+                const handoffUntil = new Date(Date.now() + mins * 60 * 1000).toISOString();
+
+                for (const echo of echoes) {
+                    const customerPhone = normalizePhone(echo?.to);
+                    if (!customerPhone) continue;
+                    const extracted = extractInboundContent(echo);
+                    if (!extracted.text) continue;
+
+                    const conv = await getOrCreateConversation(customerPhone, '');
+                    // Cancelar ráfaga pendiente del bot si el dueño ya contestó desde el celular
+                    const pendingBurst = pendingBotBursts.get(conv.id);
+                    if (pendingBurst?.timer) {
+                        clearTimeout(pendingBurst.timer);
+                        pendingBotBursts.delete(conv.id);
+                    }
+
+                    await runAsync(
+                        `UPDATE crm_conversations
+                         SET status = 'human',
+                             human_handoff_until = ?,
+                             human_requested_at = NULL,
+                             unread_count = 0,
+                             updated_at = CURRENT_TIMESTAMP
+                         WHERE id = ?`,
+                        [handoffUntil, conv.id]
+                    );
+
+                    await saveAndEmitMessage({
+                        conversationId: conv.id,
+                        waMessageId: echo.id ? String(echo.id) : null,
+                        direction: 'outbound',
+                        senderType: 'human',
+                        messageType: extracted.type,
+                        content: extracted.text,
+                        mediaUrl: null,
+                        status: 'sent',
+                        isCustomerMessage: false,
+                        io,
+                    });
+                }
+                continue;
+            }
+
+            if (field === 'history' || field === 'smb_app_state_sync') {
+                console.log(`ℹ️ [AI-CRM Coexistence] Evento ${field} recibido correctamente.`);
+                continue;
+            }
+
+            if (field !== 'messages') continue;
             const contacts = Array.isArray(value.contacts) ? value.contacts : [];
             const messages = Array.isArray(value.messages) ? value.messages : [];
             const statuses = Array.isArray(value.statuses) ? value.statuses : [];

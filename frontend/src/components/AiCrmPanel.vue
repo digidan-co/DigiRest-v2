@@ -16,6 +16,7 @@ const isTestingMeta = ref(false);
 const isTestingAi = ref(false);
 const isRegeneratingToken = ref(false);
 const isSyncingTemplates = ref(false);
+const isInstallingTemplates = ref(false);
 
 const showAccessToken = ref(false);
 const showAppSecret = ref(false);
@@ -611,6 +612,33 @@ async function syncTemplates() {
     } finally {
         isSyncingTemplates.value = false;
     }
+}
+
+function installRecommendedTemplates() {
+    if (!isEnabledAndAdmin.value || isInstallingTemplates.value) return;
+    showConfirmModal(
+        'Instalar Plantillas Recomendadas',
+        'Se crearán en tu cuenta de WhatsApp únicamente 3 plantillas de UTILIDAD (actualizacion_pedido, pedido_en_camino y seguimiento_atencion), sin marketing. Meta las revisará en unos minutos.',
+        async () => {
+            isInstallingTemplates.value = true;
+            try {
+                const res = await ApiClient.post('/ai-crm/templates/install-recommended', {
+                    wabaId: form.wabaId.trim() || undefined,
+                });
+                if (Array.isArray(res?.data)) {
+                    templates.value = res.data;
+                }
+                const errCount = Array.isArray(res?.errors) ? res.errors.length : 0;
+                toast(res?.message || 'Plantillas de utilidad enviadas a Meta.', errCount > 0 ? 'warning' : 'success');
+            } catch (err) {
+                toast(extractErrorMessage(err, 'No se pudieron instalar las plantillas recomendadas.'), 'error');
+            } finally {
+                isInstallingTemplates.value = false;
+            }
+        },
+        null,
+        'Instalar'
+    );
 }
 
 async function copyText(value, label) {
@@ -2311,15 +2339,27 @@ onUnmounted(() => {
                         Necesarias cuando han pasado más de 24 horas desde el último mensaje del cliente (notificaciones de pedido, reservas o reactivación).
                     </p>
                 </div>
-                <button
-                    type="button"
-                    @click="syncTemplates"
-                    :disabled="isSyncingTemplates"
-                    class="btn-system-primary px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50 shrink-0"
-                >
-                    <i :class="['fas fa-rotate', isSyncingTemplates ? 'fa-spin' : '']"></i>
-                    {{ isSyncingTemplates ? 'Sincronizando...' : (isMasterAdmin ? 'Sincronizar Plantillas de Meta' : 'Sincronizar Plantillas') }}
-                </button>
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                        type="button"
+                        @click="installRecommendedTemplates"
+                        :disabled="isInstallingTemplates || isSyncingTemplates"
+                        class="px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50 shrink-0"
+                        title="Crea automáticamente en Meta las 3 plantillas de utilidad recomendadas (sin marketing)"
+                    >
+                        <i :class="['fas', isInstallingTemplates ? 'fa-spinner fa-spin' : 'fa-magic']"></i>
+                        {{ isInstallingTemplates ? 'Instalando...' : 'Instalar Plantillas recomendadas' }}
+                    </button>
+                    <button
+                        type="button"
+                        @click="syncTemplates"
+                        :disabled="isSyncingTemplates || isInstallingTemplates"
+                        class="btn-system-primary px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50 shrink-0"
+                    >
+                        <i :class="['fas fa-rotate', isSyncingTemplates ? 'fa-spin' : '']"></i>
+                        {{ isSyncingTemplates ? 'Sincronizando...' : (isMasterAdmin ? 'Sincronizar Plantillas de Meta' : 'Sincronizar Plantillas') }}
+                    </button>
+                </div>
             </div>
 
             <div v-if="templates.length === 0" class="py-10 text-center border border-dashed border-gray-200 rounded-2xl">
