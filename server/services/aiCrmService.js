@@ -1997,6 +1997,11 @@ async function processWebhookPayload(payload, io = null, botFeatureEnabled = tru
         for (const change of changes) {
             if (change.field && change.field !== 'messages') continue;
             const value = change.value || {};
+            const incomingPhoneId = value?.metadata?.phone_number_id ? String(value.metadata.phone_number_id).trim() : '';
+            if (configRow.phone_number_id && incomingPhoneId && incomingPhoneId !== String(configRow.phone_number_id).trim()) {
+                console.warn(`⚠️ [AI-CRM Webhook] Ignorando evento para phone_number_id=${incomingPhoneId} (línea activa=${configRow.phone_number_id}).`);
+                continue;
+            }
             const contacts = Array.isArray(value.contacts) ? value.contacts : [];
             const messages = Array.isArray(value.messages) ? value.messages : [];
             const statuses = Array.isArray(value.statuses) ? value.statuses : [];

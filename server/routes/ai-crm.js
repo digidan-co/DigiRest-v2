@@ -508,7 +508,7 @@ module.exports = function (io) {
             const metaRes = await axios.get(
                 `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(phoneNumberId)}`,
                 {
-                    params: { fields: 'display_phone_number,verified_name,quality_rating,code_verification_status,name_status' },
+                    params: { fields: 'display_phone_number,verified_name,quality_rating,status,code_verification_status,name_status' },
                     headers: { Authorization: `Bearer ${rawToken}` },
                     timeout: 10000,
                     maxRedirects: 0,
@@ -553,6 +553,9 @@ module.exports = function (io) {
             }
 
             const info = metaRes.data || {};
+            const resolvedQuality = (info.quality_rating && String(info.quality_rating).toUpperCase() !== 'UNKNOWN')
+                ? info.quality_rating
+                : (info.status || info.quality_rating || null);
             const phoneToSave = isMaster
                 ? (String(req.body?.phoneNumberId || '').trim() || current.phone_number_id)
                 : current.phone_number_id;
@@ -568,7 +571,7 @@ module.exports = function (io) {
                     connection_status = 'connected', last_verified_at = CURRENT_TIMESTAMP,
                     updated_at = CURRENT_TIMESTAMP
                  WHERE id = 'default'`,
-                [phoneToSave || null, wabaToSave || null, accessToSave, info.display_phone_number || null, info.verified_name || null, info.quality_rating || null]
+                [phoneToSave || null, wabaToSave || null, accessToSave, info.display_phone_number || null, info.verified_name || null, resolvedQuality]
             );
 
             const [updated, saasAiPolicy] = await Promise.all([
@@ -1796,12 +1799,12 @@ module.exports = function (io) {
 
             let displayPhone = current.display_phone || '';
             let verifiedName = current.verified_name || '';
-            let qualityRating = current.quality_rating || '';
+            let qualityRating = 'CONNECTED';
             try {
                 const phoneRes = await axios.get(
                     `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(phoneNumberId)}`,
                     {
-                        params: { fields: 'display_phone_number,verified_name,quality_rating' },
+                        params: { fields: 'display_phone_number,verified_name,quality_rating,status' },
                         headers: { Authorization: `Bearer ${rawToken}` },
                         timeout: 10000,
                         validateStatus: () => true,
@@ -1810,7 +1813,11 @@ module.exports = function (io) {
                 if (phoneRes.status >= 200 && phoneRes.status < 300 && phoneRes.data) {
                     displayPhone = String(phoneRes.data.display_phone_number || displayPhone);
                     verifiedName = String(phoneRes.data.verified_name || verifiedName);
-                    qualityRating = String(phoneRes.data.quality_rating || qualityRating);
+                    const q = phoneRes.data.quality_rating;
+                    const st = phoneRes.data.status;
+                    qualityRating = (q && String(q).toUpperCase() !== 'UNKNOWN')
+                        ? String(q)
+                        : (st && String(st).toUpperCase() !== 'UNKNOWN' ? String(st) : 'CONNECTED');
                 }
             } catch (_) {}
 

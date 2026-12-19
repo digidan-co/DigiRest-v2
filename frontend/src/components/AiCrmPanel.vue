@@ -1197,7 +1197,7 @@ onUnmounted(() => {
                     </div>
 
                     <div
-                        v-if="form.connectionStatus === 'connected' && (!form.qualityRating || String(form.qualityRating).toUpperCase() === 'UNKNOWN')"
+                        v-if="form.connectionStatus === 'connected' && (!form.qualityRating || ['UNKNOWN', 'PENDING'].includes(String(form.qualityRating).toUpperCase()))"
                         class="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
                         <div class="text-xs text-amber-900 space-y-0.5">
