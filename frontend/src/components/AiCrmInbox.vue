@@ -904,12 +904,12 @@ onUnmounted(() => {
                 popout ? 'h-[calc(100vh-7.5rem)] min-h-[440px]' : 'h-[540px] min-h-[440px]'
             ]"
         >
-            <!-- Capsules Area (Full width when no chat open; slides left when a chat opens) -->
+            <!-- Capsules Area (Full width when no chat open; 50% left split on desktop when a chat opens) -->
             <div
                 :class="[
                     'flex flex-col h-full overflow-hidden transition-all duration-300',
                     selectedConv
-                        ? 'hidden lg:flex lg:w-[300px] xl:w-[330px] lg:border-r border-gray-100 shrink-0'
+                        ? 'hidden lg:flex lg:w-1/2 lg:border-r border-gray-100 shrink-0'
                         : 'w-full'
                 ]"
             >
@@ -936,13 +936,13 @@ onUnmounted(() => {
                     </p>
                 </div>
 
-                <div v-else class="flex-1 overflow-y-auto p-3" @click.self="activeCapsuleId = null">
+                <div v-else class="flex-1 overflow-y-auto p-2.5" @click.self="activeCapsuleId = null">
                     <div
                         :class="[
-                            'grid gap-2.5',
+                            'grid gap-2',
                             selectedConv
-                                ? 'grid-cols-1'
-                                : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
+                                ? 'grid-cols-2 xl:grid-cols-3'
+                                : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6'
                         ]"
                     >
                         <div
@@ -951,7 +951,7 @@ onUnmounted(() => {
                             @click="handleCapsuleClick(conv)"
                             @dblclick="openCapsuleChat(conv)"
                             :class="[
-                                'relative h-[74px] rounded-2xl border px-3 py-2 flex flex-col justify-between transition-all duration-200 cursor-pointer select-none overflow-hidden',
+                                'relative h-[64px] rounded-xl border px-2.5 py-1.5 flex flex-col justify-between transition-all duration-200 cursor-pointer select-none overflow-hidden',
                                 (conv.humanRequested || conv.human_requested_at)
                                     ? 'bg-amber-50/90 border-amber-400 shadow-xs ring-1 ring-amber-300/60'
                                     : (selectedId === conv.id
@@ -960,22 +960,22 @@ onUnmounted(() => {
                             ]"
                         >
                             <!-- Row 1: State Icon + Truncated Name + Unread Count -->
-                            <div class="flex items-center gap-2 min-w-0">
+                            <div class="flex items-center gap-1.5 min-w-0">
                                 <span
                                     :class="[
-                                        'w-7 h-7 rounded-full flex items-center justify-center shrink-0 text-[11px]',
+                                        'w-6 h-6 rounded-full flex items-center justify-center shrink-0 text-[10px]',
                                         capsuleStateIcon(conv).classes
                                     ]"
                                     :title="convBadge(conv).text"
                                 >
                                     <i :class="capsuleStateIcon(conv).icon"></i>
                                 </span>
-                                <span class="text-[12px] font-bold text-gray-800 truncate flex-1 min-w-0" :title="conv.customer_name || conv.wa_phone">
+                                <span class="text-[11px] font-bold text-gray-800 truncate flex-1 min-w-0" :title="conv.customer_name || conv.wa_phone">
                                     {{ conv.customer_name || conv.wa_phone }}
                                 </span>
                                 <span
                                     v-if="conv.unread_count > 0"
-                                    class="min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold inline-flex items-center justify-center shrink-0 shadow-xs"
+                                    class="min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-600 text-white text-[9.5px] font-extrabold inline-flex items-center justify-center shrink-0 shadow-xs"
                                     :title="`${conv.unread_count} mensaje(s) sin leer`"
                                 >
                                     {{ conv.unread_count > 99 ? '99+' : conv.unread_count }}
@@ -983,25 +983,25 @@ onUnmounted(() => {
                             </div>
 
                             <!-- Row 2: Compact Status Hint + Time -->
-                            <div class="flex items-center justify-between gap-2 text-[10px]">
-                                <div class="flex items-center gap-1.5 min-w-0 truncate">
+                            <div class="flex items-center justify-between gap-1 text-[9.5px]">
+                                <div class="flex items-center gap-1 min-w-0 truncate">
                                     <span
                                         v-if="conv.humanRequested || conv.human_requested_at"
                                         class="font-bold text-amber-800 animate-pulse truncate"
                                     >
-                                        Solicita humano
+                                        Humano
                                     </span>
-                                    <span v-else-if="conv.isSimulated || conv.is_simulated" class="px-1.5 py-0 rounded bg-indigo-50 text-indigo-700 font-bold">
-                                        Simulador
+                                    <span v-else-if="conv.isSimulated || conv.is_simulated" class="px-1 py-0 rounded bg-indigo-50 text-indigo-700 font-bold">
+                                        Sim
                                     </span>
                                     <span
                                         v-else
                                         :class="[
-                                            'px-1.5 py-0 rounded font-semibold',
+                                            'px-1 py-0 rounded font-semibold',
                                             conv.within24h ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
                                         ]"
                                     >
-                                        {{ conv.within24h ? '24h OK' : '>24h' }}
+                                        {{ conv.within24h ? '24h' : '>24h' }}
                                     </span>
                                 </div>
                                 <span class="text-gray-400 font-medium shrink-0">{{ formatTime(conv.last_message_at) }}</span>
@@ -1011,22 +1011,22 @@ onUnmounted(() => {
                             <div
                                 v-if="activeCapsuleId === conv.id"
                                 @click.stop
-                                class="absolute inset-0 bg-gray-900/75 backdrop-blur-[1.5px] rounded-2xl flex items-center justify-center gap-2 px-2.5 animate-fade-in"
+                                class="absolute inset-0 bg-gray-900/75 backdrop-blur-[1.5px] rounded-xl flex items-center justify-center gap-1.5 px-1.5 animate-fade-in"
                             >
                                 <button
                                     type="button"
                                     @click="openCapsuleChat(conv)"
-                                    class="px-3 py-1.5 rounded-xl bg-white hover:bg-gray-100 text-gray-900 text-[11px] font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer active:scale-95 transition-transform"
+                                    class="px-2 py-1 rounded-lg bg-white hover:bg-gray-100 text-gray-900 text-[10px] font-bold inline-flex items-center gap-1 shadow-sm cursor-pointer active:scale-95 transition-transform"
                                     title="Abrir conversación"
                                 >
-                                    <i class="fas fa-comments text-emerald-600"></i>
+                                    <i class="fas fa-comments text-emerald-600 text-[10px]"></i>
                                     <span>Abrir</span>
                                 </button>
                                 <button
                                     type="button"
                                     @click="openCapsuleQuickAction(conv)"
                                     :class="[
-                                        'px-3 py-1.5 rounded-xl text-white text-[11px] font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer active:scale-95 transition-transform',
+                                        'px-2 py-1 rounded-lg text-white text-[10px] font-bold inline-flex items-center gap-1 shadow-sm cursor-pointer active:scale-95 transition-transform',
                                         (conv.optedOut || conv.opted_out)
                                             ? 'bg-amber-600 hover:bg-amber-700'
                                             : (conv.status === 'human' && !conv.humanRequested && !conv.human_requested_at
@@ -1037,13 +1037,13 @@ onUnmounted(() => {
                                 >
                                     <i
                                         :class="[
-                                            'fas',
+                                            'fas text-[10px]',
                                             (conv.optedOut || conv.opted_out)
                                                 ? 'fa-undo'
                                                 : (conv.status === 'human' && !conv.humanRequested && !conv.human_requested_at ? 'fa-robot' : 'fa-headset')
                                         ]"
                                     ></i>
-                                    <span>{{ (conv.optedOut || conv.opted_out) ? 'Reactivar' : (conv.status === 'human' && !conv.humanRequested && !conv.human_requested_at ? 'Bot IA' : 'Atender') }}</span>
+                                    <span>{{ (conv.optedOut || conv.opted_out) ? 'Quitar' : (conv.status === 'human' && !conv.humanRequested && !conv.human_requested_at ? 'Bot' : 'Atender') }}</span>
                                 </button>
                             </div>
                         </div>
@@ -1063,8 +1063,8 @@ onUnmounted(() => {
                 </div>
             </div>
 
-            <!-- Sliding Right Column: Active Thread (only rendered when a conversation is opened) -->
-            <div v-if="selectedConv" class="flex-1 flex flex-col h-full overflow-hidden min-w-0 bg-white">
+            <!-- Sliding Right Column: Active Thread (50% on desktop when a conversation is opened) -->
+            <div v-if="selectedConv" class="w-full lg:w-1/2 flex flex-col h-full overflow-hidden min-w-0 bg-white">
                     <!-- Conversation Header -->
                     <div class="px-3.5 py-2 border-b border-gray-100 bg-gray-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div class="min-w-0">
