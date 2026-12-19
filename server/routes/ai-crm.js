@@ -1554,6 +1554,8 @@ module.exports = function (io) {
             const rawPhoneId = String(req.body?.phoneNumberId || '').trim();
             const rawBusinessId = String(req.body?.businessId || '').trim();
             const redirectUri = String(req.body?.redirectUri || '').trim();
+            const coexistenceMode = Boolean(req.body?.coexistenceMode);
+            const pin = String(req.body?.pin || '').replace(/\D/g, '').slice(0, 6);
 
             if (!code) {
                 return res.status(400).json({ error: 'Falta el código OAuth devuelto por Meta Embedded Signup.' });
@@ -1576,6 +1578,8 @@ module.exports = function (io) {
                     phoneNumberId: rawPhoneId,
                     businessId: rawBusinessId,
                     redirectUri,
+                    coexistenceMode,
+                    pin: pin || undefined,
                 });
             } else {
                 // Standalone fallback using local App ID + App Secret
@@ -1644,6 +1648,31 @@ module.exports = function (io) {
                     wabaSubscribed = Boolean(subRes.status >= 200 && subRes.status < 300 && subRes.data?.success !== false);
                 } catch (_) {}
 
+                let phoneRegistered = false;
+                let phoneRegisterMessage = '';
+                if (!coexistenceMode) {
+                    const regPin = pin || String(process.env.META_WA_REGISTER_PIN || '202601').replace(/\D/g, '').slice(0, 6);
+                    if (/^\d{6}$/.test(regPin)) {
+                        try {
+                            const regRes = await axios.post(
+                                `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(phoneNumberId)}/register`,
+                                { messaging_product: 'whatsapp', pin: regPin },
+                                {
+                                    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+                                    timeout: 12000,
+                                    validateStatus: () => true,
+                                }
+                            );
+                            phoneRegistered = Boolean(regRes.status >= 200 && regRes.status < 300 && regRes.data?.success !== false);
+                            phoneRegisterMessage = phoneRegistered
+                                ? 'Línea registrada en Cloud API.'
+                                : (regRes.data?.error?.message || `HTTP ${regRes.status}`);
+                        } catch (regErr) {
+                            phoneRegisterMessage = regErr.message;
+                        }
+                    }
+                }
+
                 let displayPhone = '';
                 let verifiedName = '';
                 let qualityRating = '';
@@ -1661,7 +1690,7 @@ module.exports = function (io) {
                     }
                 } catch (_) {}
 
-                result = { accessToken, wabaId, phoneNumberId, displayPhone, verifiedName, qualityRating, wabaSubscribed };
+                result = { accessToken, wabaId, phoneNumberId, displayPhone, verifiedName, qualityRating, wabaSubscribed, phoneRegistered, phoneRegisterMessage };
             }
 
             if (!result?.accessToken || !result?.phoneNumberId || !result?.wabaId) {
@@ -1731,6 +1760,85 @@ module.exports = function (io) {
                     ? (err.message || 'No se pudo completar el enlace con Meta Embedded Signup')
                     : 'No se pudo completar la vinculación con WhatsApp. Intenta de nuevo.'
             });
+        }
+    });
+
+    router.post('/register-phone', verifyToken, requireRole(['admin']), async (req, res) => {
+        try {
+            const isMaster = isSupportMasterUser(req.user);
+            const current = await ensureConfigRow();
+            const phoneNumberId = String(current.phone_number_id || '').trim();
+            const rawToken = decryptSecret(current.access_token_enc);
+            const pin = String(req.body?.pin || process.env.META_WA_REGISTER_PIN || '202601').replace(/\D/g, '').slice(0, 6);
+
+            if (!phoneNumberId || !rawToken) {
+                return res.status(400).json({ error: 'Primero vincula una línea de WhatsApp antes de activarla.' });
+            }
+            if (!/^\d{6}$/.test(pin)) {
+                return res.status(400).json({ error: 'Ingresa un PIN de 6 dígitos para registrar la línea en Cloud API.' });
+            }
+
+            const regRes = await axios.post(
+                `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(phoneNumberId)}/register`,
+                { messaging_product: 'whatsapp', pin },
+                {
+                    headers: { Authorization: `Bearer ${rawToken}`, 'Content-Type': 'application/json' },
+                    timeout: 12000,
+                    maxRedirects: 0,
+                    validateStatus: () => true,
+                }
+            );
+
+            if (regRes.status < 200 || regRes.status >= 300 || regRes.data?.success === false) {
+                const metaErr = regRes.data?.error?.message || `Meta respondió HTTP ${regRes.status}`;
+                return res.status(400).json({ error: `No se pudo activar la línea: ${metaErr}` });
+            }
+
+            let displayPhone = current.display_phone || '';
+            let verifiedName = current.verified_name || '';
+            let qualityRating = current.quality_rating || '';
+            try {
+                const phoneRes = await axios.get(
+                    `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(phoneNumberId)}`,
+                    {
+                        params: { fields: 'display_phone_number,verified_name,quality_rating' },
+                        headers: { Authorization: `Bearer ${rawToken}` },
+                        timeout: 10000,
+                        validateStatus: () => true,
+                    }
+                );
+                if (phoneRes.status >= 200 && phoneRes.status < 300 && phoneRes.data) {
+                    displayPhone = String(phoneRes.data.display_phone_number || displayPhone);
+                    verifiedName = String(phoneRes.data.verified_name || verifiedName);
+                    qualityRating = String(phoneRes.data.quality_rating || qualityRating);
+                }
+            } catch (_) {}
+
+            await runAsync(
+                `UPDATE crm_whatsapp_config SET
+                    display_phone = COALESCE(NULLIF(?, ''), display_phone),
+                    verified_name = COALESCE(NULLIF(?, ''), verified_name),
+                    quality_rating = COALESCE(NULLIF(?, ''), quality_rating),
+                    connection_status = 'connected',
+                    last_verified_at = CURRENT_TIMESTAMP,
+                    updated_at = CURRENT_TIMESTAMP
+                 WHERE id = 'default'`,
+                [displayPhone, verifiedName, qualityRating]
+            );
+
+            logAudit('CRM_PHONE_REGISTERED', req.user?.id || 'admin', req.ip, { phoneNumberId });
+            const [updated, saasAiPolicy] = await Promise.all([
+                ensureConfigRow(),
+                getAiPolicy().catch(() => ({ managed: false })),
+            ]);
+
+            return res.json({
+                success: true,
+                message: 'Línea registrada y activada en Meta Cloud API. Ya puedes enviar mensajes.',
+                data: sanitizeConfigForClient(updated, req, saasAiPolicy, isMaster),
+            });
+        } catch (err) {
+            return res.status(500).json({ error: err.message || 'Error activando la línea en Meta Cloud API' });
         }
     });
 

@@ -35,6 +35,8 @@ const reviewsList = ref([]);
 const isLoadingReviews = ref(false);
 const embeddedInfo = ref(null);
 const isConnectingEmbedded = ref(false);
+const isRegisteringPhone = ref(false);
+const registerPinInput = ref('202601');
 const embeddedError = ref('');
 const coexistenceMode = ref(false);
 const showDpaModal = ref(false);
@@ -770,6 +772,7 @@ async function launchEmbeddedSignup() {
             wabaId: capturedSession.wabaId || undefined,
             phoneNumberId: capturedSession.phoneNumberId || undefined,
             businessId: capturedSession.businessId || undefined,
+            coexistenceMode: coexistenceMode.value,
         });
 
         if (res?.data) {
@@ -813,6 +816,28 @@ async function disconnectEmbedded() {
         null,
         'Desvincular'
     );
+}
+
+async function registerPhoneInMeta() {
+    if (!isEnabledAndAdmin.value || isRegisteringPhone.value) return;
+    const cleanPin = String(registerPinInput.value || '').replace(/\D/g, '').slice(0, 6);
+    if (!/^\d{6}$/.test(cleanPin)) {
+        toast('Ingresa un PIN numérico de 6 dígitos para registrar la línea.', 'warning');
+        return;
+    }
+    isRegisteringPhone.value = true;
+    try {
+        const res = await ApiClient.post('/ai-crm/register-phone', { pin: cleanPin });
+        if (res?.data) {
+            applyConfigData(res.data);
+        }
+        embeddedError.value = '';
+        toast(res?.message || 'Línea activada en Meta Cloud API.', 'success');
+    } catch (err) {
+        toast(extractErrorMessage(err, 'No se pudo activar la línea en Meta Cloud API.'), 'error');
+    } finally {
+        isRegisteringPhone.value = false;
+    }
 }
 
 function handleTabOpened() {
@@ -1169,6 +1194,40 @@ onUnmounted(() => {
                         >
                             Desvincular
                         </button>
+                    </div>
+
+                    <div
+                        v-if="form.connectionStatus === 'connected' && (!form.qualityRating || String(form.qualityRating).toUpperCase() === 'UNKNOWN')"
+                        class="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                        <div class="text-xs text-amber-900 space-y-0.5">
+                            <p class="font-bold flex items-center gap-1.5">
+                                <i class="fas fa-key text-amber-600"></i>
+                                Falta activar el envío saliente en Meta Cloud API
+                            </p>
+                            <p class="text-[11px] text-amber-800">
+                                Tu número ya recibe mensajes, pero Meta exige registrar un PIN de 6 dígitos (verificación en 2 pasos) para evitar el error <code>#133010</code> al responder.
+                            </p>
+                        </div>
+                        <div class="flex items-center gap-2 shrink-0">
+                            <input
+                                v-model="registerPinInput"
+                                type="text"
+                                inputmode="numeric"
+                                maxlength="6"
+                                placeholder="PIN 6 dígitos"
+                                class="w-28 px-2.5 py-1.5 rounded-xl border border-amber-300 bg-white text-xs font-mono text-center"
+                            />
+                            <button
+                                type="button"
+                                @click="registerPhoneInMeta"
+                                :disabled="isRegisteringPhone"
+                                class="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                            >
+                                <i :class="['fas mr-1', isRegisteringPhone ? 'fa-spinner fa-spin' : 'fa-check']"></i>
+                                {{ isRegisteringPhone ? 'Activando...' : 'Activar Envío' }}
+                            </button>
+                        </div>
                     </div>
 
                     <div v-if="isMasterAdmin && embeddedInfo?.mode === 'standalone'" class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
