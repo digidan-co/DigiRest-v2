@@ -99,10 +99,11 @@ const io = new Server(server, {
     }
 });
 
-// Security Middleware
+// Security Middleware (allow-popups required so Meta FB.login Embedded Signup can return OAuth code)
 app.use(helmet({
     contentSecurityPolicy: false,
-    crossOriginEmbedderPolicy: false
+    crossOriginEmbedderPolicy: false,
+    crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' }
 }));
 
 // CSP enforcement (sin 'unsafe-eval')

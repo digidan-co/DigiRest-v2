@@ -523,14 +523,23 @@ async function regenerateVerifyToken() {
 
 async function testMetaConnection() {
     if (!isEnabledAndAdmin.value || isTestingMeta.value) return;
+    if (form.providerMode === 'tech_provider' && !form.hasAccessToken && !form.accessTokenInput.trim()) {
+        const msg = 'Primero vincula una línea con el botón "Conectar WhatsApp con Facebook".';
+        lastMetaTestResult.value = { ok: false, message: msg };
+        toast(msg, 'warning');
+        return;
+    }
     isTestingMeta.value = true;
     lastMetaTestResult.value = null;
     try {
-        const payload = {
-            phoneNumberId: form.phoneNumberId.trim() || undefined,
-            wabaId: form.wabaId.trim() || undefined,
-            accessToken: form.accessTokenInput.trim() || undefined,
-        };
+        const isTech = form.providerMode === 'tech_provider';
+        const payload = isTech
+            ? {}
+            : {
+                phoneNumberId: form.phoneNumberId.trim() || undefined,
+                wabaId: form.wabaId.trim() || undefined,
+                accessToken: form.accessTokenInput.trim() || undefined,
+            };
         const res = await ApiClient.post('/ai-crm/test-meta-connection', payload);
         if (res?.data) {
             applyConfigData(res.data);
@@ -918,7 +927,7 @@ onUnmounted(() => {
                                 : 'Atiende conversaciones en tiempo real, responde dudas de tu carta y envía avisos automáticos de pedidos por WhatsApp.')
                             : 'Atiende conversaciones de WhatsApp en tiempo real, toma el control humano cuando el cliente lo requiera y consulta pedidos.' }}
                     </p>
-                    <div v-if="isAdmin && (form.displayPhone || form.verifiedName)" class="flex flex-wrap items-center gap-2 mt-2 text-[11px] text-gray-600">
+                    <div v-if="isAdmin && form.connectionStatus === 'connected' && (form.displayPhone || form.verifiedName)" class="flex flex-wrap items-center gap-2 mt-2 text-[11px] text-gray-600">
                         <span v-if="form.verifiedName" class="px-2 py-0.5 rounded-lg bg-gray-100 font-semibold">
                             <i class="fas fa-store text-gray-400 mr-1"></i>{{ form.verifiedName }}
                         </span>
