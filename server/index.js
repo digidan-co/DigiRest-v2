@@ -792,13 +792,28 @@ function archivePreviousDayNotes() {
 scheduleNightlyNotesArchive();
 
 // Public customer reviews endpoint (never exposes customer phone PII)
+// Mantener solo las últimas 10 reseñas de 4 y 5 estrellas en BD
+db.serialize(() => {
+    db.run('DELETE FROM reviews WHERE rating < 4', () => {});
+    db.run(
+        `DELETE FROM reviews
+         WHERE id NOT IN (
+             SELECT id FROM reviews
+             WHERE rating >= 4
+             ORDER BY datetime(created_at) DESC, id DESC
+             LIMIT 10
+         )`,
+        () => {}
+    );
+});
+
 app.get('/api/reviews/public', (req, res) => {
     db.all(
         `SELECT id, order_id, customer_name, rating, comment, created_at
          FROM reviews
-         WHERE published = 1
+         WHERE published = 1 AND rating >= 4
          ORDER BY datetime(created_at) DESC, id DESC
-         LIMIT 20`,
+         LIMIT 10`,
         [],
         (err, rows) => {
             if (err) {

@@ -42,6 +42,7 @@ const uiStore = useUiStore();
 
 const conversations = ref([]);
 const selectedId = ref(null);
+const activeCapsuleId = ref(null);
 const selectedConv = ref(null);
 const selectedCustomer = ref(null);
 const recentOrders = ref([]);
@@ -50,7 +51,13 @@ const messages = ref([]);
 const statusFilter = ref('all');
 const searchQuery = ref('');
 const isLoadingList = ref(false);
+const isLoadingMoreList = ref(false);
+const conversationsHasMore = ref(false);
+const conversationsNextOffset = ref(0);
 const isLoadingThread = ref(false);
+const isLoadingOlderMessages = ref(false);
+const messagesHasMore = ref(false);
+const oldestMessageRowId = ref(0);
 const isSending = ref(false);
 const isUpdatingMode = ref(false);
 const selectionMode = ref(false);
@@ -208,33 +215,57 @@ function msgStatusIcon(status) {
     return 'fas fa-check text-gray-400';
 }
 
-async function loadConversations() {
-    isLoadingList.value = true;
+async function loadConversations(append = false) {
+    if (append) {
+        if (isLoadingMoreList.value || !conversationsHasMore.value) return;
+        isLoadingMoreList.value = true;
+    } else {
+        isLoadingList.value = true;
+        conversationsNextOffset.value = 0;
+    }
     try {
         const params = new URLSearchParams();
         if (statusFilter.value && statusFilter.value !== 'all') params.set('status', statusFilter.value);
         if (searchQuery.value.trim()) params.set('q', searchQuery.value.trim());
+        params.set('limit', '50');
+        params.set('offset', String(append ? conversationsNextOffset.value : 0));
         const res = await ApiClient.get(`/ai-crm/conversations?${params.toString()}`);
-        conversations.value = Array.isArray(res?.data) ? res.data : [];
+        const page = Array.isArray(res?.data) ? res.data : [];
+        if (append) {
+            const existingIds = new Set(conversations.value.map((c) => c.id));
+            for (const item of page) {
+                if (!existingIds.has(item.id)) conversations.value.push(item);
+            }
+        } else {
+            conversations.value = page;
+        }
+        conversationsHasMore.value = Boolean(res?.hasMore);
+        conversationsNextOffset.value = Number(res?.nextOffset ?? conversations.value.length);
     } catch (err) {
         toast(extractError(err, 'No se pudieron cargar las conversaciones.'), 'error');
     } finally {
         isLoadingList.value = false;
+        isLoadingMoreList.value = false;
     }
 }
 
 async function selectConversation(conv) {
     if (!conv?.id) return;
+    activeCapsuleId.value = null;
     selectedId.value = conv.id;
     useTemplateComposer.value = false;
     simComposerRole.value = 'customer';
+    messagesHasMore.value = false;
+    oldestMessageRowId.value = 0;
     isLoadingThread.value = true;
     try {
-        const res = await ApiClient.get(`/ai-crm/conversations/${encodeURIComponent(conv.id)}/messages`);
+        const res = await ApiClient.get(`/ai-crm/conversations/${encodeURIComponent(conv.id)}/messages?limit=80`);
         selectedConv.value = res?.conversation || conv;
         selectedCustomer.value = res?.customer || null;
         recentOrders.value = Array.isArray(res?.recentOrders) ? res.recentOrders : [];
         messages.value = Array.isArray(res?.messages) ? res.messages : [];
+        messagesHasMore.value = Boolean(res?.hasMore);
+        oldestMessageRowId.value = Number(res?.oldestRowId || 0);
         // Update unread badge in list
         const idx = conversations.value.findIndex((c) => c.id === conv.id);
         if (idx >= 0) conversations.value[idx].unread_count = 0;
@@ -243,6 +274,86 @@ async function selectConversation(conv) {
         toast(extractError(err, 'No se pudo cargar el historial del chat.'), 'error');
     } finally {
         isLoadingThread.value = false;
+    }
+}
+
+function handleCapsuleClick(conv) {
+    if (!conv?.id) return;
+    activeCapsuleId.value = activeCapsuleId.value === conv.id ? null : conv.id;
+}
+
+async function openCapsuleChat(conv) {
+    await selectConversation(conv);
+}
+
+async function openCapsuleQuickAction(conv) {
+    if (!conv?.id) return;
+    activeCapsuleId.value = null;
+    await selectConversation(conv);
+    if (conv.optedOut || conv.opted_out) {
+        await changeMode('bot', true);
+    } else if (conv.status === 'human' && !conv.humanRequested && !conv.human_requested_at) {
+        await changeMode('bot');
+    } else {
+        await changeMode('human');
+    }
+}
+
+function closeConversationPanel() {
+    activeCapsuleId.value = null;
+    selectedId.value = null;
+    selectedConv.value = null;
+    selectedCustomer.value = null;
+    recentOrders.value = [];
+    messages.value = [];
+    messagesHasMore.value = false;
+    oldestMessageRowId.value = 0;
+    selectionMode.value = false;
+    selectedMessageIds.value = [];
+}
+
+function capsuleStateIcon(conv) {
+    if (conv.optedOut || conv.opted_out) {
+        return { icon: 'fas fa-ban', classes: 'bg-red-100 text-red-600' };
+    }
+    if (conv.humanRequested || conv.human_requested_at) {
+        return { icon: 'fas fa-headset animate-bounce', classes: 'bg-amber-500 text-white shadow-sm' };
+    }
+    if (conv.status === 'human') {
+        return { icon: 'fas fa-user-tie', classes: 'bg-indigo-100 text-indigo-700' };
+    }
+    if (conv.status === 'closed') {
+        return { icon: 'fas fa-check-circle', classes: 'bg-gray-100 text-gray-500' };
+    }
+    return { icon: 'fas fa-robot', classes: 'bg-emerald-100 text-emerald-700' };
+}
+
+async function loadOlderMessages() {
+    if (!selectedConv.value?.id || isLoadingOlderMessages.value || !messagesHasMore.value || !oldestMessageRowId.value) return;
+    isLoadingOlderMessages.value = true;
+    const el = threadEl.value;
+    const prevScrollHeight = el ? el.scrollHeight : 0;
+    const prevScrollTop = el ? el.scrollTop : 0;
+    try {
+        const res = await ApiClient.get(
+            `/ai-crm/conversations/${encodeURIComponent(selectedConv.value.id)}/messages?limit=80&beforeRowId=${oldestMessageRowId.value}`
+        );
+        const older = Array.isArray(res?.messages) ? res.messages : [];
+        if (older.length > 0) {
+            const existingIds = new Set(messages.value.map((m) => m.id));
+            const uniqueOlder = older.filter((m) => !existingIds.has(m.id));
+            messages.value = [...uniqueOlder, ...messages.value];
+            await nextTick();
+            if (el) {
+                el.scrollTop = el.scrollHeight - prevScrollHeight + prevScrollTop;
+            }
+        }
+        messagesHasMore.value = Boolean(res?.hasMore);
+        if (res?.oldestRowId) oldestMessageRowId.value = Number(res.oldestRowId);
+    } catch (err) {
+        toast(extractError(err, 'No se pudieron cargar mensajes anteriores.'), 'error');
+    } finally {
+        isLoadingOlderMessages.value = false;
     }
 }
 
@@ -786,118 +897,186 @@ onUnmounted(() => {
             </div>
         </div>
 
-        <!-- Main Split Inbox -->
+        <!-- Main Capsules + Sliding Chat Column -->
         <div
             :class="[
-                'bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden grid grid-cols-1 lg:grid-cols-12',
+                'bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden flex flex-col lg:flex-row transition-all duration-300',
                 popout ? 'h-[calc(100vh-7.5rem)] min-h-[440px]' : 'h-[540px] min-h-[440px]'
             ]"
         >
-            <!-- Left Pane: Conversations List -->
+            <!-- Capsules Area (Full width when no chat open; slides left when a chat opens) -->
             <div
-                class="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-gray-100 flex flex-col h-full overflow-hidden"
+                :class="[
+                    'flex flex-col h-full overflow-hidden transition-all duration-300',
+                    selectedConv
+                        ? 'hidden lg:flex lg:w-[300px] xl:w-[330px] lg:border-r border-gray-100 shrink-0'
+                        : 'w-full'
+                ]"
             >
-                <div class="p-2 border-b border-gray-100">
-                    <div class="relative">
+                <div class="p-2.5 border-b border-gray-100 flex items-center justify-between gap-2 bg-gray-50/40">
+                    <div class="relative flex-1 min-w-0">
                         <i class="fas fa-search absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-[11px]"></i>
                         <input
                             v-model="searchQuery"
                             type="text"
                             placeholder="Buscar cliente, teléfono o mensaje..."
-                            class="w-full pl-7 pr-2.5 py-1.5 rounded-lg bg-gray-50 border border-gray-200 text-[11px] focus:outline-none focus:ring-2 focus:ring-gray-900/10"
+                            class="w-full pl-7 pr-2.5 py-1.5 rounded-xl bg-white border border-gray-200 text-[11px] focus:outline-none focus:ring-2 focus:ring-gray-900/10"
                         />
                     </div>
+                    <span class="text-[10px] font-bold text-gray-400 shrink-0 px-1.5">
+                        {{ conversations.length }} chat{{ conversations.length === 1 ? '' : 's' }}
+                    </span>
                 </div>
 
-                <div v-if="conversations.length === 0" class="flex-1 flex flex-col items-center justify-center p-5 text-center text-gray-400">
-                    <i class="fab fa-whatsapp text-2xl mb-1.5 text-gray-300"></i>
+                <div v-if="conversations.length === 0" class="flex-1 flex flex-col items-center justify-center p-6 text-center text-gray-400">
+                    <i class="fab fa-whatsapp text-3xl mb-2 text-gray-300"></i>
                     <p class="text-xs font-bold text-gray-600">Sin conversaciones todavía</p>
-                    <p class="text-[11px] mt-0.5">
-                        Cuando recibas mensajes de WhatsApp por Meta o uses el <strong>Simulador IA</strong> aparecerán aquí en tiempo real.
+                    <p class="text-[11px] mt-0.5 max-w-xs">
+                        Cuando recibas mensajes de WhatsApp por Meta o uses el <strong>Simulador IA</strong> aparecerán como cápsulas aquí en tiempo real.
                     </p>
                 </div>
 
-                <div v-else class="flex-1 overflow-y-auto divide-y divide-gray-100">
-                    <button
-                        v-for="conv in conversations"
-                        :key="conv.id"
-                        type="button"
-                        @click="selectConversation(conv)"
+                <div v-else class="flex-1 overflow-y-auto p-3" @click.self="activeCapsuleId = null">
+                    <div
                         :class="[
-                            'w-full text-left px-2.5 py-2 transition-all hover:bg-gray-50 flex flex-col gap-1 cursor-pointer',
-                            (conv.humanRequested || conv.human_requested_at)
-                                ? 'bg-amber-50/90 border-l-4 border-l-amber-500'
-                                : (selectedId === conv.id ? 'bg-gray-100/90' : '')
+                            'grid gap-2.5',
+                            selectedConv
+                                ? 'grid-cols-1'
+                                : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
                         ]"
                     >
-                        <div class="flex items-center justify-between gap-1.5">
-                            <div class="flex items-center gap-1.5 min-w-0">
-                                <span class="text-[12px] font-bold text-gray-800 truncate">
+                        <div
+                            v-for="conv in conversations"
+                            :key="conv.id"
+                            @click="handleCapsuleClick(conv)"
+                            @dblclick="openCapsuleChat(conv)"
+                            :class="[
+                                'relative h-[74px] rounded-2xl border px-3 py-2 flex flex-col justify-between transition-all duration-200 cursor-pointer select-none overflow-hidden',
+                                (conv.humanRequested || conv.human_requested_at)
+                                    ? 'bg-amber-50/90 border-amber-400 shadow-xs ring-1 ring-amber-300/60'
+                                    : (selectedId === conv.id
+                                        ? 'bg-gray-100 border-gray-400 shadow-xs'
+                                        : 'bg-white border-gray-200/90 hover:border-gray-300 hover:shadow-xs')
+                            ]"
+                        >
+                            <!-- Row 1: State Icon + Truncated Name + Unread Count -->
+                            <div class="flex items-center gap-2 min-w-0">
+                                <span
+                                    :class="[
+                                        'w-7 h-7 rounded-full flex items-center justify-center shrink-0 text-[11px]',
+                                        capsuleStateIcon(conv).classes
+                                    ]"
+                                    :title="convBadge(conv).text"
+                                >
+                                    <i :class="capsuleStateIcon(conv).icon"></i>
+                                </span>
+                                <span class="text-[12px] font-bold text-gray-800 truncate flex-1 min-w-0" :title="conv.customer_name || conv.wa_phone">
                                     {{ conv.customer_name || conv.wa_phone }}
                                 </span>
                                 <span
                                     v-if="conv.unread_count > 0"
-                                    class="px-1.5 py-0 rounded-full bg-emerald-600 text-white text-[9.5px] font-bold shrink-0"
+                                    class="min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold inline-flex items-center justify-center shrink-0 shadow-xs"
+                                    :title="`${conv.unread_count} mensaje(s) sin leer`"
                                 >
-                                    {{ conv.unread_count }}
+                                    {{ conv.unread_count > 99 ? '99+' : conv.unread_count }}
                                 </span>
                             </div>
-                            <span class="text-[9.5px] text-gray-400 shrink-0">{{ formatTime(conv.last_message_at) }}</span>
-                        </div>
-                        <p class="text-[11px] text-gray-600 truncate leading-tight">
-                            {{ conv.last_message_preview || 'Sin mensajes' }}
-                        </p>
-                        <div class="flex flex-wrap items-center justify-between gap-1">
-                            <div class="flex flex-wrap items-center gap-1">
-                                <span
-                                    :class="[
-                                        'px-1.5 py-0.5 rounded text-[9.5px] font-bold border inline-flex items-center gap-1',
-                                        convBadge(conv).classes,
-                                        (conv.humanRequested || conv.human_requested_at) ? 'animate-pulse' : ''
-                                    ]"
-                                >
-                                    <i v-if="conv.humanRequested || conv.human_requested_at" class="fas fa-headset text-[9px]"></i>
-                                    {{ convBadge(conv).text }}
-                                </span>
-                                <span
-                                    v-if="conv.isSimulated || conv.is_simulated"
-                                    class="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200"
-                                >
-                                    Simulador
-                                </span>
-                                <span
-                                    v-else
-                                    :class="[
-                                        'px-1.5 py-0.5 rounded text-[9.5px] font-semibold',
-                                        conv.within24h ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
-                                    ]"
-                                >
-                                    {{ conv.within24h ? '24h OK' : '>24h' }}
-                                </span>
+
+                            <!-- Row 2: Compact Status Hint + Time -->
+                            <div class="flex items-center justify-between gap-2 text-[10px]">
+                                <div class="flex items-center gap-1.5 min-w-0 truncate">
+                                    <span
+                                        v-if="conv.humanRequested || conv.human_requested_at"
+                                        class="font-bold text-amber-800 animate-pulse truncate"
+                                    >
+                                        Solicita humano
+                                    </span>
+                                    <span v-else-if="conv.isSimulated || conv.is_simulated" class="px-1.5 py-0 rounded bg-indigo-50 text-indigo-700 font-bold">
+                                        Simulador
+                                    </span>
+                                    <span
+                                        v-else
+                                        :class="[
+                                            'px-1.5 py-0 rounded font-semibold',
+                                            conv.within24h ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+                                        ]"
+                                    >
+                                        {{ conv.within24h ? '24h OK' : '>24h' }}
+                                    </span>
+                                </div>
+                                <span class="text-gray-400 font-medium shrink-0">{{ formatTime(conv.last_message_at) }}</span>
                             </div>
-                            <span class="text-[9.5px] font-mono text-gray-400">{{ conv.wa_phone }}</span>
+
+                            <!-- Overlay with 2 Action Buttons when capsule is clicked -->
+                            <div
+                                v-if="activeCapsuleId === conv.id"
+                                @click.stop
+                                class="absolute inset-0 bg-gray-900/75 backdrop-blur-[1.5px] rounded-2xl flex items-center justify-center gap-2 px-2.5 animate-fade-in"
+                            >
+                                <button
+                                    type="button"
+                                    @click="openCapsuleChat(conv)"
+                                    class="px-3 py-1.5 rounded-xl bg-white hover:bg-gray-100 text-gray-900 text-[11px] font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer active:scale-95 transition-transform"
+                                    title="Abrir conversación"
+                                >
+                                    <i class="fas fa-comments text-emerald-600"></i>
+                                    <span>Abrir</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    @click="openCapsuleQuickAction(conv)"
+                                    :class="[
+                                        'px-3 py-1.5 rounded-xl text-white text-[11px] font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer active:scale-95 transition-transform',
+                                        (conv.optedOut || conv.opted_out)
+                                            ? 'bg-amber-600 hover:bg-amber-700'
+                                            : (conv.status === 'human' && !conv.humanRequested && !conv.human_requested_at
+                                                ? 'bg-emerald-600 hover:bg-emerald-700'
+                                                : 'bg-indigo-600 hover:bg-indigo-700')
+                                    ]"
+                                    :title="(conv.optedOut || conv.opted_out) ? 'Quitar Opt-Out y abrir' : (conv.status === 'human' && !conv.humanRequested && !conv.human_requested_at ? 'Reactivar Bot IA' : 'Tomar control humano y abrir')"
+                                >
+                                    <i
+                                        :class="[
+                                            'fas',
+                                            (conv.optedOut || conv.opted_out)
+                                                ? 'fa-undo'
+                                                : (conv.status === 'human' && !conv.humanRequested && !conv.human_requested_at ? 'fa-robot' : 'fa-headset')
+                                        ]"
+                                    ></i>
+                                    <span>{{ (conv.optedOut || conv.opted_out) ? 'Reactivar' : (conv.status === 'human' && !conv.humanRequested && !conv.human_requested_at ? 'Bot IA' : 'Atender') }}</span>
+                                </button>
+                            </div>
                         </div>
-                    </button>
+                    </div>
+
+                    <div v-if="conversationsHasMore" class="mt-3 text-center">
+                        <button
+                            type="button"
+                            @click="loadConversations(true)"
+                            :disabled="isLoadingMoreList"
+                            class="px-4 py-1.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-[11px] font-bold text-gray-600 cursor-pointer disabled:opacity-50"
+                        >
+                            <i :class="['fas mr-1', isLoadingMoreList ? 'fa-spinner fa-spin' : 'fa-chevron-down']"></i>
+                            {{ isLoadingMoreList ? 'Cargando...' : 'Cargar más conversaciones' }}
+                        </button>
+                    </div>
                 </div>
             </div>
 
-            <!-- Right Pane: Active Thread & Customer Mini-CRM -->
-            <div class="lg:col-span-8 flex flex-col h-full overflow-hidden">
-                <div v-if="!selectedConv" class="flex-1 flex flex-col items-center justify-center p-6 text-center text-gray-400">
-                    <div class="w-12 h-12 rounded-2xl bg-gray-100 text-gray-400 flex items-center justify-center text-xl mb-2.5">
-                        <i class="fas fa-comments"></i>
-                    </div>
-                    <p class="text-sm font-bold text-gray-700">Selecciona una conversación</p>
-                    <p class="text-xs text-gray-400 mt-1 max-w-sm">
-                        Podrás leer el historial, tomar el control humano en 1 clic, ver sus pedidos en DigiRest o responder cumpliendo la ventana de 24 horas de Meta.
-                    </p>
-                </div>
-
-                <template v-else>
+            <!-- Sliding Right Column: Active Thread (only rendered when a conversation is opened) -->
+            <div v-if="selectedConv" class="flex-1 flex flex-col h-full overflow-hidden min-w-0 bg-white">
                     <!-- Conversation Header -->
                     <div class="px-3.5 py-2 border-b border-gray-100 bg-gray-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div class="min-w-0">
                             <div class="flex flex-wrap items-center gap-1.5">
+                                <button
+                                    type="button"
+                                    @click="closeConversationPanel"
+                                    class="w-7 h-7 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 text-gray-600 inline-flex items-center justify-center cursor-pointer shrink-0 lg:hidden"
+                                    title="Volver a conversaciones"
+                                >
+                                    <i class="fas fa-arrow-left text-[11px]"></i>
+                                </button>
                                 <h4 class="text-xs sm:text-sm font-bold text-gray-800 truncate">{{ selectedConv.customer_name || selectedConv.wa_phone }}</h4>
                                 <span class="text-[10.5px] font-mono text-gray-500">{{ selectedConv.wa_phone }}</span>
                                 <span :class="['px-2 py-0.5 rounded-full text-[9.5px] font-bold border inline-flex items-center gap-1', convBadge(selectedConv).classes]">
@@ -994,6 +1173,14 @@ onUnmounted(() => {
                             >
                                 <i class="fas fa-trash-alt"></i>
                             </button>
+                            <button
+                                type="button"
+                                @click="closeConversationPanel"
+                                class="w-7 h-7 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 text-gray-600 hover:text-gray-900 inline-flex items-center justify-center cursor-pointer transition-colors"
+                                title="Cerrar conversación"
+                            >
+                                <i class="fas fa-times text-xs"></i>
+                            </button>
                         </div>
                     </div>
 
@@ -1027,6 +1214,17 @@ onUnmounted(() => {
                     <div ref="threadEl" class="flex-1 overflow-y-auto px-3 pb-2.5 pt-3.5 space-y-2.5 bg-slate-50">
                         <div v-if="isLoadingThread" class="text-center py-6 text-xs text-gray-400">
                             <i class="fas fa-spinner fa-spin mr-1"></i>Cargando mensajes...
+                        </div>
+                        <div v-else-if="messagesHasMore" class="text-center pb-1">
+                            <button
+                                type="button"
+                                @click="loadOlderMessages"
+                                :disabled="isLoadingOlderMessages"
+                                class="px-3 py-1 rounded-full bg-white border border-gray-200 hover:bg-gray-100 text-[10.5px] font-bold text-gray-600 shadow-xs cursor-pointer disabled:opacity-50"
+                            >
+                                <i :class="['fas mr-1', isLoadingOlderMessages ? 'fa-spinner fa-spin' : 'fa-history']"></i>
+                                {{ isLoadingOlderMessages ? 'Cargando...' : 'Cargar mensajes anteriores' }}
+                            </button>
                         </div>
 
                         <div
@@ -1268,7 +1466,6 @@ onUnmounted(() => {
                             </div>
                         </template>
                     </div>
-                </template>
             </div>
         </div>
     </div>
@@ -1303,5 +1500,14 @@ onUnmounted(() => {
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
     pointer-events: none;
     user-select: none;
+}
+
+.animate-fade-in {
+    animation: crmCapsuleFade 0.16s ease-out;
+}
+
+@keyframes crmCapsuleFade {
+    from { opacity: 0; transform: scale(0.97); }
+    to { opacity: 1; transform: scale(1); }
 }
 </style>

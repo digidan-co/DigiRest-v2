@@ -807,6 +807,8 @@ module.exports = function (io) {
         try {
             const status = String(req.query.status || 'all').trim();
             const q = String(req.query.q || '').trim().toLowerCase();
+            const limit = Math.max(10, Math.min(100, Number(req.query.limit) || 50));
+            const offset = Math.max(0, Number(req.query.offset) || 0);
 
             const conditions = [];
             const params = [];
@@ -829,26 +831,37 @@ module.exports = function (io) {
                 `SELECT c.*,
                         cu.total_orders AS customer_total_orders,
                         cu.total_spent AS customer_total_spent,
-                        cu.address AS customer_address
+                        cu.address AS customer_address,
+                        CASE
+                            WHEN COALESCE(c.is_simulated, 0) = 1
+                              OR c.customer_name = 'Cliente Simulador'
+                              OR EXISTS (SELECT 1 FROM crm_messages m WHERE m.conversation_id = c.id AND m.wa_message_id LIKE 'sim_%' LIMIT 1)
+                            THEN 1 ELSE 0
+                        END AS is_simulated_calc
                  FROM crm_conversations c
                  LEFT JOIN customers cu ON cu.phone = c.customer_id
                  ${whereClause}
                  ORDER BY COALESCE(c.last_message_at, c.created_at) DESC
-                 LIMIT 100`,
-                params
+                 LIMIT ? OFFSET ?`,
+                [...params, limit + 1, offset]
             );
 
-            const data = await Promise.all(
-                rows.map(async (row) => ({
-                    ...row,
-                    optedOut: Boolean(row.opted_out),
-                    isSimulated: await isSimulatedConversation(row),
-                    within24h: isWithin24Hours(row.last_customer_msg_at),
-                    humanRequested: Boolean(row.human_requested_at),
-                }))
-            );
+            const hasMore = rows.length > limit;
+            const pageRows = hasMore ? rows.slice(0, limit) : rows;
+            const data = pageRows.map((row) => ({
+                ...row,
+                optedOut: Boolean(row.opted_out),
+                isSimulated: Boolean(row.is_simulated_calc),
+                within24h: isWithin24Hours(row.last_customer_msg_at),
+                humanRequested: Boolean(row.human_requested_at),
+            }));
 
-            return res.json({ success: true, data });
+            return res.json({
+                success: true,
+                data,
+                hasMore,
+                nextOffset: offset + pageRows.length,
+            });
         } catch (err) {
             return res.status(500).json({ error: 'Error cargando conversaciones del CRM' });
         }
@@ -857,13 +870,17 @@ module.exports = function (io) {
     router.get('/conversations/:id/messages', verifyToken, requireRole(['admin', 'cajero']), checkFeature('aiCrmInbox'), async (req, res) => {
         try {
             const { id } = req.params;
+            const limit = Math.max(10, Math.min(200, Number(req.query.limit) || 80));
+            const beforeRowId = Number(req.query.beforeRowId || 0);
+            const isLoadingOlder = Number.isInteger(beforeRowId) && beforeRowId > 0;
+
             const conv = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [id]);
             if (!conv) {
                 return res.status(404).json({ error: 'Conversación no encontrada' });
             }
 
             const simulated = await isSimulatedConversation(conv);
-            if (conv.unread_count > 0) {
+            if (!isLoadingOlder && conv.unread_count > 0) {
                 await runAsync('UPDATE crm_conversations SET unread_count = 0 WHERE id = ?', [id]);
                 conv.unread_count = 0;
                 if (io) {
@@ -877,17 +894,20 @@ module.exports = function (io) {
                 }
             }
 
-            const [messages, customer, recentOrders] = await Promise.all([
-                allAsync(
-                    `SELECT * FROM crm_messages
-                     WHERE conversation_id = ?
-                     ORDER BY created_at ASC, rowid ASC
-                     LIMIT 200`,
-                    [id]
-                ),
-                matchCustomerByPhone(conv.wa_phone),
-                getRecentCustomerOrders(conv.wa_phone),
+            const msgSql = isLoadingOlder
+                ? `SELECT rowid AS _rowid, * FROM crm_messages WHERE conversation_id = ? AND rowid < ? ORDER BY rowid DESC LIMIT ?`
+                : `SELECT rowid AS _rowid, * FROM crm_messages WHERE conversation_id = ? ORDER BY rowid DESC LIMIT ?`;
+            const msgParams = isLoadingOlder ? [id, beforeRowId, limit + 1] : [id, limit + 1];
+
+            const [rawMessages, customer, recentOrders] = await Promise.all([
+                allAsync(msgSql, msgParams),
+                isLoadingOlder ? Promise.resolve(null) : matchCustomerByPhone(conv.wa_phone),
+                isLoadingOlder ? Promise.resolve([]) : getRecentCustomerOrders(conv.wa_phone),
             ]);
+
+            const hasMore = rawMessages.length > limit;
+            const pageMessages = (hasMore ? rawMessages.slice(0, limit) : rawMessages).reverse();
+            const oldestRowId = pageMessages.length > 0 ? Number(pageMessages[0]._rowid || 0) : 0;
 
             return res.json({
                 success: true,
@@ -900,7 +920,9 @@ module.exports = function (io) {
                 },
                 customer,
                 recentOrders,
-                messages,
+                messages: pageMessages,
+                hasMore,
+                oldestRowId,
             });
         } catch (err) {
             return res.status(500).json({ error: 'Error cargando historial de mensajes' });
@@ -1459,8 +1481,9 @@ module.exports = function (io) {
             const rows = await allAsync(
                 `SELECT id, order_id, customer_name, phone, rating, comment, source, published, created_at
                  FROM reviews
+                 WHERE rating >= 4
                  ORDER BY datetime(created_at) DESC, id DESC
-                 LIMIT 100`
+                 LIMIT 10`
             );
             return res.json({ success: true, data: rows || [] });
         } catch (err) {
