@@ -212,6 +212,7 @@ function msgStatusIcon(status) {
     if (s === 'delivered') return 'fas fa-check-double text-gray-400';
     if (s === 'failed') return 'fas fa-exclamation-circle text-red-400';
     if (s === 'simulated') return 'fas fa-flask text-amber-300';
+    if (s === 'app_echo') return 'fas fa-mobile-alt text-gray-300';
     return 'fas fa-check text-gray-400';
 }
 

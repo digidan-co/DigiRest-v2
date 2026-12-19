@@ -2069,7 +2069,7 @@ async function processWebhookPayload(payload, io = null, botFeatureEnabled = tru
                         messageType: extracted.type,
                         content: extracted.text,
                         mediaUrl: null,
-                        status: 'sent',
+                        status: 'app_echo',
                         isCustomerMessage: false,
                         io,
                     });
@@ -2093,7 +2093,7 @@ async function processWebhookPayload(payload, io = null, botFeatureEnabled = tru
                     ? formatMetaApiError(st.errors[0])
                     : null;
                 await runAsync(
-                    `UPDATE crm_messages SET status = ?, error_message = COALESCE(?, error_message) WHERE wa_message_id = ?`,
+                    `UPDATE crm_messages SET status = ?, error_message = COALESCE(?, error_message) WHERE wa_message_id = ? AND COALESCE(status, '') != 'app_echo'`,
                     [String(st.status), errText, String(st.id)]
                 );
                 if (io) {
@@ -2580,24 +2580,24 @@ async function getCrmMetricsSummary() {
             `SELECT
                 SUM(CASE WHEN direction = 'outbound'
                           AND COALESCE(message_type, 'text') != 'template'
-                          AND COALESCE(status, '') NOT IN ('failed', 'simulated')
+                          AND COALESCE(status, '') NOT IN ('failed', 'simulated', 'app_echo')
                           AND COALESCE(wa_message_id, '') NOT LIKE 'sim_%'
                          THEN 1 ELSE 0 END) AS service_sent_month,
                 SUM(CASE WHEN direction = 'outbound'
                           AND sender_type = 'bot'
                           AND COALESCE(message_type, 'text') != 'template'
-                          AND COALESCE(status, '') NOT IN ('failed', 'simulated')
+                          AND COALESCE(status, '') NOT IN ('failed', 'simulated', 'app_echo')
                           AND COALESCE(wa_message_id, '') NOT LIKE 'sim_%'
                          THEN 1 ELSE 0 END) AS service_bot_month,
                 SUM(CASE WHEN direction = 'outbound'
                           AND sender_type = 'human'
                           AND COALESCE(message_type, 'text') != 'template'
-                          AND COALESCE(status, '') NOT IN ('failed', 'simulated')
+                          AND COALESCE(status, '') NOT IN ('failed', 'simulated', 'app_echo')
                           AND COALESCE(wa_message_id, '') NOT LIKE 'sim_%'
                          THEN 1 ELSE 0 END) AS service_human_month,
                 SUM(CASE WHEN direction = 'outbound'
                           AND message_type = 'template'
-                          AND COALESCE(status, '') NOT IN ('failed', 'simulated')
+                          AND COALESCE(status, '') NOT IN ('failed', 'simulated', 'app_echo')
                           AND COALESCE(wa_message_id, '') NOT LIKE 'sim_%'
                          THEN 1 ELSE 0 END) AS templates_sent_month
              FROM crm_messages
