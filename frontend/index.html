@@ -1878,16 +1878,22 @@
 
                                 <!-- Mensajes de WhatsApp (Notificaciones Manuales por Estado) -->
                                 <div class="bg-gray-50/70 p-5 rounded-2xl border border-gray-200/70 shadow-2xs space-y-3">
-                                    <div class="flex items-center gap-2.5 pb-2 border-b border-gray-200/70">
-                                        <span class="w-7 h-7 rounded-lg bg-green-100 text-green-600 flex items-center justify-center">
-                                            <i class="fab fa-whatsapp text-sm"></i>
-                                        </span>
-                                        <div>
-                                            <h4 class="font-bold text-gray-800 text-sm">Plantillas de Mensajes WhatsApp (Envío Manual)</h4>
-                                            <p class="text-[10px] text-gray-400">Personaliza los textos prellenados al notificar por WhatsApp Web según el estado del pedido.</p>
+                                    <div class="flex items-center justify-between gap-3">
+                                        <div class="flex items-center gap-2.5 min-w-0">
+                                            <span class="w-7 h-7 rounded-lg bg-green-100 text-green-600 flex items-center justify-center shrink-0">
+                                                <i class="fab fa-whatsapp text-sm"></i>
+                                            </span>
+                                            <div>
+                                                <h4 class="font-bold text-gray-800 text-sm">Mensajes WhatsApp (Envío Manual)</h4>
+                                                <p class="text-[10px] text-gray-400">Muestra el botón de WhatsApp en Pedidos y personaliza las plantillas manuales por estado.</p>
+                                            </div>
                                         </div>
+                                        <label class="relative inline-flex items-center cursor-pointer shrink-0" title="Activar o desactivar envío manual por WhatsApp">
+                                            <input type="checkbox" id="conf-manual-wa-enabled" class="sr-only peer" checked>
+                                            <div class="relative w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-green-600"></div>
+                                        </label>
                                     </div>
-                                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                    <div id="conf-wa-manual-body" class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3 border-t border-gray-200/70">
                                         <div>
                                             <label class="text-[10px] font-bold text-gray-400 uppercase ml-1">Recibido</label>
                                             <textarea id="conf-wa-recibido" rows="2" class="w-full p-2 bg-white border border-gray-200 rounded-lg outline-none focus:border-green-500 transition-colors text-xs resize-none" placeholder="Mensaje para estado Recibido"></textarea>

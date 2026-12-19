@@ -219,7 +219,7 @@ const uploadsStaticOptions = {
     setHeaders: (res, filePath) => {
         // Prevent search engines and crawlers from indexing receipts/proofs or uploaded files
         res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
-        if (/\.(webp|png|jpg|jpeg|gif)$/i.test(filePath)) {
+        if (/\.(webp|png|jpg|jpeg|gif|ogg|mp3|m4a|aac|wav|webm|amr)$/i.test(filePath)) {
             res.setHeader('Cache-Control', 'public, max-age=86400');
         }
     }

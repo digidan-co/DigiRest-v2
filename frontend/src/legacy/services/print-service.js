@@ -1,7 +1,8 @@
 import { formatMoney, getSafeDate, escapeHtml } from '../utils/helpers.js';
 import { state } from '../core/state.js';
+import { markOrderComandaPrintedAuto } from './order-service.js';
 
-export const printOrder = (order) => {
+export const printOrder = (order, { autoMarkComanda = true } = {}) => {
     const dateObj = getSafeDate(order.timestamp || order.date);
     const formattedDate = dateObj.toLocaleString('es-CO', { timeZone: 'America/Bogota' });
 
@@ -283,9 +284,11 @@ export const printOrder = (order) => {
     doc.close();
 
     setTimeout(() => {
+        let printDispatched = false;
         try {
             iframe.contentWindow.focus();
             iframe.contentWindow.print();
+            printDispatched = true;
         } catch (e) {
             console.error('Error invocando impresión vía iframe:', e);
             const printWindow = window.open('', '', 'width=300,height=600');
@@ -294,8 +297,12 @@ export const printOrder = (order) => {
                 printWindow.document.close();
                 printWindow.focus();
                 printWindow.print();
+                printDispatched = true;
             }
         } finally {
+            if (printDispatched && autoMarkComanda) {
+                markOrderComandaPrintedAuto(order);
+            }
             setTimeout(() => {
                 iframe.remove();
             }, 3000);

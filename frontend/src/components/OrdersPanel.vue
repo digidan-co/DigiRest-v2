@@ -3,7 +3,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { state } from '@/legacy/core/state.js';
 import { formatMoney } from '@/legacy/utils/helpers.js';
 import { printOrder } from '@/legacy/services/print-service.js';
-import { removeOfflineOrder, listenToOrders, listenToWaiterOrders } from '@/legacy/services/order-service.js';
+import { removeOfflineOrder, listenToOrders, listenToWaiterOrders, toggleOrderComandaPrinted } from '@/legacy/services/order-service.js';
 import { OfflineDB } from '@/legacy/services/offline-db.js';
 import { toast, showConfirmModal } from '@/legacy/components/ui.js';
 
@@ -32,6 +32,7 @@ onUnmounted(() => {
 
 const generalOrders = computed(() => (state.orders || []).filter(o => String(o.type || '').toLowerCase() !== 'local'));
 const waiterOrders = computed(() => (state.waiterOrders || []).filter(o => String(o.type || '').toLowerCase() === 'local'));
+const manualWaEnabled = computed(() => state.restaurantData?.manualWhatsappEnabled !== false);
 
 function statusBadgeClass(status) {
     if (status === 'Pendiente') return 'bg-white text-gray-600 border border-gray-200';
@@ -95,6 +96,20 @@ function openNotes(id) { if (window.openViewNotesModal) window.openViewNotesModa
 function showDetails(id) { if (window.showOrderDetails) window.showOrderDetails(id); }
 function viewProof(src) { if (window.showImageModal) window.showImageModal(src); }
 function print(o, isWaiter) { printOrder(isWaiter ? { ...o, isWaiterOrder: true } : o); }
+async function toggleComanda(o) {
+    if (!o?.id || o._offline) return;
+    try {
+        const updated = await toggleOrderComandaPrinted(o.id, !o.comanda_printed);
+        if (updated) {
+            toast(
+                updated.comanda_printed ? `Comanda #${o.id} marcada como impresa` : `Marca de comanda retirada en #${o.id}`,
+                updated.comanda_printed ? 'success' : 'info'
+            );
+        }
+    } catch (err) {
+        toast(err?.message || 'No se pudo actualizar la comanda', 'error');
+    }
+}
 function cobrar(o) {
     if (window.openPaymentModal) {
         window.openPaymentModal(o, () => {
@@ -218,20 +233,28 @@ function cancelOffline(id) {
                             <span v-else class="text-xs text-gray-300">N/A</span>
                         </td>
                         <td class="p-2 text-center align-middle">
-                            <div class="flex items-center justify-center gap-1">
+                            <div class="flex items-center justify-center gap-1.5 whitespace-nowrap">
                                 <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase" :class="statusBadgeClass(o.status)">{{ o.status }}</span>
-                                <button v-if="o.phone && !o._offline" type="button" @click="openWhatsApp(o.id)"
-                                    class="text-green-500 hover:text-green-700 p-1 rounded-full hover:bg-green-50 transition-colors" title="Enviar WhatsApp">
-                                    <i class="fab fa-whatsapp text-[14px]"></i>
+                                <button v-if="!o._offline" type="button" @click="toggleComanda(o)"
+                                    :class="o.comanda_printed ? 'bg-emerald-50 text-emerald-700 border border-emerald-300 hover:bg-emerald-100 px-2' : 'bg-gray-50 text-gray-400 border border-gray-200 hover:bg-amber-50 hover:text-amber-600 hover:border-amber-300 px-1.5'"
+                                    :title="o.comanda_printed ? ('Comanda impresa' + (o.comanda_printed_by ? ' por ' + o.comanda_printed_by : '') + ' · Clic para desmarcar') : 'Pendiente por imprimir comanda · Clic para marcar como impresa'"
+                                    :aria-label="o.comanda_printed ? 'Comanda impresa' : 'Marcar comanda impresa'"
+                                    class="inline-flex items-center justify-center gap-1 py-0.5 rounded-full font-bold transition-all active:scale-95 cursor-pointer shrink-0">
+                                    <i class="fas fa-print text-[10px]"></i>
+                                    <i v-if="o.comanda_printed" class="fas fa-check text-[8.5px]"></i>
                                 </button>
                             </div>
                         </td>
                         <td class="p-2 text-center align-middle">
-                            <div class="flex items-center justify-center gap-1.5">
+                            <div class="flex items-center justify-center gap-3">
                                 <button v-if="o.unsolved_notes_count > 0 && !o._offline" type="button" @click="openNotes(o.id)"
                                     class="relative group p-1.5 rounded-full hover:bg-orange-50 transition-colors text-orange-500" title="Ver Notas">
                                     <i class="fas fa-bell animate-jump-spin text-sm"></i>
                                     <span class="absolute top-0 right-0 w-2.5 h-2.5 bg-red-500 rounded-full border-2 border-white"></span>
+                                </button>
+                                <button v-if="manualWaEnabled && o.phone && !o._offline" type="button" @click="openWhatsApp(o.id)"
+                                    class="w-8 h-8 rounded-lg flex items-center justify-center text-green-600 hover:text-green-700 hover:bg-green-50 transition-colors cursor-pointer" title="Enviar WhatsApp">
+                                    <i class="fab fa-whatsapp text-[15px]"></i>
                                 </button>
                                 <div class="relative inline-block text-left table-action-container">
                                     <button type="button" class="table-action-trigger w-8 h-8 rounded-lg flex items-center justify-center text-gray-500 hover:text-gray-800 hover:bg-gray-100 transition-colors focus:outline-none" title="Acciones">
@@ -241,6 +264,7 @@ function cancelOffline(id) {
                                         <button v-if="o.status !== 'Cobrado' && o.status !== 'Anulado'" type="button" @click="cobrar(o)" class="w-full text-left px-3 py-2 flex items-center gap-2 text-teal-600 hover:bg-teal-50 transition-colors font-bold"><i class="fas fa-cash-register w-4 text-center"></i> <span>Cobrar Pedido</span></button>
                                         <button type="button" @click="showDetails(o.id)" class="w-full text-left px-3 py-2 flex items-center gap-2 text-blue-600 hover:bg-blue-50 transition-colors"><i class="fas fa-eye w-4 text-center"></i> <span>Ver Detalles</span></button>
                                         <button type="button" @click="print(o, false)" class="w-full text-left px-3 py-2 flex items-center gap-2 text-gray-700 hover:bg-gray-50 transition-colors"><i class="fas fa-file-invoice w-4 text-center"></i> <span>Imprimir Ticket</span></button>
+                                        <button v-if="!o._offline" type="button" @click="toggleComanda(o)" class="w-full text-left px-3 py-2 flex items-center gap-2 transition-colors" :class="o.comanda_printed ? 'text-amber-700 hover:bg-amber-50' : 'text-emerald-700 hover:bg-emerald-50'"><i class="fas fa-print w-4 text-center"></i> <span>{{ o.comanda_printed ? 'Desmarcar Comanda' : 'Marcar Comanda Impresa' }}</span></button>
                                         <template v-if="o._offline">
                                             <button type="button" @click="editOffline(o.id)" class="w-full text-left px-3 py-2 flex items-center gap-2 text-blue-600 hover:bg-blue-50 transition-colors"><i class="fas fa-edit w-4 text-center"></i> <span>Editar Pedido</span></button>
                                             <button type="button" @click="cancelOffline(o.id)" class="w-full text-left px-3 py-2 flex items-center gap-2 text-red-600 hover:bg-red-50 transition-colors"><i class="fas fa-trash-alt w-4 text-center"></i> <span>Cancelar Pedido</span></button>
@@ -334,7 +358,17 @@ function cancelOffline(id) {
                                 <span v-else class="text-gray-300 text-xs">N/A</span>
                             </td>
                             <td class="p-2 text-center align-middle">
-                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase" :class="statusBadgeClass(o.status)">{{ o.status }}</span>
+                                <div class="flex items-center justify-center gap-1.5 whitespace-nowrap">
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase" :class="statusBadgeClass(o.status)">{{ o.status }}</span>
+                                    <button v-if="!o._offline" type="button" @click="toggleComanda(o)"
+                                        :class="o.comanda_printed ? 'bg-emerald-50 text-emerald-700 border border-emerald-300 hover:bg-emerald-100 px-2' : 'bg-gray-50 text-gray-400 border border-gray-200 hover:bg-amber-50 hover:text-amber-600 hover:border-amber-300 px-1.5'"
+                                        :title="o.comanda_printed ? ('Comanda impresa' + (o.comanda_printed_by ? ' por ' + o.comanda_printed_by : '') + ' · Clic para desmarcar') : 'Pendiente por imprimir comanda · Clic para marcar como impresa'"
+                                        :aria-label="o.comanda_printed ? 'Comanda impresa' : 'Marcar comanda impresa'"
+                                        class="inline-flex items-center justify-center gap-1 py-0.5 rounded-full font-bold transition-all active:scale-95 cursor-pointer shrink-0">
+                                        <i class="fas fa-print text-[10px]"></i>
+                                        <i v-if="o.comanda_printed" class="fas fa-check text-[8.5px]"></i>
+                                    </button>
+                                </div>
                             </td>
                             <td class="p-2 text-center align-middle">
                                 <div class="flex items-center justify-center gap-1.5">
@@ -351,6 +385,7 @@ function cancelOffline(id) {
                                             <button v-if="o.status !== 'Cobrado' && o.status !== 'Anulado'" type="button" @click="cobrar(o)" class="w-full text-left px-3 py-2 flex items-center gap-2 text-teal-600 hover:bg-teal-50 transition-colors font-bold"><i class="fas fa-cash-register w-4 text-center"></i> <span>Cobrar Pedido</span></button>
                                             <button type="button" @click="showDetails(o.id)" class="w-full text-left px-3 py-2 flex items-center gap-2 text-blue-600 hover:bg-blue-50 transition-colors"><i class="fas fa-eye w-4 text-center"></i> <span>Ver Detalles</span></button>
                                             <button type="button" @click="print(o, true)" class="w-full text-left px-3 py-2 flex items-center gap-2 text-gray-700 hover:bg-gray-50 transition-colors"><i class="fas fa-file-invoice w-4 text-center"></i> <span>Imprimir Ticket</span></button>
+                                            <button v-if="!o._offline" type="button" @click="toggleComanda(o)" class="w-full text-left px-3 py-2 flex items-center gap-2 transition-colors" :class="o.comanda_printed ? 'text-amber-700 hover:bg-amber-50' : 'text-emerald-700 hover:bg-emerald-50'"><i class="fas fa-print w-4 text-center"></i> <span>{{ o.comanda_printed ? 'Desmarcar Comanda' : 'Marcar Comanda Impresa' }}</span></button>
                                             <button type="button" @click="editOrder(o.id, true)" class="w-full text-left px-3 py-2 flex items-center gap-2 text-blue-600 hover:bg-blue-50 transition-colors"><i class="fas fa-edit w-4 text-center"></i> <span>Editar Pedido</span></button>
                                             <button type="button" @click="deleteOrder(o.id)" class="w-full text-left px-3 py-2 flex items-center gap-2 text-red-600 hover:bg-red-50 transition-colors"><i class="fas fa-trash-alt w-4 text-center"></i> <span>Eliminar Pedido</span></button>
                                         </div>

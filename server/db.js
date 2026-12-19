@@ -699,6 +699,9 @@ function initSchema() {
             db.run("ALTER TABLE orders ADD COLUMN completed_at DATETIME", (err) => { });
             db.run("ALTER TABLE orders ADD COLUMN review_followup_sent_at DATETIME", (err) => { });
             db.run("ALTER TABLE orders ADD COLUMN status_updated_at DATETIME", (err) => { });
+            db.run("ALTER TABLE orders ADD COLUMN comanda_printed INTEGER DEFAULT 0", (err) => { });
+            db.run("ALTER TABLE orders ADD COLUMN comanda_printed_at DATETIME", (err) => { });
+            db.run("ALTER TABLE orders ADD COLUMN comanda_printed_by TEXT", (err) => { });
 
             // Normalize legacy CRM orders created with 'Para Llevar' or empty type to DigiRest canonical 'Recoger'/'Domicilio'
             db.run(

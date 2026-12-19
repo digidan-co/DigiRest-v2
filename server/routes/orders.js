@@ -814,6 +814,77 @@ module.exports = (io) => {
         }
     });
 
+    // PATCH /orders/:id/comanda-printed — Marcar o desmarcar comanda impresa
+    router.patch('/orders/:id/comanda-printed', verifyToken, (req, res) => {
+        const userRole = String(req.user?.role || '').toLowerCase();
+        if (!STAFF_ORDER_ROOMS.includes(userRole)) {
+            return res.status(403).json({ error: 'Permisos insuficientes para actualizar el estado de comanda.' });
+        }
+
+        const { id } = req.params;
+        db.get('SELECT id, comanda_printed FROM orders WHERE id = ?', [id], (findErr, existing) => {
+            if (findErr) return res.status(500).json({ error: findErr.message });
+            if (!existing) return res.status(404).json({ error: 'Order not found' });
+
+            const nextPrinted = req.body?.printed === undefined
+                ? (existing.comanda_printed ? 0 : 1)
+                : (req.body.printed ? 1 : 0);
+            const printedBy = nextPrinted ? String(req.user?.name || req.user?.username || 'Staff').slice(0, 100) : null;
+
+            const sql = nextPrinted
+                ? 'UPDATE orders SET comanda_printed = 1, comanda_printed_at = CURRENT_TIMESTAMP, comanda_printed_by = ? WHERE id = ?'
+                : 'UPDATE orders SET comanda_printed = 0, comanda_printed_at = NULL, comanda_printed_by = NULL WHERE id = ?';
+            const params = nextPrinted ? [printedBy, id] : [id];
+
+            db.run(sql, params, function (updErr) {
+                if (updErr) return res.status(500).json({ error: updErr.message });
+
+                const fullOrderSql = `SELECT o.*,
+                    (SELECT COUNT(*) FROM order_notes n WHERE n.id_order = o.id) as notes_count,
+                    (SELECT COUNT(*) FROM order_notes n WHERE n.id_order = o.id AND n.solved = 0) as unsolved_notes_count
+                    FROM orders o WHERE o.id = ?`;
+
+                db.get(fullOrderSql, [id], (fullErr, fullOrder) => {
+                    if (fullErr || !fullOrder) {
+                        const fallbackPayload = { id, comanda_printed: nextPrinted, comanda_printed_by: printedBy };
+                        io.to(STAFF_ORDER_ROOMS).emit('order_updated', fallbackPayload);
+                        return res.json({ success: true, order: fallbackPayload });
+                    }
+
+                    let parsedItems = [];
+                    try {
+                        parsedItems = typeof fullOrder.items === 'string'
+                            ? JSON.parse(fullOrder.items || '[]')
+                            : (fullOrder.items || []);
+                    } catch (_) {}
+
+                    const normalizedTs = fullOrder.timestamp && !fullOrder.timestamp.endsWith('Z')
+                        ? fullOrder.timestamp + 'Z'
+                        : fullOrder.timestamp;
+
+                    const payload = {
+                        ...fullOrder,
+                        table: fullOrder.tableNum,
+                        items: Array.isArray(parsedItems) ? parsedItems : [],
+                        timestamp: normalizedTs,
+                        displayDate: fullOrder.displayDate || new Date(normalizedTs || Date.now()).toLocaleString('es-CO', { timeZone: 'America/Bogota' }),
+                        source: fullOrder.type === 'Local' ? 'Local' : 'General',
+                        hasNotes: fullOrder.notes_count > 0,
+                        hasUnsolvedNotes: fullOrder.unsolved_notes_count > 0,
+                    };
+
+                    const targetRooms = [...STAFF_ORDER_ROOMS];
+                    if (fullOrder.waiterId) {
+                        targetRooms.push(`user_${fullOrder.waiterId}`);
+                    }
+                    io.to(targetRooms).emit('order_updated', payload);
+
+                    return res.json({ success: true, order: payload });
+                });
+            });
+        });
+    });
+
     // POST /orders/:id/cobrar — Cobrar pedido (Solo Admin / Cajero / Supervisor)
     router.post('/orders/:id/cobrar', verifyToken, requireRole(['admin', 'cajero']), upload.single('proof'), validateUploadedFile, async (req, res) => {
         const { id } = req.params;

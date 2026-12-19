@@ -61,8 +61,7 @@ const draftMessage = ref('');
 const simComposerRole = ref('customer');
 const useTemplateComposer = ref(false);
 const selectedTemplateKey = ref('');
-const templateParam1 = ref('');
-const templateParam2 = ref('');
+const templateParams = ref([]);
 const threadEl = ref(null);
 
 // Simulator & Context Inspector Drawer
@@ -87,6 +86,38 @@ const statusTabs = [
 const approvedTemplates = computed(() =>
     (props.templates || []).filter((t) => !t.status || String(t.status).toUpperCase() === 'APPROVED')
 );
+
+const selectedTemplate = computed(() =>
+    approvedTemplates.value.find((t) => `${t.name}::${t.language}` === selectedTemplateKey.value) || null
+);
+
+function getTemplateVarCount(tpl) {
+    const body = String(tpl?.body_text || '');
+    const matches = [...body.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1])).filter((n) => n > 0);
+    return matches.length > 0 ? Math.max(...matches) : 0;
+}
+
+const selectedTemplateVarCount = computed(() => getTemplateVarCount(selectedTemplate.value));
+
+const selectedTemplatePreview = computed(() => {
+    const body = String(selectedTemplate.value?.body_text || '').trim();
+    if (!body) return '';
+    return body.replace(/\{\{(\d+)\}\}/g, (_, n) => {
+        const val = String(templateParams.value[Number(n) - 1] ?? '').trim();
+        return val || `{{${n}}}`;
+    });
+});
+
+watch([selectedTemplateKey, () => selectedConv.value?.id], () => {
+    const count = selectedTemplateVarCount.value;
+    const next = Array.from({ length: count }, (_, idx) => {
+        if (idx === 0 && selectedConv.value?.customer_name) {
+            return String(selectedConv.value.customer_name).trim();
+        }
+        return '';
+    });
+    templateParams.value = next;
+});
 
 const totalUnread = computed(() =>
     conversations.value.reduce((acc, c) => acc + (Number(c.unread_count) || 0), 0)
@@ -363,13 +394,21 @@ function confirmClearConversation() {
 
 async function sendTemplateMessage() {
     if (!selectedConv.value?.id || isSending.value) return;
-    const tpl = approvedTemplates.value.find((t) => `${t.name}::${t.language}` === selectedTemplateKey.value);
+    const tpl = selectedTemplate.value;
     if (!tpl) {
         toast('Selecciona una plantilla Meta aprobada.', 'error');
         return;
     }
 
-    const bodyParams = [templateParam1.value.trim(), templateParam2.value.trim()].filter(Boolean);
+    const expectedCount = selectedTemplateVarCount.value;
+    const bodyParams = Array.from({ length: expectedCount }, (_, idx) =>
+        String(templateParams.value[idx] ?? '').trim()
+    );
+    if (expectedCount > 0 && bodyParams.some((v) => !v)) {
+        toast(`Completa todas las variables requeridas ({{1}} a {{${expectedCount}}}) antes de enviar.`, 'warning');
+        return;
+    }
+
     isSending.value = true;
     try {
         const res = await ApiClient.post(`/ai-crm/conversations/${encodeURIComponent(selectedConv.value.id)}/template`, {
@@ -377,8 +416,7 @@ async function sendTemplateMessage() {
             languageCode: tpl.language || 'es',
             bodyParams,
         });
-        templateParam1.value = '';
-        templateParam2.value = '';
+        templateParams.value = Array.from({ length: expectedCount }, () => '');
         useTemplateComposer.value = false;
         if (res?.conversation) {
             selectedConv.value = res.conversation;
@@ -1017,16 +1055,17 @@ onUnmounted(() => {
                                         : msg.sender_type === 'bot'
                                             ? 'bg-emerald-700 text-white rounded-tr-xs'
                                             : 'bg-gray-900 text-white rounded-tr-xs',
+                                    msg.direction === 'outbound' && msg.sender_type === 'bot' && uiStore.hasFeature('aiCrmBot') ? 'crm-bot-bubble' : '',
                                     selectionMode && selectedMessageIds.includes(msg.id) ? 'ring-2 ring-red-500 ring-offset-1' : ''
                                 ]"
                             >
-                                <!-- Insignia flotante semitransparente en el borde para respuestas de IA -->
+                                <!-- Insignia flotante semitransparente en el borde superior para respuestas de IA -->
                                 <span
                                     v-if="msg.direction === 'outbound' && msg.sender_type === 'bot' && uiStore.hasFeature('aiCrmBot')"
                                     title="Respuesta generada por Asistente IA"
-                                    class="absolute -top-2.5 -left-2 z-10 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-950/55 backdrop-blur-xs border border-white/25 text-white/95 text-[8.5px] font-extrabold tracking-wider shadow-xs pointer-events-none select-none"
+                                    class="crm-ai-edge-pill"
                                 >
-                                    <svg class="w-2.5 h-2.5 text-emerald-200 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                    <svg style="width: 10px; height: 10px; flex-shrink: 0;" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                                         <path d="M12 2l2.1 6.3L20.4 10l-6.3 1.7L12 18l-2.1-6.3L3.6 10l6.3-1.7L12 2zm7 13l1.1 3.1L23 19.2l-2.9 1.1L19 23.4l-1.1-3.1L15 19.2l2.9-1.1L19 15z" />
                                     </svg>
                                     <span>IA</span>
@@ -1040,7 +1079,10 @@ onUnmounted(() => {
                                     </span>
                                 </div>
 
-                                <a v-if="msg.media_url" :href="msg.media_url" target="_blank" rel="noopener noreferrer" @click="selectionMode && $event.preventDefault()" class="block mb-1.5">
+                                <div v-if="msg.media_url && msg.message_type === 'audio'" class="mb-1.5">
+                                    <audio :src="msg.media_url" controls preload="metadata" class="w-56 max-w-full h-8"></audio>
+                                </div>
+                                <a v-else-if="msg.media_url" :href="msg.media_url" target="_blank" rel="noopener noreferrer" @click="selectionMode && $event.preventDefault()" class="block mb-1.5">
                                     <img :src="msg.media_url" alt="Comprobante adjunto" class="max-h-40 rounded-lg border border-black/10 object-cover" />
                                 </a>
                                 <p class="whitespace-pre-wrap leading-snug">{{ msg.content }}</p>
@@ -1153,34 +1195,46 @@ onUnmounted(() => {
                                 </button>
                             </div>
 
-                            <div v-else class="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                                <select
-                                    v-model="selectedTemplateKey"
-                                    class="sm:col-span-2 px-3 py-2 rounded-xl border border-gray-200 text-xs"
-                                >
-                                    <option value="">Selecciona plantilla...</option>
-                                    <option
-                                        v-for="tpl in approvedTemplates"
-                                        :key="`${tpl.name}::${tpl.language}`"
-                                        :value="`${tpl.name}::${tpl.language}`"
+                            <div v-else class="space-y-2">
+                                <div class="flex flex-col sm:flex-row gap-2">
+                                    <select
+                                        v-model="selectedTemplateKey"
+                                        class="flex-1 px-3 py-2 rounded-xl border border-gray-200 text-xs bg-white"
                                     >
-                                        {{ tpl.name }} ({{ tpl.language }})
-                                    </option>
-                                </select>
-                                <input
-                                    v-model="templateParam1"
-                                    type="text"
-                                    placeholder="Variable {{1}} (opcional)"
-                                    class="px-3 py-2 rounded-xl border border-gray-200 text-xs"
-                                />
-                                <button
-                                    type="button"
-                                    @click="sendTemplateMessage"
-                                    :disabled="isSending || !selectedTemplateKey"
-                                    class="btn-system-primary px-4 py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
-                                >
-                                    {{ isSending ? 'Enviando...' : 'Enviar Plantilla' }}
-                                </button>
+                                        <option value="">Selecciona plantilla...</option>
+                                        <option
+                                            v-for="tpl in approvedTemplates"
+                                            :key="`${tpl.name}::${tpl.language}`"
+                                            :value="`${tpl.name}::${tpl.language}`"
+                                        >
+                                            {{ tpl.name }} ({{ tpl.language }})
+                                        </option>
+                                    </select>
+                                    <button
+                                        type="button"
+                                        @click="sendTemplateMessage"
+                                        :disabled="isSending || !selectedTemplateKey"
+                                        class="btn-system-primary px-4 py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0"
+                                    >
+                                        {{ isSending ? 'Enviando...' : 'Enviar Plantilla' }}
+                                    </button>
+                                </div>
+
+                                <div v-if="selectedTemplate" class="p-2.5 rounded-xl bg-gray-50 border border-gray-200/80 space-y-2">
+                                    <p v-if="selectedTemplatePreview" class="text-[11px] text-gray-700 whitespace-pre-wrap leading-snug">
+                                        <span class="font-bold text-gray-500 mr-1">Vista previa:</span>{{ selectedTemplatePreview }}
+                                    </p>
+                                    <div v-if="selectedTemplateVarCount > 0" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                                        <input
+                                            v-for="n in selectedTemplateVarCount"
+                                            :key="`tpl-var-${n}`"
+                                            v-model="templateParams[n - 1]"
+                                            type="text"
+                                            :placeholder="`Variable {{${n}}}`"
+                                            class="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-xs"
+                                        />
+                                    </div>
+                                </div>
                             </div>
                         </template>
 
@@ -1219,3 +1273,35 @@ onUnmounted(() => {
         </div>
     </div>
 </template>
+
+<style scoped>
+.crm-bot-bubble {
+    position: relative;
+    margin-top: 8px;
+    padding-top: 12px;
+}
+
+.crm-ai-edge-pill {
+    position: absolute;
+    top: -9px;
+    left: 10px;
+    z-index: 10;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 7px;
+    border-radius: 9999px;
+    background: rgba(6, 78, 59, 0.78);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    color: rgba(255, 255, 255, 0.96);
+    font-size: 9px;
+    font-weight: 800;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
+    pointer-events: none;
+    user-select: none;
+}
+</style>

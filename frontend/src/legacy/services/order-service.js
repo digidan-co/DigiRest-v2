@@ -2,7 +2,8 @@ import { io as socketIoClient } from 'socket.io-client';
 import { ApiClient } from './api-client.js';
 import { OfflineDB } from './offline-db.js';
 import { state } from '../core/state.js';
-import { isSameDayOrder, getMsUntilNextColombiaMidnight } from '../utils/helpers.js';
+import { isSameDayOrder, getMsUntilNextColombiaMidnight, escapeHtml } from '../utils/helpers.js';
+import { toast } from '../components/ui.js';
 
 const DAY_SCOPED_VIEW_MODES = new Set(['waiter', 'chef', 'delivery']);
 
@@ -1032,4 +1033,86 @@ export async function toggleOrderItem(orderId, itemIndex, checked, checkedQty) {
         payload.checked = checked;
     }
     return await ApiClient.patch(`/orders/${orderId}/toggle-item`, payload);
+}
+
+const _comandaInFlight = new Set();
+
+export async function toggleOrderComandaPrinted(orderId, printed) {
+    if (!orderId || _comandaInFlight.has(orderId)) return null;
+    _comandaInFlight.add(orderId);
+    try {
+        const body = printed === undefined ? {} : { printed: Boolean(printed) };
+        const res = await ApiClient.patch(`/orders/${encodeURIComponent(orderId)}/comanda-printed`, body);
+        const updated = res?.order ? normalizeOrderPayload(res.order) : null;
+        if (updated) {
+            [state.orders, state.waiterOrders].forEach((list) => {
+                if (!Array.isArray(list)) return;
+                const idx = list.findIndex((o) => o.id == updated.id);
+                if (idx !== -1) {
+                    list[idx] = { ...list[idx], ...updated };
+                }
+            });
+            clearOrdersFetchCache();
+            if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('orders-updated', { detail: { order: updated } }));
+            }
+        }
+        return updated;
+    } finally {
+        _comandaInFlight.delete(orderId);
+    }
+}
+
+export function renderComandaBadgeHtml(order, extraClass = '') {
+    if (!order || order._offline) return '';
+    const isPrinted = Boolean(order.comanda_printed);
+    const nextState = isPrinted ? 'false' : 'true';
+    const byInfo = isPrinted && order.comanda_printed_by ? ` por ${escapeHtml(order.comanda_printed_by)}` : '';
+    const title = isPrinted
+        ? `Comanda impresa${byInfo} · Clic para desmarcar`
+        : 'Pendiente por imprimir comanda · Clic para marcar como impresa';
+    const cls = isPrinted
+        ? 'bg-emerald-50 text-emerald-700 border border-emerald-300 hover:bg-emerald-100 px-2'
+        : 'bg-gray-50 text-gray-400 border border-gray-200 hover:bg-amber-50 hover:text-amber-600 hover:border-amber-300 px-1.5';
+    const iconHtml = isPrinted
+        ? '<i class="fas fa-print text-[10px]"></i><i class="fas fa-check text-[8.5px]"></i>'
+        : '<i class="fas fa-print text-[10px]"></i>';
+
+    return `<button type="button" onclick="event.stopPropagation(); window.toggleOrderComandaPrinted && window.toggleOrderComandaPrinted('${escapeHtml(order.id)}', ${nextState})" class="inline-flex items-center justify-center gap-1 py-0.5 rounded-full font-bold transition-all active:scale-95 cursor-pointer shrink-0 ${cls} ${extraClass}" title="${title}" aria-label="${title}">${iconHtml}</button>`;
+}
+
+export async function markOrderComandaPrintedAuto(order) {
+    if (!order || !order.id || order._offline || String(order.id).startsWith('OFFLINE-') || order.comanda_printed) {
+        return null;
+    }
+    try {
+        const updated = await toggleOrderComandaPrinted(order.id, true);
+        if (updated) {
+            order.comanda_printed = true;
+            order.comanda_printed_at = updated.comanda_printed_at;
+            order.comanda_printed_by = updated.comanda_printed_by;
+            toast(`Comanda #${order.id} marcada como impresa`, 'success');
+        }
+        return updated;
+    } catch (err) {
+        console.warn('No se pudo marcar automáticamente la comanda como impresa:', err);
+        return null;
+    }
+}
+
+if (typeof window !== 'undefined') {
+    window.markOrderComandaPrintedAuto = markOrderComandaPrintedAuto;
+    window.toggleOrderComandaPrinted = async (orderId, nextPrinted) => {
+        try {
+            const updated = await toggleOrderComandaPrinted(orderId, nextPrinted);
+            if (updated) {
+                toast(
+                    updated.comanda_printed ? `Comanda #${orderId} marcada como impresa` : `Marca de comanda retirada en #${orderId}`,
+                    updated.comanda_printed ? 'success' : 'info'
+                );
+            }
+        } catch (err) {
+            toast(err?.message || 'No se pudo actualizar el estado de la comanda', 'error');
+        }
+    };
 }

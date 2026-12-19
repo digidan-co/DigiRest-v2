@@ -1245,6 +1245,17 @@ module.exports = function (io) {
             }
 
             const tpl = await getAsync('SELECT * FROM crm_templates WHERE name = ? AND language = ?', [templateName, languageCode]);
+            const varMatches = [...String(tpl?.body_text || '').matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1])).filter((n) => n > 0);
+            const expectedParamCount = varMatches.length > 0 ? Math.max(...varMatches) : 0;
+            const normalizedParams = Array.from({ length: expectedParamCount > 0 ? expectedParamCount : bodyParams.length }, (_, idx) =>
+                String(bodyParams[idx] ?? '').trim()
+            );
+            if (expectedParamCount > 0 && normalizedParams.some((v) => !v)) {
+                return res.status(400).json({
+                    error: `Esta plantilla requiere ${expectedParamCount} variable(s) ({{1}}..{{${expectedParamCount}}}). Completa todos los campos antes de enviar.`,
+                });
+            }
+
             const configRow = await ensureConfigRow();
 
             let waMessageId = null;
@@ -1252,7 +1263,7 @@ module.exports = function (io) {
             let errorMessage = null;
 
             try {
-                const sent = await sendWhatsAppTemplate(configRow, conv.wa_phone, templateName, languageCode, bodyParams);
+                const sent = await sendWhatsAppTemplate(configRow, conv.wa_phone, templateName, languageCode, normalizedParams);
                 waMessageId = sent.waMessageId;
             } catch (err) {
                 status = 'failed';
@@ -1260,7 +1271,7 @@ module.exports = function (io) {
             }
 
             const renderedBody = tpl?.body_text
-                ? tpl.body_text.replace(/\{\{(\d+)\}\}/g, (_, n) => String(bodyParams[Number(n) - 1] ?? `{{${n}}}`))
+                ? tpl.body_text.replace(/\{\{(\d+)\}\}/g, (_, n) => String(normalizedParams[Number(n) - 1] ?? `{{${n}}}`))
                 : `[Plantilla Meta: ${templateName}]`;
 
             const saved = await saveAndEmitMessage({

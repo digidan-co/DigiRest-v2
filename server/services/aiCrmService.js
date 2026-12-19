@@ -15,6 +15,85 @@ const saasService = require('../saasService');
 const GRAPH_VERSION = 'v21.0';
 const CRM_INBOX_ROOMS = ['admin', 'cajero', 'supervisor'];
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const BOT_DEBOUNCE_MS = 4000; // Ventana deslizante (3-5 s) para agrupar ráfagas de mensajes
+const BOT_DEBOUNCE_MAX_WAIT_MS = 12000;
+const AI_MAX_CONCURRENCY = 4;
+const AI_TRANSIENT_RETRY_DELAY_MS = 1800;
+const MAX_WA_AUDIO_BYTES = Math.floor(1.5 * 1024 * 1024); // ~60-90s de audio Opus/OGG
+const MAX_AUDIO_PARTS_PER_BURST = 2;
+const ALLOWED_PROOF_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+const AUDIO_MIME_CONFIG = {
+    'audio/ogg': { ext: '.ogg', geminiMime: 'audio/ogg' },
+    'audio/opus': { ext: '.ogg', geminiMime: 'audio/ogg' },
+    'audio/mpeg': { ext: '.mp3', geminiMime: 'audio/mp3' },
+    'audio/mp3': { ext: '.mp3', geminiMime: 'audio/mp3' },
+    'audio/mp4': { ext: '.m4a', geminiMime: 'audio/mp4' },
+    'audio/x-m4a': { ext: '.m4a', geminiMime: 'audio/mp4' },
+    'audio/aac': { ext: '.aac', geminiMime: 'audio/aac' },
+    'audio/wav': { ext: '.wav', geminiMime: 'audio/wav' },
+    'audio/x-wav': { ext: '.wav', geminiMime: 'audio/wav' },
+    'audio/webm': { ext: '.webm', geminiMime: 'audio/webm' },
+    'audio/amr': { ext: '.amr', geminiMime: 'audio/amr' },
+};
+
+// Control de concurrencia global para llamadas al LLM + locks secuenciales por conversación + debounce de ráfagas
+let activeAiCalls = 0;
+const aiWaitQueue = [];
+const conversationTurnLocks = new Map();
+const pendingBotBursts = new Map();
+
+function runWithAiConcurrency(taskFn) {
+    return new Promise((resolve, reject) => {
+        const execute = () => {
+            activeAiCalls += 1;
+            Promise.resolve()
+                .then(taskFn)
+                .then(resolve, reject)
+                .finally(() => {
+                    activeAiCalls = Math.max(0, activeAiCalls - 1);
+                    const next = aiWaitQueue.shift();
+                    if (next) next();
+                });
+        };
+        if (activeAiCalls < AI_MAX_CONCURRENCY) {
+            execute();
+        } else {
+            aiWaitQueue.push(execute);
+        }
+    });
+}
+
+function runWithConversationLock(conversationId, taskFn) {
+    const key = String(conversationId || '');
+    const prev = conversationTurnLocks.get(key) || Promise.resolve();
+    const run = prev.catch(() => {}).then(taskFn);
+    const cleanup = run.finally(() => {
+        if (conversationTurnLocks.get(key) === cleanup) {
+            conversationTurnLocks.delete(key);
+        }
+    });
+    conversationTurnLocks.set(key, cleanup);
+    return run;
+}
+
+async function postAiWithRetry(url, body, config) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+            const res = await axios.post(url, body, config);
+            if ((res.status === 429 || res.status >= 500) && attempt === 0) {
+                await new Promise((r) => setTimeout(r, AI_TRANSIENT_RETRY_DELAY_MS));
+                continue;
+            }
+            return res;
+        } catch (err) {
+            const code = String(err?.code || '');
+            const retryable = attempt === 0 && /ECONNRESET|ETIMEDOUT|ECONNABORTED|EAI_AGAIN/i.test(code + ' ' + (err?.message || ''));
+            if (!retryable) throw err;
+            await new Promise((r) => setTimeout(r, AI_TRANSIENT_RETRY_DELAY_MS));
+        }
+    }
+    throw new Error('No se pudo obtener respuesta del proveedor IA');
+}
 const DEPRECATED_GEMINI_MODELS = new Set([
     'gemini-1.0-pro',
     'gemini-1.5-flash',
@@ -271,12 +350,52 @@ async function matchCustomerByPhone(waPhone) {
     );
 }
 
+function parseUtcTimestampMs(rawTs) {
+    if (!rawTs) return null;
+    const str = String(rawTs).trim();
+    if (!str) return null;
+    const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(str)
+        ? `${str.replace(' ', 'T')}Z`
+        : str;
+    const ms = Date.parse(normalized);
+    return Number.isNaN(ms) ? null : ms;
+}
+
+function getElapsedMinutes(rawTs, nowMs = Date.now()) {
+    const ms = parseUtcTimestampMs(rawTs);
+    if (ms === null) return null;
+    return Math.max(0, Math.round((nowMs - ms) / 60000));
+}
+
+function summarizeOrderItems(rawItems) {
+    if (!rawItems) return '';
+    let parsed = rawItems;
+    if (typeof rawItems === 'string') {
+        try {
+            parsed = JSON.parse(rawItems);
+        } catch {
+            return '';
+        }
+    }
+    if (!Array.isArray(parsed) || parsed.length === 0) return '';
+    const summary = parsed
+        .slice(0, 6)
+        .map((it) => {
+            const qty = Math.max(1, parseInt(it.qty ?? it.quantity, 10) || 1);
+            const name = String(it.name || 'Producto').trim();
+            const variant = it.variant_name ? ` (${it.variant_name})` : '';
+            return `${qty}x ${name}${variant}`;
+        })
+        .join(', ');
+    return parsed.length > 6 ? `${summary} (+${parsed.length - 6} más)` : summary;
+}
+
 async function getRecentCustomerOrders(waPhone) {
     const digits = normalizePhone(waPhone);
     if (digits.length < 7) return [];
     const last10 = digits.length >= 10 ? digits.slice(-10) : digits;
     return allAsync(
-        `SELECT id, type, status, total, payment, proof, delivery_zone, delivery_fee, timestamp
+        `SELECT id, type, status, total, payment, proof, delivery_zone, delivery_fee, items, timestamp, status_updated_at
          FROM orders
          WHERE REPLACE(REPLACE(REPLACE(COALESCE(phone, ''), '+', ''), ' ', ''), '-', '') = ?
             OR REPLACE(REPLACE(REPLACE(COALESCE(phone, ''), '+', ''), ' ', ''), '-', '') LIKE ?
@@ -462,9 +581,31 @@ async function buildRestaurantContext(waPhone = '', incomingText = '') {
     }
 
     if (recentOrders.length > 0) {
-        const ordLines = recentOrders.map(
-            (o) => `- Pedido #${o.id} (${o.type}): estado "${o.status}", pago ${o.payment || 'N/A'}, total ${formatCop(o.total)}, fecha ${o.timestamp}${o.proof ? ' [Comprobante adjunto]' : ''}`
+        const nowMs = Date.now();
+        const zoneEtaMap = new Map(
+            (zones || []).map((z) => [String(z.name || '').trim().toLowerCase(), z.estimated_time || ''])
         );
+        const FINAL_ORDER_STATUSES = new Set(['Entregado', 'Cobrado', 'Anulado', 'Cancelado']);
+        const ordLines = recentOrders.map((o) => {
+            const isActive = !FINAL_ORDER_STATUSES.has(String(o.status || ''));
+            const createdMins = isActive ? getElapsedMinutes(o.timestamp, nowMs) : null;
+            const statusMins = isActive ? getElapsedMinutes(o.status_updated_at, nowMs) : null;
+            const timingParts = [];
+            if (createdMins !== null) timingParts.push(`creado hace ${createdMins} min`);
+            if (statusMins !== null && statusMins !== createdMins) {
+                timingParts.push(`en estado actual hace ${statusMins} min`);
+            }
+            const zoneEta = o.delivery_zone
+                ? zoneEtaMap.get(String(o.delivery_zone).trim().toLowerCase())
+                : '';
+            const zoneStr = o.delivery_zone
+                ? `, zona "${o.delivery_zone}"${zoneEta ? ` (estimado ${zoneEta})` : ''}`
+                : '';
+            const itemsSummary = summarizeOrderItems(o.items);
+            const itemsStr = itemsSummary ? `, platos: [${itemsSummary}]` : '';
+            const timingStr = timingParts.length > 0 ? ` (${timingParts.join(' · ')})` : '';
+            return `- Pedido #${o.id} (${o.type}): estado "${o.status}"${timingStr}, pago ${o.payment || 'N/A'}, total ${formatCop(o.total)}${zoneStr}${itemsStr}, fecha ${o.timestamp}${o.proof ? ' [Comprobante adjunto]' : ''}`;
+        });
         parts.push(`ÚLTIMOS PEDIDOS DEL CLIENTE:\n${ordLines.join('\n')}`);
     } else if (waPhone) {
         parts.push('ÚLTIMOS PEDIDOS DEL CLIENTE: Sin pedidos asociados a este número de teléfono.');
@@ -610,11 +751,11 @@ const REGISTER_REVIEW_TOOL_SCHEMA = {
 const REQUEST_HUMAN_TOOL_SCHEMA = {
     name: 'request_human_agent',
     description:
-        'Transfiere la conversación actual a un asesor humano y lanza una alerta sonora en la caja/administración cuando el cliente pide hablar con una persona, presenta una queja o solicita factura/cambio especial.',
+        'Transfiere la conversación actual a un asesor humano y lanza una alerta sonora en Caja/administración cuando el cliente pide hablar con una persona, presenta una queja, solicita modificar/cancelar un plato de un pedido ya registrado, pregunta con urgencia por un pedido demorado o solicita factura.',
     parameters: {
         type: 'object',
         properties: {
-            reason: { type: 'string', description: 'Breve motivo por el cual el cliente solicita asesor humano.' },
+            reason: { type: 'string', description: 'Motivo exacto incluyendo número de pedido #ID si aplica (ej: Modificación en pedido #PG12 o Demora en pedido #PG12 de 45 min).' },
         },
         required: ['reason'],
     },
@@ -644,7 +785,7 @@ function normalizeGeminiSchema(schema) {
  * Calls configured LLM provider (Gemini, OpenAI, Custom OpenAI-compatible)
  * with optional native Function Calling (`register_restaurant_order`, `register_restaurant_reservation`) up to 2 tool turns.
  */
-async function callAiModel(configRow, systemPrompt, historyMessages, userMessage, toolHandlers = null) {
+async function callAiModel(configRow, systemPrompt, historyMessages, userMessage, toolHandlers = null, extraOptions = {}) {
     const handlers = typeof toolHandlers === 'function'
         ? { orderHandler: toolHandlers, reservationHandler: null, reviewHandler: null, handoffHandler: null }
         : (toolHandlers || {});
@@ -652,6 +793,9 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
     const reservationHandler = handlers.reservationHandler || null;
     const reviewHandler = handlers.reviewHandler || null;
     const handoffHandler = handlers.handoffHandler || null;
+    const mediaParts = Array.isArray(extraOptions?.mediaParts)
+        ? extraOptions.mediaParts.filter((p) => p && p.mimeType && p.data)
+        : [];
 
     const provider = ALLOWED_AI_PROVIDERS.has(configRow.ai_provider) ? configRow.ai_provider : 'gemini';
     const model = String(configRow.ai_model || DEFAULT_GEMINI_MODEL).trim();
@@ -709,11 +853,16 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
             role: m.sender_type === 'customer' ? 'user' : 'model',
             parts: [{ text: String(m.content).slice(0, 1500) }],
         }));
-        contents.push({ role: 'user', parts: [{ text: String(userMessage).slice(0, 1500) }] });
+        const userParts = [{ text: String(userMessage).slice(0, 1500) }];
+        for (const mp of mediaParts) {
+            userParts.push({ inlineData: { mimeType: mp.mimeType, data: mp.data } });
+        }
+        contents.push({ role: 'user', parts: userParts });
 
         const tools = activeSchemas.length > 0
             ? [{ functionDeclarations: activeSchemas.map((s) => normalizeGeminiSchema(s)) }]
             : undefined;
+        const requestTimeoutMs = mediaParts.length > 0 ? 25000 : 18000;
 
         for (let step = 0; step < 3; step++) {
             const payload = {
@@ -723,12 +872,12 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
             };
             if (tools) payload.tools = tools;
 
-            const r = await axios.post(
+            const r = await postAiWithRetry(
                 `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
                 payload,
                 {
                     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-                    timeout: 18000,
+                    timeout: requestTimeoutMs,
                     maxRedirects: 0,
                     validateStatus: () => true,
                 }
@@ -804,7 +953,7 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
         const body = { model, messages, max_tokens: 480, temperature: 0.3 };
         if (tools) body.tools = tools;
 
-        const r = await axios.post(
+        const r = await postAiWithRetry(
             `${baseUrl}/chat/completions`,
             body,
             { headers, timeout: 18000, maxRedirects: 0, validateStatus: () => true }
@@ -895,6 +1044,9 @@ function buildSystemPrompt(configRow, restaurantContextText, includeDisclaimer =
         : (extraState.pendingProofPath
             ? `\nNOTA DE SISTEMA: Este cliente ya envió una imagen/comprobante de pago adjunto (${extraState.pendingProofPath}); si registras el pedido ahora, se adjuntará automáticamente para que Caja lo verifique.`
             : '');
+    const audioNote = extraState.hasAudio
+        ? '\nNOTA DE AUDIO: El cliente envió una nota de voz adjunta en este turno. Escúchala con atención, responde directamente a lo que pidió y, si solicita un pedido, incluye en tu mensaje el resumen claro con platos, precio total y dirección/modalidad para confirmar antes de registrarlo.'
+        : '';
 
     const reservationRule =
         '8. RESERVAS Y RESEÑAS: Tienes `register_restaurant_reservation` (estado "pendiente") para reservas de mesa y `save_customer_review` para guardar calificaciones/comentarios cuando el cliente cuente cómo le fue con su pedido. Nunca inventes números de reserva ni reveles datos personales de terceros.';
@@ -908,11 +1060,14 @@ function buildSystemPrompt(configRow, restaurantContextText, includeDisclaimer =
         '4. PRIVACIDAD EN CONSULTA DE PEDIDOS: Solo puedes informar el estado de los pedidos que figuren en `ÚLTIMOS PEDIDOS DEL CLIENTE` (asociados al número de teléfono actual). Si preguntan por un ticket ajeno o de otro número telefónico, NO des información del pedido; respóndele amablemente que puede verificar el estado del pedido que consulta en la plataforma web del restaurante.',
         '5. Si el cliente pregunta algo ajeno al restaurante (política, código, temas personales, etc.), redirige amablemente hacia el menú o atención del restaurante.',
         '6. Si el cliente quiere hablar con una persona, tiene una queja o solicita modificar un pago/factura, llama a `request_human_agent` y respóndele amablemente que un asesor humano ya fue notificado y le atenderá en breve.',
-        '7. TONO DINÁMICO: No saludes repitiendo el nombre del cliente en cada mensaje; responde ágil, natural y con emojis moderados (máximo 3 a 5 líneas, sin markdown complejo).',
-        reservationRule,
+        '7. MODIFICACIÓN O CANCELACIÓN DE PEDIDO EXISTENTE: Si el cliente dice que se equivocó en un plato o pide cambiar, agregar, quitar o cancelar algo de un pedido que YA figura en `ÚLTIMOS PEDIDOS DEL CLIENTE` (o ya enviado con ID PG...), PROHIBIDO volver a llamar a `register_restaurant_order` (eso crearía un pedido duplicado en cocina). Llama de inmediato a `request_human_agent` indicando en `reason` el número de pedido `#ID` y el cambio solicitado, e infórmale con amabilidad que ya avisaste a Caja/Cocina para verificar si aún están a tiempo de ajustarlo.',
+        '8. CONSULTAS DE DEMORA O TIEMPO DE ESPERA: Si el cliente pregunta por qué tarda su pedido o cuánto más debe esperar, respóndele con su estado actual real, los minutos reales transcurridos (si constan en `ÚLTIMOS PEDIDOS DEL CLIENTE`) y el tiempo estimado general de su zona si aplica, sin inventar minutos exactos de llegada. Si el pedido activo supera ~40 minutos (o el estimado de su zona) o notas molestia/urgencia, discúlpate cordialmente y llama a `request_human_agent` indicando el `#ID` y minutos transcurridos para que un asesor confirme con cocina o domiciliario.',
+        '9. TONO DINÁMICO: No saludes repitiendo el nombre del cliente en cada mensaje; responde ágil, natural y con emojis moderados (máximo 3 a 5 líneas, sin markdown complejo).',
+        reservationRule.replace(/^8\./, '10.'),
         disclaimerRule,
         customRules,
         proofNote,
+        audioNote,
         '',
         'CONTEXTO EN TIEMPO REAL DEL RESTAURANTE:',
         restaurantContextText,
@@ -1210,10 +1365,9 @@ async function saveAndEmitMessage({
 }
 
 /**
- * Downloads an inbound WhatsApp image from Meta Cloud API, compresses it with `processProof`,
- * and returns `/uploads/<filename>.webp` so it can be attached to `orders.proof`.
+ * Downloads media bytes from Meta Cloud API with MIME validation and byte-size cap.
  */
-async function downloadMetaMediaProof(configRow, mediaId) {
+async function fetchMetaMediaBinary(configRow, mediaId, { maxBytes, timeoutMs = 15000, allowedMimes = null } = {}) {
     const token = decryptSecret(configRow?.access_token_enc);
     if (!token || !mediaId || !/^[a-zA-Z0-9_-]{4,128}$/.test(String(mediaId))) {
         return null;
@@ -1233,16 +1387,21 @@ async function downloadMetaMediaProof(configRow, mediaId) {
         return null;
     }
 
-    const mime = String(metaInfo.data.mime_type || '').toLowerCase();
-    if (!['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(mime)) {
-        return null;
+    const mime = String(metaInfo.data.mime_type || '').split(';')[0].trim().toLowerCase();
+    if (allowedMimes && !allowedMimes.has(mime)) {
+        return { rejectedReason: 'unsupported_mime', mime };
+    }
+
+    const reportedSize = Number(metaInfo.data.file_size || 0);
+    if (maxBytes && reportedSize > maxBytes) {
+        return { rejectedReason: 'too_large', mime, byteLength: reportedSize };
     }
 
     const binaryRes = await axios.get(metaInfo.data.url, {
         headers: { Authorization: `Bearer ${token}` },
         responseType: 'arraybuffer',
-        maxContentLength: 5 * 1024 * 1024,
-        timeout: 15000,
+        maxContentLength: maxBytes || 5 * 1024 * 1024,
+        timeout: timeoutMs,
         validateStatus: () => true,
     });
 
@@ -1250,13 +1409,62 @@ async function downloadMetaMediaProof(configRow, mediaId) {
         return null;
     }
 
+    const buffer = Buffer.from(binaryRes.data);
+    if (maxBytes && buffer.byteLength > maxBytes) {
+        return { rejectedReason: 'too_large', mime, byteLength: buffer.byteLength };
+    }
+    return { mime, buffer };
+}
+
+/**
+ * Downloads an inbound WhatsApp image from Meta Cloud API, compresses it with `processProof`,
+ * and returns `/uploads/<filename>.webp` so it can be attached to `orders.proof`.
+ */
+async function downloadMetaMediaProof(configRow, mediaId) {
+    const fetched = await fetchMetaMediaBinary(configRow, mediaId, {
+        maxBytes: 5 * 1024 * 1024,
+        timeoutMs: 15000,
+        allowedMimes: ALLOWED_PROOF_MIMES,
+    });
+    if (!fetched || fetched.rejectedReason || !fetched.buffer) {
+        return null;
+    }
+
     const uploadsDir = path.resolve(__dirname, '../uploads');
     await fsp.mkdir(uploadsDir, { recursive: true });
-    const ext = mime.includes('png') ? '.png' : mime.includes('webp') ? '.webp' : '.jpg';
+    const ext = fetched.mime.includes('png') ? '.png' : fetched.mime.includes('webp') ? '.webp' : '.jpg';
     const rawPath = path.join(uploadsDir, `wa_proof_${crypto.randomUUID()}${ext}`);
-    await fsp.writeFile(rawPath, Buffer.from(binaryRes.data));
+    await fsp.writeFile(rawPath, fetched.buffer);
     const optimizedPath = await processProof(rawPath);
     return `/uploads/${path.basename(optimizedPath)}`;
+}
+
+/**
+ * Downloads an inbound WhatsApp voice note/audio (max 1.5 MB), saves it to `/uploads/`
+ * for CRM playback, and returns base64 inlineData for one-turn Gemini processing.
+ */
+async function downloadMetaMediaAudio(configRow, mediaId) {
+    const allowedMimes = new Set(Object.keys(AUDIO_MIME_CONFIG));
+    const fetched = await fetchMetaMediaBinary(configRow, mediaId, {
+        maxBytes: MAX_WA_AUDIO_BYTES,
+        timeoutMs: 15000,
+        allowedMimes,
+    });
+    if (!fetched) return null;
+    if (fetched.rejectedReason) return fetched;
+
+    const spec = AUDIO_MIME_CONFIG[fetched.mime] || { ext: '.ogg', geminiMime: 'audio/ogg' };
+    const uploadsDir = path.resolve(__dirname, '../uploads');
+    await fsp.mkdir(uploadsDir, { recursive: true });
+    const filename = `wa_audio_${crypto.randomUUID()}${spec.ext}`;
+    await fsp.writeFile(path.join(uploadsDir, filename), fetched.buffer);
+
+    return {
+        mediaUrl: `/uploads/${filename}`,
+        mimeType: spec.geminiMime,
+        base64: fetched.buffer.toString('base64'),
+        byteLength: fetched.buffer.byteLength,
+    };
 }
 
 function extractInboundContent(msg) {
@@ -1278,7 +1486,11 @@ function extractInboundContent(msg) {
                 mediaId: msg.image?.id ? String(msg.image.id) : null,
             };
         case 'audio':
-            return { type: 'audio', text: '[Nota de voz enviada por el cliente]', mediaId: null };
+            return {
+                type: 'audio',
+                text: '[Nota de voz enviada por el cliente]',
+                mediaId: msg.audio?.id ? String(msg.audio.id) : null,
+            };
         case 'document':
             return { type: 'document', text: String(msg.document?.caption || `[Documento: ${msg.document?.filename || 'archivo'}]`).trim(), mediaId: null };
         case 'location':
@@ -1420,6 +1632,9 @@ async function evaluateAndGenerateBotReply({
     skipMetaSend = false,
     io = null,
     attachedProofOrderId = null,
+    mediaParts = [],
+    skipMessageIds = [],
+    onlyOversizedAudio = false,
 }) {
     const optOutList = parseKeywords(configRow.opt_out_keywords, ['STOP', 'BAJA', 'NO MAS', 'NO MÁS', 'CANCELAR']);
 
@@ -1499,8 +1714,16 @@ async function evaluateAndGenerateBotReply({
         return { action: 'outside_hours', reply: closedReply };
     }
 
+    if (onlyOversizedAudio) {
+        const sizeReply = '🎙️ Recibimos tu nota de voz, pero supera el límite de duración para procesarla automáticamente. Por favor envíanos un audio más corto (máx. ~1 minuto) o escríbenos tu pedido por texto.';
+        if (!skipMetaSend) {
+            await sendAndRecordOutboundText({ configRow, conversation, content: sizeReply, senderType: 'bot', io });
+        }
+        return { action: 'audio_too_large', reply: sizeReply };
+    }
+
     const recentHistory = await allAsync(
-        `SELECT sender_type, content, message_type, created_at
+        `SELECT id, sender_type, content, message_type, created_at
          FROM crm_messages
          WHERE conversation_id = ?
          ORDER BY created_at DESC
@@ -1509,6 +1732,13 @@ async function evaluateAndGenerateBotReply({
     );
     const orderedHistory = [...recentHistory].reverse();
     const isFirstBotReply = !orderedHistory.some((m) => m.sender_type === 'bot');
+    const skipIdSet = new Set((Array.isArray(skipMessageIds) ? skipMessageIds : []).map((n) => Number(n)).filter(Boolean));
+    const historyForModel = skipIdSet.size > 0
+        ? orderedHistory.filter((m) => !skipIdSet.has(Number(m.id)))
+        : orderedHistory.slice(0, -1);
+    const validMediaParts = Array.isArray(mediaParts)
+        ? mediaParts.filter((p) => p && p.mimeType && p.data).slice(0, MAX_AUDIO_PARTS_PER_BURST)
+        : [];
 
     const toolHandlers = {
         orderHandler: configRow.ai_allow_order_creation
@@ -1574,9 +1804,14 @@ async function evaluateAndGenerateBotReply({
         pendingProofPath: conversation.pending_proof_path || null,
         attachedProofOrderId,
         deliveryModel: context.deliveryModel,
+        hasAudio: validMediaParts.length > 0,
     });
 
-    const aiRes = await callAiModel(effectiveConfigRow, systemPrompt, orderedHistory.slice(0, -1), incomingText, toolHandlers);
+    const aiRes = await runWithAiConcurrency(() =>
+        callAiModel(effectiveConfigRow, systemPrompt, historyForModel, incomingText, toolHandlers, {
+            mediaParts: validMediaParts,
+        })
+    );
     const reply = aiRes?.text || '';
 
     if (aiRes?.usage && (aiRes.usage.inputTokens > 0 || aiRes.usage.outputTokens > 0)) {
@@ -1651,6 +1886,104 @@ async function sendAndRecordOutboundText({ configRow, conversation, content, sen
     return saved;
 }
 
+async function flushBotBurst(conversationId) {
+    const entry = pendingBotBursts.get(conversationId);
+    if (!entry) return;
+    pendingBotBursts.delete(conversationId);
+    if (entry.timer) {
+        clearTimeout(entry.timer);
+        entry.timer = null;
+    }
+
+    const items = entry.items || [];
+    if (items.length === 0) return;
+
+    const nonPlaceholderItems = items.filter((it) => it.text && !(it.type === 'audio' && it.audioTooLarge && !it.mediaPart));
+    const combinedText = (nonPlaceholderItems.length > 0 ? nonPlaceholderItems : items)
+        .map((it) => it.text)
+        .filter(Boolean)
+        .join('\n')
+        .trim();
+
+    if (!combinedText) return;
+
+    const mediaParts = items.map((it) => it.mediaPart).filter(Boolean).slice(0, MAX_AUDIO_PARTS_PER_BURST);
+    const attachedProofOrderId = [...items].reverse().find((it) => it.attachedProofOrderId)?.attachedProofOrderId || null;
+    const skipMessageIds = items.map((it) => it.messageId).filter(Boolean);
+    const onlyOversizedAudio = mediaParts.length === 0 && items.every((it) => it.type === 'audio' && it.audioTooLarge);
+
+    await runWithConversationLock(conversationId, async () => {
+        try {
+            const latestConv = (await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [conversationId])) || entry.conversation;
+            const latestConfig = await ensureConfigRow().catch(() => entry.configRow);
+            await evaluateAndGenerateBotReply({
+                configRow: latestConfig,
+                conversation: latestConv,
+                incomingText: combinedText,
+                skipMetaSend: false,
+                io: entry.io,
+                attachedProofOrderId,
+                mediaParts,
+                skipMessageIds,
+                onlyOversizedAudio,
+            });
+        } catch (botErr) {
+            console.error('❌ [AI-CRM Bot Reply Error]:', botErr.message);
+        }
+    });
+}
+
+function scheduleDebouncedBotReply({ configRow, conversation, item, io = null }) {
+    if (!conversation?.id || !item?.text) return;
+
+    const optOutList = parseKeywords(configRow?.opt_out_keywords, ['STOP', 'BAJA', 'NO MAS', 'NO MÁS', 'CANCELAR']);
+    if (matchesKeyword(item.text, optOutList)) {
+        const existing = pendingBotBursts.get(conversation.id);
+        if (existing?.timer) clearTimeout(existing.timer);
+        pendingBotBursts.delete(conversation.id);
+        runWithConversationLock(conversation.id, async () => {
+            await evaluateAndGenerateBotReply({
+                configRow,
+                conversation,
+                incomingText: item.text,
+                skipMetaSend: false,
+                io,
+                skipMessageIds: item.messageId ? [item.messageId] : [],
+            });
+        }).catch((err) => console.error('❌ [AI-CRM OptOut Error]:', err.message));
+        return;
+    }
+
+    let entry = pendingBotBursts.get(conversation.id);
+    if (!entry) {
+        entry = {
+            configRow,
+            conversation,
+            io,
+            startedAt: Date.now(),
+            items: [],
+            timer: null,
+        };
+        pendingBotBursts.set(conversation.id, entry);
+    }
+
+    entry.configRow = configRow;
+    entry.conversation = conversation;
+    entry.io = io;
+    entry.items.push(item);
+
+    if (entry.timer) clearTimeout(entry.timer);
+    const elapsed = Date.now() - entry.startedAt;
+    const remainingCap = Math.max(0, BOT_DEBOUNCE_MAX_WAIT_MS - elapsed);
+    const delay = Math.min(BOT_DEBOUNCE_MS, remainingCap);
+
+    entry.timer = setTimeout(() => {
+        flushBotBurst(conversation.id).catch((err) => {
+            console.error('❌ [AI-CRM Debounce Flush Error]:', err.message);
+        });
+    }, delay);
+}
+
 /**
  * Processes an authenticated Meta WhatsApp Cloud API webhook payload asynchronously.
  */
@@ -1697,20 +2030,32 @@ async function processWebhookPayload(payload, io = null, botFeatureEnabled = tru
 
                 let mediaUrl = null;
                 let attachedProofOrderId = null;
+                let audioMediaPart = null;
+                let audioTooLarge = false;
                 if (extracted.mediaId) {
                     try {
-                        mediaUrl = await downloadMetaMediaProof(configRow, extracted.mediaId);
-                        if (mediaUrl) {
-                            const attached = await attachProofToLatestPendingOrder(fromPhone, mediaUrl, io);
-                            if (attached?.orderId) {
-                                attachedProofOrderId = attached.orderId;
-                                if (conv.pending_proof_path) {
-                                    await runAsync('UPDATE crm_conversations SET pending_proof_path = NULL WHERE id = ?', [conv.id]);
-                                    conv.pending_proof_path = null;
+                        if (extracted.type === 'audio') {
+                            const audioRes = await downloadMetaMediaAudio(configRow, extracted.mediaId);
+                            if (audioRes?.rejectedReason === 'too_large') {
+                                audioTooLarge = true;
+                            } else if (audioRes?.mediaUrl) {
+                                mediaUrl = audioRes.mediaUrl;
+                                audioMediaPart = { mimeType: audioRes.mimeType, data: audioRes.base64 };
+                            }
+                        } else if (extracted.type === 'image') {
+                            mediaUrl = await downloadMetaMediaProof(configRow, extracted.mediaId);
+                            if (mediaUrl) {
+                                const attached = await attachProofToLatestPendingOrder(fromPhone, mediaUrl, io);
+                                if (attached?.orderId) {
+                                    attachedProofOrderId = attached.orderId;
+                                    if (conv.pending_proof_path) {
+                                        await runAsync('UPDATE crm_conversations SET pending_proof_path = NULL WHERE id = ?', [conv.id]);
+                                        conv.pending_proof_path = null;
+                                    }
+                                } else {
+                                    await runAsync('UPDATE crm_conversations SET pending_proof_path = ? WHERE id = ?', [mediaUrl, conv.id]);
+                                    conv.pending_proof_path = mediaUrl;
                                 }
-                            } else {
-                                await runAsync('UPDATE crm_conversations SET pending_proof_path = ? WHERE id = ?', [mediaUrl, conv.id]);
-                                conv.pending_proof_path = mediaUrl;
                             }
                         }
                     } catch (mediaErr) {
@@ -1734,19 +2079,20 @@ async function processWebhookPayload(payload, io = null, botFeatureEnabled = tru
                 if (saved.duplicated || !extracted.text) continue;
 
                 if (botFeatureEnabled) {
-                    try {
-                        const freshConv = saved.conversation || conv;
-                        await evaluateAndGenerateBotReply({
-                            configRow,
-                            conversation: freshConv,
-                            incomingText: extracted.text,
-                            skipMetaSend: false,
-                            io,
+                    const freshConv = saved.conversation || conv;
+                    scheduleDebouncedBotReply({
+                        configRow,
+                        conversation: freshConv,
+                        item: {
+                            messageId: saved.message?.id || null,
+                            type: extracted.type,
+                            text: extracted.text,
+                            mediaPart: audioMediaPart,
                             attachedProofOrderId,
-                        });
-                    } catch (botErr) {
-                        console.error('❌ [AI-CRM Bot Reply Error]:', botErr.message);
-                    }
+                            audioTooLarge,
+                        },
+                        io,
+                    });
                 }
             }
         }

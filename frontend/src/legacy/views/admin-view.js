@@ -7,6 +7,7 @@ import { deleteProduct, deleteCategory, getProducts, getCategories, importCatego
 import { deleteUser, getUsers } from '../services/auth-service.js';
 import { toast, showConfirmModal, showModalAlert, showImageModal, showPromptModal, showOrderNotification } from '../components/ui.js';
 import { printOrder } from '../services/print-service.js';
+import { renderComandaBadgeHtml } from '../services/order-service.js';
 import { getOrderNotes, addOrderNotes, solveOrderNote, deleteOrderNote, getActiveNotes } from '../services/note-service.js';
 import { updateOrder } from '../services/order-service.js';
 import { getGastos, createGasto, updateGasto, deleteGasto } from '../services/gasto-service.js';
@@ -994,17 +995,22 @@ export function renderAdminOrdersTable(orders) {
                 ${o.proof && o.payment !== 'Efectivo' ? `<img src="${o.proof}" alt="Comprobante pequeño" loading="lazy" class="w-8 h-8 object-cover rounded-lg cursor-pointer hover:scale-110 transition-transform shadow-sm border border-gray-200 admin-proof-img mx-auto" data-src="${o.proof}" title="Ver Comprobante">` : '<span class="text-xs text-gray-300">N/A</span>'}
             </td>
             <td class="p-2 text-center align-middle">
-                <div class="flex items-center justify-center gap-1">
+                <div class="flex items-center justify-center gap-1.5 whitespace-nowrap">
                     ${getStatusBadge(o.status)}
-                    ${o.phone && !isOffline ? `<button onclick="openWhatsApp('${o.id}')" class="text-green-500 hover:text-green-700 p-1 rounded-full hover:bg-green-50 transition-colors" title="Enviar WhatsApp"><i class="fab fa-whatsapp text-[14px]"></i></button>` : ''}
+                    ${!isOffline ? renderComandaBadgeHtml(o) : ''}
                 </div>
             </td>
             <td class="p-2 text-center align-middle">
-                <div class="flex items-center justify-center gap-1.5">
+                <div class="flex items-center justify-center gap-3">
                     ${o.unsolved_notes_count > 0 && !isOffline ? `
                     <button aria-label="Ver notas" onclick="openViewNotesModal('${o.id}')" class="relative group p-1.5 rounded-full hover:bg-orange-50 transition-colors text-orange-500" title="Ver Notas">
                         <i class="fas fa-bell animate-jump-spin text-sm"></i>
                         <span class="absolute top-0 right-0 w-2.5 h-2.5 bg-red-500 rounded-full border-2 border-white"></span>
+                    </button>
+                    ` : ''}
+                    ${state.restaurantData?.manualWhatsappEnabled !== false && o.phone && !isOffline ? `
+                    <button type="button" onclick="openWhatsApp('${o.id}')" class="w-8 h-8 rounded-lg flex items-center justify-center text-green-600 hover:text-green-700 hover:bg-green-50 transition-colors cursor-pointer" title="Enviar WhatsApp">
+                        <i class="fab fa-whatsapp text-[15px]"></i>
                     </button>
                     ` : ''}
                     <div class="relative inline-block text-left table-action-container">
@@ -1018,6 +1024,11 @@ export function renderAdminOrdersTable(orders) {
                             <button type="button" class="w-full text-left px-3 py-2 flex items-center gap-2 text-gray-700 hover:bg-gray-50 transition-colors print-order-btn" data-id="${o.id}">
                                 <i class="fas fa-file-invoice w-4 text-center"></i> <span>Imprimir Ticket</span>
                             </button>
+                            ${!isOffline ? `
+                            <button type="button" onclick="window.toggleOrderComandaPrinted && window.toggleOrderComandaPrinted('${o.id}', ${o.comanda_printed ? 'false' : 'true'})" class="w-full text-left px-3 py-2 flex items-center gap-2 ${o.comanda_printed ? 'text-amber-700 hover:bg-amber-50' : 'text-emerald-700 hover:bg-emerald-50'} transition-colors">
+                                <i class="fas fa-print w-4 text-center"></i> <span>${o.comanda_printed ? 'Desmarcar Comanda' : 'Marcar Comanda Impresa'}</span>
+                            </button>
+                            ` : ''}
                             ${isOffline ? `
                             <button type="button" class="w-full text-left px-3 py-2 flex items-center gap-2 text-blue-600 hover:bg-blue-50 transition-colors edit-offline-btn" data-id="${o.id}">
                                 <i class="fas fa-edit w-4 text-center"></i> <span>Editar Pedido</span>
@@ -1213,7 +1224,10 @@ export function renderAdminWaiterOrders(orders) {
         }
             </td>
             <td class="p-2 text-center align-middle">
-                ${getStatusBadge(o.status)}
+                <div class="flex items-center justify-center gap-1.5 whitespace-nowrap">
+                    ${getStatusBadge(o.status)}
+                    ${!o._offline ? renderComandaBadgeHtml(o) : ''}
+                </div>
             </td>
             <td class="p-2 text-center align-middle">
                 <div class="flex items-center justify-center gap-1.5">
@@ -1234,6 +1248,11 @@ export function renderAdminWaiterOrders(orders) {
                             <button type="button" class="w-full text-left px-3 py-2 flex items-center gap-2 text-gray-700 hover:bg-gray-50 transition-colors print-waiter-order-btn" data-id="${o.id}">
                                 <i class="fas fa-file-invoice w-4 text-center"></i> <span>Imprimir Ticket</span>
                             </button>
+                            ${!o._offline ? `
+                            <button type="button" onclick="window.toggleOrderComandaPrinted && window.toggleOrderComandaPrinted('${o.id}', ${o.comanda_printed ? 'false' : 'true'})" class="w-full text-left px-3 py-2 flex items-center gap-2 ${o.comanda_printed ? 'text-amber-700 hover:bg-amber-50' : 'text-emerald-700 hover:bg-emerald-50'} transition-colors">
+                                <i class="fas fa-print w-4 text-center"></i> <span>${o.comanda_printed ? 'Desmarcar Comanda' : 'Marcar Comanda Impresa'}</span>
+                            </button>
+                            ` : ''}
                             <button type="button" class="w-full text-left px-3 py-2 flex items-center gap-2 text-blue-600 hover:bg-blue-50 transition-colors edit-waiter-order-btn" data-id="${o.id}">
                                 <i class="fas fa-edit w-4 text-center"></i> <span>Editar Pedido</span>
                             </button>
@@ -2750,4 +2769,15 @@ window.handleToggleNote = async (noteId, isChecked) => {
         const check = document.getElementById(`check-note-${noteId}`);
         if (check) check.checked = !isChecked;
     }
+}
+
+if (typeof window !== 'undefined') {
+    window.addEventListener('orders-updated', () => {
+        if ($('admin-orders-body') && Array.isArray(state.orders)) {
+            renderAdminOrdersTable(state.orders);
+        }
+        if ($('admin-waiter-orders-body') && Array.isArray(state.waiterOrders)) {
+            renderAdminWaiterOrders(state.waiterOrders);
+        }
+    });
 }

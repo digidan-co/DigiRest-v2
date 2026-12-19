@@ -3,6 +3,7 @@ import { state } from '../core/state.js';
 import { updateOrder } from '../services/order-service.js';
 import { showImageModal } from '../components/ui.js';
 import { printOrder } from '../services/print-service.js';
+import { renderComandaBadgeHtml } from '../services/order-service.js';
 
 let isRendered = false;
 let currentGRTab = 'Locales';
@@ -244,12 +245,15 @@ function createOrderCard(order) {
             </div>
         </div>
         
-        <!-- Status (Right Aligned per user edit) -->
-        <div class="mb-1 mt-1 flex items-center justify-between">
-            <span class="text-xs text-gray-400 font-medium pl-1"><i class="far fa-clock"></i> ${timeString}</span>
-            <div class="flex items-center justify-end">
-                <span class="text-[9px] text-gray-400 font-bold uppercase tracking-wider mr-2">Estado:</span>
-                <div class="inline-block px-2 py-0.5 rounded-md text-[9px] font-black uppercase bg-gray-100 text-gray-600 shadow-sm truncate max-w-[150px]">
+        <!-- Status + Comanda -->
+        <div class="mb-1 mt-1 flex items-center justify-between gap-1">
+            <div class="flex items-center gap-1.5 min-w-0">
+                <span class="text-xs text-gray-400 font-medium pl-1 shrink-0"><i class="far fa-clock"></i> ${timeString}</span>
+                ${renderComandaBadgeHtml(order)}
+            </div>
+            <div class="flex items-center justify-end shrink-0">
+                <span class="text-[9px] text-gray-400 font-bold uppercase tracking-wider mr-1.5">Estado:</span>
+                <div class="inline-block px-2 py-0.5 rounded-md text-[9px] font-black uppercase bg-gray-100 text-gray-600 shadow-sm truncate max-w-[120px]">
                     ${order.status}
                 </div>
             </div>
@@ -323,7 +327,7 @@ function createOrderCard(order) {
 
         <!-- Actions Column (Right) -->
         <div class="flex flex-col gap-1.5 justify-center items-center border-l border-gray-100 pl-2 shrink-0">
-            ${order.phone ? `
+            ${order.phone && state.restaurantData?.manualWhatsappEnabled !== false ? `
             <button onclick="window.openWhatsApp('${order.id}')"
                 class="text-emerald-500 hover:text-emerald-700 p-1.5 rounded-full hover:bg-emerald-50 transition-colors"
                 title="Enviar WhatsApp">

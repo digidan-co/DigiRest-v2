@@ -658,6 +658,17 @@ function initConfigTabs() {
 }
 window.switchConfigTab = switchConfigTab;
 
+function syncManualWhatsappAccordionUI() {
+    const toggle = $('conf-manual-wa-enabled');
+    const body = $('conf-wa-manual-body');
+    if (!toggle || !body) return;
+    body.classList.toggle('hidden', !toggle.checked);
+    if (!toggle.dataset.boundManualWa) {
+        toggle.dataset.boundManualWa = '1';
+        toggle.addEventListener('change', syncManualWhatsappAccordionUI);
+    }
+}
+
 function loadAdminConfig() {
     initConfigTabs();
     if ($('conf-name')) $('conf-name').value = state.restaurantData.name || state.config.nombreRestaurante || "";
@@ -695,6 +706,12 @@ function loadAdminConfig() {
         const el = $(elId);
         if (el) el.value = waTemplates[key] || '';
     });
+
+    const manualWaEl = $('conf-manual-wa-enabled');
+    if (manualWaEl) {
+        manualWaEl.checked = state.restaurantData.manualWhatsappEnabled !== false;
+        syncManualWhatsappAccordionUI();
+    }
 
     // Cargar Horarios
     const hours = state.restaurantData.businessHours || {};
@@ -1484,6 +1501,10 @@ function applyConfig() {
         }
     }
 
+    if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('orders-updated'));
+    }
+
     // Note: The manifest.json is now dynamically served by the Node.js backend
     // to ensure Android/Chrome correctly parses it during the A2HS (Add to Home Screen) event.
 }
@@ -1628,6 +1649,10 @@ window.switchView = (viewName) => {
         } else {
             privacyLinkEl.href = 'https://digidan.co/privacidad';
         }
+    }
+
+    if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('orders-updated'));
     }
 
         // Disparar chequeo de anuncios y novedades SaaS para el admin
@@ -2675,6 +2700,7 @@ $('config-form').addEventListener('submit', async (e) => {
             isOpen: $('conf-is-open') ? $('conf-is-open').checked : (state.config.isOpen !== false),
             cajeroCanCancel: $('conf-cajero-can-cancel') ? $('conf-cajero-can-cancel').checked : true,
             cajeroCanEdit: $('conf-cajero-can-edit') ? $('conf-cajero-can-edit').checked : true,
+            manualWhatsappEnabled: $('conf-manual-wa-enabled') ? $('conf-manual-wa-enabled').checked : (state.restaurantData.manualWhatsappEnabled !== false),
             deliveryFeeModel: document.querySelector('input[name="conf-delivery-fee-model"]:checked')?.value || state.restaurantData.deliveryFeeModel || 'driver',
             socialNetworks: sn,
             businessHours: hours
