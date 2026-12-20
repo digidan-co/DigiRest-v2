@@ -42,7 +42,6 @@ const uiStore = useUiStore();
 
 const conversations = ref([]);
 const selectedId = ref(null);
-const activeCapsuleId = ref(null);
 const selectedConv = ref(null);
 const selectedCustomer = ref(null);
 const recentOrders = ref([]);
@@ -252,7 +251,6 @@ async function loadConversations(append = false) {
 
 async function selectConversation(conv) {
     if (!conv?.id) return;
-    activeCapsuleId.value = null;
     selectedId.value = conv.id;
     useTemplateComposer.value = false;
     simComposerRole.value = 'customer';
@@ -278,30 +276,7 @@ async function selectConversation(conv) {
     }
 }
 
-function handleCapsuleClick(conv) {
-    if (!conv?.id) return;
-    activeCapsuleId.value = activeCapsuleId.value === conv.id ? null : conv.id;
-}
-
-async function openCapsuleChat(conv) {
-    await selectConversation(conv);
-}
-
-async function openCapsuleQuickAction(conv) {
-    if (!conv?.id) return;
-    activeCapsuleId.value = null;
-    await selectConversation(conv);
-    if (conv.optedOut || conv.opted_out) {
-        await changeMode('bot', true);
-    } else if (conv.status === 'human' && !conv.humanRequested && !conv.human_requested_at) {
-        await changeMode('bot');
-    } else {
-        await changeMode('human');
-    }
-}
-
 function closeConversationPanel() {
-    activeCapsuleId.value = null;
     selectedId.value = null;
     selectedConv.value = null;
     selectedCustomer.value = null;
@@ -935,7 +910,7 @@ onUnmounted(() => {
                     </p>
                 </div>
 
-                <div v-else class="flex-1 overflow-y-auto p-2.5" @click.self="activeCapsuleId = null">
+                <div v-else class="flex-1 overflow-y-auto p-2.5">
                     <div
                         :class="[
                             'crm-capsules-grid',
@@ -945,8 +920,7 @@ onUnmounted(() => {
                         <div
                             v-for="conv in conversations"
                             :key="conv.id"
-                            @click="handleCapsuleClick(conv)"
-                            @dblclick="openCapsuleChat(conv)"
+                            @click="selectConversation(conv)"
                             :class="[
                                 'relative h-[64px] rounded-xl border px-2.5 py-1.5 flex flex-col justify-between transition-all duration-200 cursor-pointer select-none overflow-hidden',
                                 (conv.humanRequested || conv.human_requested_at)
@@ -1002,46 +976,6 @@ onUnmounted(() => {
                                     </span>
                                 </div>
                                 <span class="text-gray-400 font-medium shrink-0">{{ formatTime(conv.last_message_at) }}</span>
-                            </div>
-
-                            <!-- Overlay with 2 Action Buttons when capsule is clicked -->
-                            <div
-                                v-if="activeCapsuleId === conv.id"
-                                @click.stop
-                                class="crm-capsule-overlay"
-                            >
-                                <button
-                                    type="button"
-                                    @click="openCapsuleChat(conv)"
-                                    class="px-2 py-1 rounded-lg bg-white hover:bg-gray-100 text-gray-900 text-[10px] font-bold inline-flex items-center gap-1 shadow-sm cursor-pointer active:scale-95 transition-transform"
-                                    title="Abrir conversación"
-                                >
-                                    <i class="fas fa-comments text-emerald-600 text-[10px]"></i>
-                                    <span>Abrir</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    @click="openCapsuleQuickAction(conv)"
-                                    :class="[
-                                        'px-2 py-1 rounded-lg text-white text-[10px] font-bold inline-flex items-center gap-1 shadow-sm cursor-pointer active:scale-95 transition-transform',
-                                        (conv.optedOut || conv.opted_out)
-                                            ? 'bg-amber-600 hover:bg-amber-700'
-                                            : (conv.status === 'human' && !conv.humanRequested && !conv.human_requested_at
-                                                ? 'bg-emerald-600 hover:bg-emerald-700'
-                                                : 'bg-indigo-600 hover:bg-indigo-700')
-                                    ]"
-                                    :title="(conv.optedOut || conv.opted_out) ? 'Quitar Opt-Out y abrir' : (conv.status === 'human' && !conv.humanRequested && !conv.human_requested_at ? 'Reactivar Bot IA' : 'Tomar control humano y abrir')"
-                                >
-                                    <i
-                                        :class="[
-                                            'fas text-[10px]',
-                                            (conv.optedOut || conv.opted_out)
-                                                ? 'fa-undo'
-                                                : (conv.status === 'human' && !conv.humanRequested && !conv.human_requested_at ? 'fa-robot' : 'fa-headset')
-                                        ]"
-                                    ></i>
-                                    <span>{{ (conv.optedOut || conv.opted_out) ? 'Quitar' : (conv.status === 'human' && !conv.humanRequested && !conv.human_requested_at ? 'Bot' : 'Atender') }}</span>
-                                </button>
                             </div>
                         </div>
                     </div>
@@ -1638,30 +1572,5 @@ onUnmounted(() => {
     .crm-capsules-grid.is-split {
         grid-template-columns: repeat(3, minmax(0, 1fr));
     }
-}
-
-.crm-capsule-overlay {
-    position: absolute;
-    inset: 0;
-    z-index: 15;
-    border-radius: 0.75rem;
-    background: rgba(15, 23, 42, 0.72);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.375rem;
-    padding: 0 0.375rem;
-    animation: crmCapsuleFade 0.16s ease-out;
-}
-
-.animate-fade-in {
-    animation: crmCapsuleFade 0.16s ease-out;
-}
-
-@keyframes crmCapsuleFade {
-    from { opacity: 0; transform: scale(0.97); }
-    to { opacity: 1; transform: scale(1); }
 }
 </style>
