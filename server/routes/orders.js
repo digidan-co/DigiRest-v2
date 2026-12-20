@@ -320,13 +320,17 @@ module.exports = (io) => {
                         });
                 }
 
-                // Upsert into customers CRM table if phone is provided
+                // Upsert into customers CRM table if a real phone is provided (exclude local placeholders like 3000000000)
                 let cleanPhone = phone ? String(phone).replace(/\D/g, '') : '';
                 if (cleanPhone.startsWith('57') && cleanPhone.length === 12) {
                     cleanPhone = cleanPhone.slice(2);
                 }
 
-                if (cleanPhone.length >= 7) {
+                const isPlaceholderPhone = db.isPlaceholderCustomerPhone
+                    ? db.isPlaceholderCustomerPhone(cleanPhone)
+                    : (cleanPhone.length < 7 || ['3000000000', '573000000000', '0000000000'].includes(cleanPhone));
+
+                if (!isPlaceholderPhone) {
                     const custName = client && client.trim().length > 0 ? client.trim() : 'Cliente';
                     const custAddr = address && address !== 'N/A' ? address.trim() : '';
                     const custZone = delivery_zone ? delivery_zone.trim() : '';

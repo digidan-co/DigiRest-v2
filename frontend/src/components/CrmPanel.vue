@@ -23,8 +23,10 @@ const stats = computed(() => state.customerStats || {});
 const currentPage = ref(1);
 const PAGE_SIZE = 15;
 
+const PLACEHOLDER_PHONES = new Set(['3000000000', '573000000000', '0000000000']);
+
 const filteredCustomers = computed(() => {
-    let list = [...(state.customers || [])];
+    let list = [...(state.customers || [])].filter(c => !PLACEHOLDER_PHONES.has(String(c.phone || '').replace(/\D/g, '')));
     if (currentFilter.value === 'frequent') list = list.filter(c => c.total_orders >= 3);
     else if (currentFilter.value === 'inactive') list = list.filter(c => c.days_since_last_order !== null && c.days_since_last_order >= 15);
     else if (currentFilter.value === 'new') list = list.filter(c => c.total_orders === 1);
@@ -139,7 +141,7 @@ watch(() => state.user, (u) => {
         </div>
     </div>
 
-    <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+    <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
         <div class="bg-white p-3.5 rounded-2xl border border-gray-100 shadow-sm flex items-center gap-3">
             <div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold text-sm shrink-0"><i class="fas fa-users"></i></div>
             <div><div class="text-[10px] uppercase font-bold text-gray-400">Total Clientes</div><div class="text-lg font-black text-gray-900 leading-tight">{{ (stats.totalCustomers || 0).toLocaleString() }}</div></div>
@@ -155,6 +157,10 @@ watch(() => state.user, (u) => {
         <div class="bg-white p-3.5 rounded-2xl border border-gray-100 shadow-sm flex items-center gap-3">
             <div class="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold text-sm shrink-0"><i class="fas fa-wallet"></i></div>
             <div><div class="text-[10px] uppercase font-bold text-gray-400">Gasto Promedio</div><div class="text-lg font-black text-emerald-700 leading-tight">{{ formatMoney(stats.avgSpent || 0) }}</div></div>
+        </div>
+        <div class="col-span-2 md:col-span-1 bg-white p-3.5 rounded-2xl border border-gray-100 shadow-sm flex items-center gap-3" :title="`Total consumido en local / sin registro: ${formatMoney(stats.localRevenue || 0)}`">
+            <div class="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold text-sm shrink-0"><i class="fas fa-store"></i></div>
+            <div><div class="text-[10px] uppercase font-bold text-gray-400">Clientes en Local</div><div class="text-lg font-black text-indigo-700 leading-tight">{{ (stats.localCustomersCount || 0).toLocaleString() }}</div></div>
         </div>
     </div>
 

@@ -146,8 +146,11 @@ module.exports = (io) => {
             db.run(sql, params, function (err) {
                 if (err) return res.status(500).json({ error: err.message });
 
-                // Update customer profile if phone is present
-                if (phone) {
+                // Update customer profile if a real phone is present
+                const isPlaceholderUpdatePhone = db.isPlaceholderCustomerPhone
+                    ? db.isPlaceholderCustomerPhone(phone)
+                    : (!phone || ['3000000000', '573000000000', '0000000000'].includes(String(phone).replace(/\D/g, '')));
+                if (!isPlaceholderUpdatePhone) {
                     const custZone = (type === 'Domicilio' && delivery_zone) ? delivery_zone : '';
                     db.run(
                         `UPDATE customers SET 

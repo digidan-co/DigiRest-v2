@@ -970,6 +970,17 @@ function normalizePhoneNumber(p) {
     return digits;
 }
 
+const PLACEHOLDER_CUSTOMER_PHONES = new Set(['3000000000', '573000000000', '0000000000']);
+
+function isPlaceholderCustomerPhone(phone) {
+    if (!phone) return true;
+    const normalized = normalizePhoneNumber(phone);
+    if (!normalized || normalized.length < 7) return true;
+    if (PLACEHOLDER_CUSTOMER_PHONES.has(normalized)) return true;
+    if (/^0+$/.test(normalized)) return true;
+    return false;
+}
+
 function syncCustomersFromOrders(callback) {
     db.all("SELECT phone, client, address, delivery_zone, total, timestamp FROM orders WHERE phone IS NOT NULL AND TRIM(phone) != '' ORDER BY timestamp ASC", [], (err, rows) => {
         if (err) {
@@ -978,11 +989,11 @@ function syncCustomersFromOrders(callback) {
             return;
         }
 
-        // Group orders by normalized phone number
+        // Group orders by normalized phone number (excluding generic/local placeholder phones)
         const groups = {};
         (rows || []).forEach(row => {
             const phone = normalizePhoneNumber(row.phone);
-            if (phone.length < 7) return; // Ignore incomplete numbers
+            if (isPlaceholderCustomerPhone(phone)) return; // Ignore generic/local placeholder phones
 
             if (!groups[phone]) {
                 groups[phone] = {
@@ -1017,10 +1028,6 @@ function syncCustomersFromOrders(callback) {
         });
 
         const list = Object.values(groups);
-        if (list.length === 0) {
-            if (callback) callback(null);
-            return;
-        }
 
         const upsertSql = `
             INSERT INTO customers (phone, name, address, delivery_zone, total_orders, total_spent, last_order_at, updated_at)
@@ -1041,11 +1048,14 @@ function syncCustomersFromOrders(callback) {
 
         db.serialize(() => {
             db.run("BEGIN TRANSACTION");
-            const stmt = db.prepare(upsertSql);
-            list.forEach(c => {
-                stmt.run([c.phone, c.name, c.address, c.delivery_zone, c.total_orders, c.total_spent, c.last_order_at]);
-            });
-            stmt.finalize();
+            db.run("DELETE FROM customers WHERE phone IN ('3000000000', '573000000000', '0000000000')");
+            if (list.length > 0) {
+                const stmt = db.prepare(upsertSql);
+                list.forEach(c => {
+                    stmt.run([c.phone, c.name, c.address, c.delivery_zone, c.total_orders, c.total_spent, c.last_order_at]);
+                });
+                stmt.finalize();
+            }
             db.run("COMMIT", (commitErr) => {
                 if (commitErr) console.error("Error committing customers sync:", commitErr.message);
                 else console.log(`Customers CRM synced: unified ${list.length} unique phone numbers.`);
@@ -1055,6 +1065,7 @@ function syncCustomersFromOrders(callback) {
     });
 }
 
+db.isPlaceholderCustomerPhone = isPlaceholderCustomerPhone;
 db.syncCustomersFromOrders = syncCustomersFromOrders;
 
 module.exports = db;

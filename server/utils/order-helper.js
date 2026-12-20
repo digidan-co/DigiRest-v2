@@ -289,7 +289,10 @@ async function upsertCustomerFromOrder({ client, phone, address, delivery_zone, 
     if (cleanPhone.startsWith('57') && cleanPhone.length === 12) {
         cleanPhone = cleanPhone.slice(2);
     }
-    if (cleanPhone.length < 7) return;
+    const isPlaceholderPhone = db.isPlaceholderCustomerPhone
+        ? db.isPlaceholderCustomerPhone(cleanPhone)
+        : (cleanPhone.length < 7 || ['3000000000', '573000000000', '0000000000'].includes(cleanPhone));
+    if (isPlaceholderPhone) return;
 
     const custName = client && client.trim().length > 0 ? client.trim() : 'Cliente';
     const custAddr = address && address !== 'N/A' ? address.trim() : '';

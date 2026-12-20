@@ -15,16 +15,35 @@ module.exports = (io) => {
                 COALESCE(AVG(total_spent), 0) as avg_spent,
                 COALESCE(SUM(total_spent), 0) as total_revenue
             FROM customers
+            WHERE phone NOT IN ('3000000000', '573000000000', '0000000000')
+        `;
+
+        const localSql = `
+            SELECT 
+                COUNT(*) as local_orders_count,
+                COALESCE(SUM(total), 0) as local_revenue
+            FROM orders
+            WHERE COALESCE(status, '') NOT IN ('Anulado', 'Cancelado')
+              AND (
+                  TRIM(COALESCE(phone, '')) = ''
+                  OR phone IN ('3000000000', '573000000000', '0000000000')
+                  OR LOWER(TRIM(COALESCE(client, ''))) IN ('cliente final', 'consumidor final')
+              )
         `;
 
         db.get(statsSql, [], (err, row) => {
             if (err) return res.status(500).json({ error: err.message });
-            res.json({
-                totalCustomers: row?.total_customers || 0,
-                frequentCustomers: row?.frequent_customers || 0,
-                inactiveCustomers: row?.inactive_customers || 0,
-                avgSpent: Math.round(row?.avg_spent || 0),
-                totalRevenue: row?.total_revenue || 0
+            db.get(localSql, [], (localErr, localRow) => {
+                if (localErr) return res.status(500).json({ error: localErr.message });
+                res.json({
+                    totalCustomers: row?.total_customers || 0,
+                    frequentCustomers: row?.frequent_customers || 0,
+                    inactiveCustomers: row?.inactive_customers || 0,
+                    avgSpent: Math.round(row?.avg_spent || 0),
+                    totalRevenue: row?.total_revenue || 0,
+                    localCustomersCount: localRow?.local_orders_count || 0,
+                    localRevenue: localRow?.local_revenue || 0
+                });
             });
         });
     });
@@ -44,7 +63,7 @@ module.exports = (io) => {
                     ELSE 'regular'
                 END as customer_segment
             FROM customers c
-            WHERE 1=1
+            WHERE c.phone NOT IN ('3000000000', '573000000000', '0000000000')
         `;
         const params = [];
 
