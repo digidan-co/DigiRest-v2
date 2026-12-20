@@ -796,6 +796,8 @@ module.exports = (io) => {
 
                     db.get("SELECT client, total, payment, timestamp FROM orders WHERE id = ?", [id], (fetchErr, ordRow) => {
                         const auditAction = isExtemporaryCancel ? 'ORDER_CANCELLED_EXTEMPORARY' : 'ORDER_CANCELLED';
+                        const resolvedAuthorizedBy = approvingAdmin
+                            || (req.user?.role === 'admin' ? (req.user?.name || req.user?.username || 'Administrador') : null);
                         logAudit(auditAction, req.user?.id || 'unknown', req.ip, {
                             orderId: id,
                             client: ordRow?.client || 'Cliente',
@@ -806,7 +808,7 @@ module.exports = (io) => {
                             userRole: req.user?.role || 'N/A',
                             extemporary: isExtemporaryCancel,
                             originalDate: ordRow?.timestamp || null,
-                            authorizedBy: approvingAdmin || null
+                            ...(resolvedAuthorizedBy ? { authorizedBy: resolvedAuthorizedBy } : {})
                         });
                     });
                 }

@@ -679,6 +679,7 @@ export function setupAdminListeners() {
         const badgeMap = {
             'ORDER_CANCELLED': { label: 'Pedido Anulado', bg: 'bg-red-100 text-red-700 border-red-200' },
             'ORDER_CANCELLED_EXTEMPORARY': { label: 'Anulación Extemporánea', bg: 'bg-red-200 text-red-900 border-red-300 font-bold' },
+            'ORDER_EDITED': { label: 'Pedido Editado', bg: 'bg-indigo-100 text-indigo-700 border-indigo-200' },
             'ORDER_DELETED': { label: 'Pedido Eliminado', bg: 'bg-rose-100 text-rose-700 border-rose-200' },
             'ORDER_DELETED_EXTEMPORARY': { label: 'Eliminación Extemporánea', bg: 'bg-rose-200 text-rose-900 border-rose-300 font-bold' },
             'ORDERS_CLEANUP': { label: 'Depuración Masiva', bg: 'bg-purple-100 text-purple-700 border-purple-200' },
@@ -697,25 +698,54 @@ export function setupAdminListeners() {
             'FINANCE_RECONCILE': { label: 'Conciliación de Saldo', bg: 'bg-teal-100 text-teal-800 border-teal-200 font-bold' }
         };
 
+        const parseAuditDate = (val) => {
+            if (!val) return null;
+            if (val instanceof Date) return isNaN(val.getTime()) ? null : val;
+            let str = String(val).trim();
+            if (!str) return null;
+            if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(str)) {
+                str = str.replace(' ', 'T');
+            }
+            if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(str)) {
+                str += 'Z';
+            }
+            const d = new Date(str);
+            return isNaN(d.getTime()) ? null : d;
+        };
+
         tbody.innerHTML = pageLogs.map(l => {
             const badge = badgeMap[l.event_type] || { 
                 label: (l.event_type || 'Acción').replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase()), 
                 bg: 'bg-gray-100 text-gray-700 border-gray-200' 
             };
-            const dateObj = new Date(l.timestamp);
-            const dateFmt = dateObj.toLocaleString('es-CO', {
-                month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'
-            });
+            const dateObj = parseAuditDate(l.timestamp);
+            const dateFmt = dateObj
+                ? dateObj.toLocaleString('es-CO', {
+                    timeZone: 'America/Bogota',
+                    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'
+                })
+                : '—';
+
+            const fmtOrigDate = (val) => {
+                const od = parseAuditDate(val);
+                return od ? od.toLocaleDateString('es-CO', { timeZone: 'America/Bogota' }) : '';
+            };
 
             let detailText = '';
             const d = l.details || {};
             if (l.event_type === 'ORDER_CANCELLED' || l.event_type === 'ORDER_CANCELLED_EXTEMPORARY') {
-                const origDateFmt = d.originalDate ? ` • Fecha orig: <b>${new Date(d.originalDate).toLocaleDateString('es-CO')}</b>` : '';
+                const origDateFmt = d.originalDate ? ` • Fecha orig: <b>${fmtOrigDate(d.originalDate)}</b>` : '';
                 const authBy = d.authorizedBy ? ` • Autorizado por: <b>${d.authorizedBy}</b>` : '';
                 detailText = `<b>Pedido #${d.orderId}</b> ($${Number(d.total || 0).toLocaleString('es-CO')}) • Motivo: <i>"${d.cancelReason || 'N/A'}"</i>${origDateFmt}${authBy}`;
+            } else if (l.event_type === 'ORDER_EDITED') {
+                const origDateFmt = d.originalDate ? ` • Fecha orig: <b>${fmtOrigDate(d.originalDate)}</b>` : '';
+                const statusFmt = d.status ? ` • Estado: <b>${d.status}</b>` : '';
+                const authBy = d.authorizedBy ? ` • Autorizado por: <b>${d.authorizedBy}</b>` : '';
+                detailText = `<b>Pedido #${d.orderId}</b> ($${Number(d.total || 0).toLocaleString('es-CO')}) de ${d.client || 'Cliente'}${statusFmt}${origDateFmt}${authBy}`;
             } else if (l.event_type === 'ORDER_DELETED' || l.event_type === 'ORDER_DELETED_EXTEMPORARY') {
-                const origDateFmt = d.originalDate ? ` • Fecha orig: <b>${new Date(d.originalDate).toLocaleDateString('es-CO')}</b>` : '';
-                detailText = `<b>Pedido #${d.orderId}</b> ($${Number(d.total || 0).toLocaleString('es-CO')}) de ${d.client || 'Cliente'}${origDateFmt}`;
+                const origDateFmt = d.originalDate ? ` • Fecha orig: <b>${fmtOrigDate(d.originalDate)}</b>` : '';
+                const authBy = d.authorizedBy ? ` • Autorizado por: <b>${d.authorizedBy}</b>` : '';
+                detailText = `<b>Pedido #${d.orderId}</b> ($${Number(d.total || 0).toLocaleString('es-CO')}) de ${d.client || 'Cliente'}${origDateFmt}${authBy}`;
             } else if (l.event_type === 'CASH_CLOSING_CREATED') {
                 detailText = `Cierre <b>#${d.cierreId}</b> • Total: $${Number(d.totalGeneral || 0).toLocaleString('es-CO')} (Efectivo: $${Number(d.ingresoEfectivo || 0).toLocaleString('es-CO')}, Transf: $${Number(d.ingresoTransferencia || 0).toLocaleString('es-CO')})`;
             } else if (l.event_type === 'CASH_CLOSINGS_DELETED') {
@@ -751,7 +781,7 @@ export function setupAdminListeners() {
             } else if (d.filename) {
                 detailText = `Archivo: <code>${d.filename}</code> ${d.size ? `(${d.size})` : ''}`;
             } else if (typeof d === 'object' && d !== null) {
-                const entries = Object.entries(d);
+                const entries = Object.entries(d).filter(([, v]) => v !== null && v !== undefined && v !== '');
                 if (entries.length === 0) {
                     detailText = 'Sin detalles registrados';
                 } else {
@@ -771,8 +801,8 @@ export function setupAdminListeners() {
             return `
                 <tr class="hover:bg-gray-50/80 transition-colors">
                     <td class="p-3 font-mono text-[11px] text-gray-600 whitespace-nowrap">${dateFmt}</td>
-                    <td class="p-3">
-                        <span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border ${badge.bg}">
+                    <td class="p-3 whitespace-nowrap">
+                        <span class="inline-block px-3 py-1 rounded-full text-[10px] font-bold border whitespace-nowrap ${badge.bg}">
                             ${badge.label}
                         </span>
                     </td>

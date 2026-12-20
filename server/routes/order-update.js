@@ -201,6 +201,9 @@ module.exports = (io) => {
                 // Log audit for order edit
                 const isExtemp = !isSameDayOrder(currentOrder.timestamp);
                 const auditAction = isExtemp && (status === 'Anulado' || status === 'Cancelado') ? 'ORDER_CANCELLED_EXTEMPORARY' : 'ORDER_EDITED';
+                const resolvedAuthorizedBy = approvingAdmin
+                    || editApprovingAdmin
+                    || (req.user?.role === 'admin' ? (req.user?.name || req.user?.username || 'Administrador') : null);
                 logAudit(auditAction, req.user?.id || 'unknown', req.ip, {
                     orderId: id,
                     userName: req.user?.name || 'Usuario',
@@ -210,7 +213,7 @@ module.exports = (io) => {
                     status: status,
                     extemporary: isExtemp,
                     originalDate: currentOrder.timestamp,
-                    authorizedBy: approvingAdmin || editApprovingAdmin || null
+                    ...(resolvedAuthorizedBy ? { authorizedBy: resolvedAuthorizedBy } : {})
                 });
 
                 res.json({ message: 'Order updated', id });

@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const db = require('../db');
 const { verifyToken, requireRole } = require('./auth');
+const { parseOrderTimestamp } = require('../utils/date-helper');
 
 module.exports = (io) => {
 
@@ -702,7 +703,16 @@ module.exports = (io) => {
             const parsed = rows.map(r => {
                 let detailsObj = {};
                 try { detailsObj = JSON.parse(r.details); } catch (_) { detailsObj = { raw: r.details }; }
-                return { ...r, details: detailsObj };
+                const parsedTs = parseOrderTimestamp(r.timestamp);
+                if (detailsObj && typeof detailsObj === 'object' && detailsObj.originalDate) {
+                    const parsedOrig = parseOrderTimestamp(detailsObj.originalDate);
+                    if (parsedOrig) detailsObj.originalDate = parsedOrig.toISOString();
+                }
+                return {
+                    ...r,
+                    timestamp: parsedTs ? parsedTs.toISOString() : r.timestamp,
+                    details: detailsObj
+                };
             });
             res.json({ success: true, logs: parsed });
         });

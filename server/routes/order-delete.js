@@ -83,6 +83,8 @@ module.exports = (io) => {
 
                     // Auditoría antifraude: registrar quién eliminó el pedido y de qué monto
                     const auditAction = !isSameDay ? 'ORDER_DELETED_EXTEMPORARY' : 'ORDER_DELETED';
+                    const resolvedAuthorizedBy = approvingAdmin
+                        || (userRole === 'admin' ? (req.user?.name || req.user?.username || 'Administrador') : null);
                     logAudit(auditAction, req.user?.id || 'unknown', req.ip, {
                         orderId: id,
                         client: order.client || 'Cliente',
@@ -91,7 +93,7 @@ module.exports = (io) => {
                         role: userRole,
                         extemporary: !isSameDay,
                         originalDate: order.timestamp,
-                        authorizedBy: approvingAdmin || null
+                        ...(resolvedAuthorizedBy ? { authorizedBy: resolvedAuthorizedBy } : {})
                     });
 
                     // Emit Socket.io event for real-time update
