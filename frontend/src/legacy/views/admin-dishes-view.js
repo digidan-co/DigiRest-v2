@@ -420,6 +420,7 @@ export function renderAdminCategoriesPage() {
         btn.addEventListener('click', () => {
             if ($('cat-id')) $('cat-id').value = btn.dataset.id;
             if ($('cat-name')) $('cat-name').value = btn.dataset.name;
+            if (window.renderCategoryIconPicker) window.renderCategoryIconPicker(btn.dataset.icon || '');
             if ($('btn-save-cat')) $('btn-save-cat').innerText = "Actualizar";
             if ($('cat-modal')) $('cat-modal').classList.remove('hidden');
         });
@@ -638,9 +639,10 @@ window.deleteCategoryRow = (id) => {
     });
 };
 
-window.openEditCategoryModal = (id, name) => {
+window.openEditCategoryModal = (id, name, icon = '') => {
     if ($('cat-id')) $('cat-id').value = id;
     if ($('cat-name')) $('cat-name').value = name;
+    if (window.renderCategoryIconPicker) window.renderCategoryIconPicker(icon || '');
     if ($('btn-save-cat')) $('btn-save-cat').innerText = 'Actualizar';
     if ($('cat-modal')) $('cat-modal').classList.remove('hidden');
 };

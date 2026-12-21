@@ -73,6 +73,7 @@ function initSchema() {
     CREATE TABLE IF NOT EXISTS categories (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
+        icon TEXT,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -688,6 +689,7 @@ function initSchema() {
             db.run("ALTER TABLE crm_conversations ADD COLUMN pending_proof_path TEXT", (err) => { });
             db.run("ALTER TABLE crm_conversations ADD COLUMN human_requested_at DATETIME", (err) => { });
             db.run("ALTER TABLE crm_conversations ADD COLUMN ai_muted INTEGER DEFAULT 0", (err) => { });
+            db.run("ALTER TABLE categories ADD COLUMN icon TEXT", (err) => { });
             db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN ai_allow_order_creation INTEGER DEFAULT 0", (err) => { });
             db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN order_notify_enabled INTEGER DEFAULT 0", (err) => { });
             db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN order_notify_statuses_json TEXT", (err) => { });

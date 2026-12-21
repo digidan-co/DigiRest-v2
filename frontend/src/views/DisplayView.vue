@@ -6,6 +6,7 @@ import { getTopDishes7d } from '@/legacy/services/product-service.js';
 import { getToppings } from '@/legacy/services/toppings-service.js';
 import { getMatchingCampaignForProduct, calculateProductCampaignPrice } from '@/legacy/utils/campaign-calculator.js';
 import DisplayCard from '@/components/DisplayCard.vue';
+import CategoryIcon from '@/components/CategoryIcon.vue';
 
 const searchTerm = ref('');
 const activeCat = ref('Todos');
@@ -86,13 +87,16 @@ const groupedProducts = computed(() => {
         map.get(cat).push(p);
     });
 
-    const categoryOrder = (state.categories || []).map(c => c.name);
+    const categoryList = state.categories || [];
+    const categoryOrder = categoryList.map(c => c.name);
+    const categoryIconMap = new Map(categoryList.map(c => [c.name, c.icon || '']));
     const groups = [];
 
     categoryOrder.forEach(catName => {
         if (map.has(catName)) {
             groups.push({
                 category: catName,
+                icon: categoryIconMap.get(catName) || '',
                 products: map.get(catName)
             });
             map.delete(catName);
@@ -100,7 +104,7 @@ const groupedProducts = computed(() => {
     });
 
     map.forEach((products, category) => {
-        groups.push({ category, products });
+        groups.push({ category, icon: categoryIconMap.get(category) || '', products });
     });
 
     return groups;
@@ -448,10 +452,10 @@ onUnmounted(() => {
     <div v-else class="space-y-4 pb-16">
         <section v-for="group in groupedProducts" :key="group.category" :data-display-cat="group.category" class="display-category-box">
             <div class="display-cat-title-wrap">
-                <span class="w-2.5 h-5 rounded-full bg-[var(--system-primary,#ea580c)] inline-block shrink-0"></span>
+                <CategoryIcon v-if="group.icon" :name="group.icon" :size="22" class="text-[var(--system-primary,#ea580c)] shrink-0" />
                 <h3 class="display-cat-title font-bold text-lg menu-category-title tracking-tight" :title="group.category">{{ group.category }}</h3>
             </div>
-            <div class="display-cards-grid">
+            <div :class="['display-cards-grid', group.products.length <= 1 ? 'is-single-row' : '']">
                 <DisplayCard v-for="p in group.products" :key="p.id" :p="p" @open="openDishOptions(p)" @open-image="openImagePreview(p)" />
             </div>
         </section>
@@ -605,17 +609,16 @@ onUnmounted(() => {
 .display-sticky-bar {
     top: 0;
     padding-top: env(safe-area-inset-top, 0px);
-    background-color: rgba(249, 250, 251, 0.88);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    background-color: transparent;
 }
 
 .display-category-box {
-    border: 1px solid #e5e7eb;
-    border-radius: 1rem;
-    background-color: rgba(255, 255, 255, 0.72);
-    padding: 0.75rem 0.85rem;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+    border: none;
+    border-radius: 0;
+    background-color: transparent;
+    padding: 0.25rem 0 0.75rem;
+    box-shadow: none;
+    border-bottom: 1px solid rgba(17, 24, 39, 0.06);
 }
 
 .display-cat-title-wrap {
@@ -636,19 +639,48 @@ onUnmounted(() => {
 
 .display-cards-grid {
     display: grid;
-    grid-template-columns: repeat(1, minmax(0, 1fr));
-    gap: 0.5rem;
+    grid-auto-flow: column;
+    grid-template-rows: repeat(2, minmax(0, auto));
+    grid-auto-columns: 278px;
+    gap: 0.6rem;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-bottom: 0.5rem;
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
 }
 
-@media (min-width: 768px) {
+.display-cards-grid.is-single-row {
+    grid-template-rows: minmax(0, auto);
+}
+
+.display-cards-grid::-webkit-scrollbar {
+    height: 6px;
+}
+
+.display-cards-grid::-webkit-scrollbar-track {
+    background: rgba(17, 24, 39, 0.04);
+    border-radius: 9999px;
+}
+
+.display-cards-grid::-webkit-scrollbar-thumb {
+    background: rgba(17, 24, 39, 0.16);
+    border-radius: 9999px;
+}
+
+.display-cards-grid::-webkit-scrollbar-thumb:hover {
+    background: rgba(17, 24, 39, 0.28);
+}
+
+@media (min-width: 640px) {
     .display-cards-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-auto-columns: 310px;
     }
 }
 
 @media (min-width: 1280px) {
     .display-cards-grid {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-auto-columns: 332px;
     }
 }
 

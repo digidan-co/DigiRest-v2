@@ -4,6 +4,7 @@ import { state } from '@/legacy/core/state.js';
 import { addToCart, openDisplayDetail, openComboDisplayDetail, setupClientToppingsModalListeners, updateCartUI } from '@/legacy/views/client-view.js';
 import { getTopDishes7d } from '@/legacy/services/product-service.js';
 import { getPromotionsCombos, listenToPromotionsCombos, calculateComboPricing } from '@/legacy/services/promotions-service.js';
+import CategoryIcon from '@/components/CategoryIcon.vue';
 import { getActiveDiscounts } from '@/legacy/services/coupons-service.js';
 import { getSocket } from '@/legacy/services/order-service.js';
 import { getMatchingCampaignForProduct, calculateProductCampaignPrice } from '@/legacy/utils/campaign-calculator.js';
@@ -83,11 +84,11 @@ const groupedProducts = computed(() => {
     const groupsMap = new Map();
     (state.categories || []).forEach(cat => {
         const name = (cat.name || '').trim();
-        if (name && !groupsMap.has(name)) groupsMap.set(name, { id: cat.id || name, name, products: [] });
+        if (name && !groupsMap.has(name)) groupsMap.set(name, { id: cat.id || name, name, icon: cat.icon || '', products: [] });
     });
     list.forEach(p => {
         const catName = (p.category || 'Otros').trim();
-        if (!groupsMap.has(catName)) groupsMap.set(catName, { id: catName, name: catName, products: [] });
+        if (!groupsMap.has(catName)) groupsMap.set(catName, { id: catName, name: catName, icon: '', products: [] });
         groupsMap.get(catName).products.push(p);
     });
     return Array.from(groupsMap.values()).filter(g => g.products.length > 0);
@@ -348,7 +349,7 @@ onUnmounted(() => {
         </button>
     </div>
 
-    <div class="sticky top-0 z-30 backdrop-blur-md bg-gray-50/90 -mx-4 mb-4 transition-all px-4 pt-3 pb-2">
+    <div class="sticky top-0 z-30 bg-transparent -mx-4 mb-4 transition-all px-4 pt-3 pb-2">
         <div class="relative mb-2">
             <i class="fas fa-search absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"></i>
             <input v-model="searchTerm" type="text" placeholder="Buscar plato..."
@@ -620,25 +621,25 @@ onUnmounted(() => {
     </div>
 
     <!-- Categories accordion -->
-    <div v-if="groupedProducts.length > 0" class="space-y-3 pb-16">
+    <div v-if="groupedProducts.length > 0" class="space-y-2 pb-16">
         <section v-for="group in groupedProducts" :key="group.id" :id="'cat-' + group.id"
-            class="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+            class="client-cat-section">
             <button type="button" @click="toggleCat(group.name)"
-                class="w-full flex items-center justify-between p-3.5 hover:bg-gray-50 transition-colors">
-                <div class="flex items-center gap-2.5">
-                    <span class="w-2.5 h-6 rounded-full bg-[var(--system-primary)] shadow-sm"></span>
-                    <h3 class="font-extrabold text-base text-gray-800 tracking-tight">{{ group.name }}</h3>
+                class="client-cat-header w-full flex items-center justify-between px-2 py-3 rounded-xl transition-colors cursor-pointer">
+                <div class="flex items-center gap-2.5 min-w-0">
+                    <CategoryIcon v-if="group.icon" :name="group.icon" :size="22" class="text-[var(--system-primary,#ea580c)] shrink-0" />
+                    <h3 class="font-extrabold text-base text-gray-800 tracking-tight truncate">{{ group.name }}</h3>
                 </div>
-                <div class="flex items-center gap-2.5">
-                    <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">{{ group.products.length }}</span>
+                <div class="flex items-center gap-2.5 shrink-0">
+                    <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-black/5 text-gray-600">{{ group.products.length }}</span>
                     <i class="fas fa-chevron-down text-xs text-gray-400 transition-transform duration-200"
                         :class="{ 'rotate-180': expandedCats.has(group.name) }"></i>
                 </div>
             </button>
-            <div v-show="expandedCats.has(group.name)" class="px-3 pb-3.5">
-                <div class="grid grid-cols-2 py-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5">
+            <div v-show="expandedCats.has(group.name)" class="pt-1 pb-2">
+                <div :class="['client-cat-scroll-grid', group.products.length <= 1 ? 'is-single-row' : '']">
                     <div v-for="p in group.products" :key="p.id"
-                        class="client-product-card cursor-pointer bg-white rounded-xl border border-gray-100 shadow-sm hover:shadow-md transition-all overflow-hidden group flex flex-col justify-between"
+                        class="client-product-card snap-start cursor-pointer bg-white rounded-xl border border-gray-100 shadow-sm hover:shadow-md transition-all overflow-hidden group flex flex-col justify-between"
                         @click="handleSelectProduct(p.id)">
                         <div class="aspect-square w-full bg-gray-50 relative overflow-hidden shrink-0">
                             <img :src="p.img || '/img/placeholder-dish.svg'" :alt="'Foto de ' + p.name" loading="lazy"
@@ -741,3 +742,64 @@ onUnmounted(() => {
         </a>
     </div>
 </template>
+
+<style scoped>
+.client-cat-section {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    border-bottom: 1px solid rgba(17, 24, 39, 0.06);
+    padding-bottom: 0.25rem;
+}
+
+.client-cat-header:hover {
+    background-color: rgba(255, 255, 255, 0.45);
+}
+
+.client-cat-scroll-grid {
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-rows: repeat(2, minmax(0, auto));
+    grid-auto-columns: 162px;
+    gap: 0.65rem;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 0.35rem 0.25rem 0.75rem;
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+}
+
+.client-cat-scroll-grid.is-single-row {
+    grid-template-rows: minmax(0, auto);
+}
+
+.client-cat-scroll-grid::-webkit-scrollbar {
+    height: 6px;
+}
+
+.client-cat-scroll-grid::-webkit-scrollbar-track {
+    background: rgba(17, 24, 39, 0.04);
+    border-radius: 9999px;
+}
+
+.client-cat-scroll-grid::-webkit-scrollbar-thumb {
+    background: rgba(17, 24, 39, 0.16);
+    border-radius: 9999px;
+}
+
+.client-cat-scroll-grid::-webkit-scrollbar-thumb:hover {
+    background: rgba(17, 24, 39, 0.28);
+}
+
+@media (min-width: 640px) {
+    .client-cat-scroll-grid {
+        grid-auto-columns: 186px;
+    }
+}
+
+@media (min-width: 1024px) {
+    .client-cat-scroll-grid {
+        grid-auto-columns: 202px;
+    }
+}
+</style>

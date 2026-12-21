@@ -6,6 +6,7 @@ import { importProductsCSV, importCategoriesCSV, exportProductsCSV, exportCatego
 import { populateDishFormExtensions, resetDishToppingsConfig } from '@/legacy/features/toppings-manager.js';
 import { resetDishVariantsConfig } from '@/legacy/features/variants-manager.js';
 import { toast } from '@/legacy/components/ui.js';
+import CategoryIcon from '@/components/CategoryIcon.vue';
 
 const activeSubtab = ref('dishes');
 const prodSearch = ref('');
@@ -69,7 +70,7 @@ function duplicateProduct(p) {
     if (window.openDuplicateProductModal) window.openDuplicateProductModal(p.id);
 }
 function deleteProduct(p) { if (window.deleteProductRow) window.deleteProductRow(p.id); }
-function editCategory(c) { if (window.openEditCategoryModal) window.openEditCategoryModal(c.id, c.name); }
+function editCategory(c) { if (window.openEditCategoryModal) window.openEditCategoryModal(c.id, c.name, c.icon || ''); }
 function deleteCategory(c) { if (window.deleteCategoryRow) window.deleteCategoryRow(c.id); }
 function viewCategoryProducts(c) { if (window.openCategoryProductsModal) window.openCategoryProductsModal(c.id, c.name); }
 
@@ -107,6 +108,7 @@ function newCategory() {
     if ($('cat-id')) $('cat-id').value = '';
     const form = $('cat-form');
     if (form) form.reset();
+    if (window.renderCategoryIconPicker) window.renderCategoryIconPicker('');
     if ($('btn-save-cat')) $('btn-save-cat').innerText = 'Guardar';
     if ($('cat-modal')) $('cat-modal').classList.remove('hidden');
 }
@@ -295,7 +297,12 @@ async function onImportCategories(e) {
                         <td colspan="3" class="py-2 px-4 text-center text-gray-400">No hay categorías.</td>
                     </tr>
                     <tr v-for="c in categoryPageItems" :key="c.id" class="border-b border-gray-50">
-                        <td class="py-2 px-4 categories-col-name">{{ c.name }}</td>
+                        <td class="py-2 px-4 categories-col-name">
+                            <span class="inline-flex items-center gap-2">
+                                <CategoryIcon v-if="c.icon" :name="c.icon" :size="18" class="text-[var(--system-primary,#ea580c)] shrink-0" />
+                                <span>{{ c.name }}</span>
+                            </span>
+                        </td>
                         <td class="py-2 px-4 text-center">
                             <span class="text-sm font-semibold text-gray-600">{{ productCount(c) }}</span>
                             <button type="button" aria-label="Ver productos" class="ml-1.5 text-blue-500 hover:text-blue-700 transition-colors text-xs" :disabled="productCount(c) === 0" :style="productCount(c) === 0 ? 'opacity:0.3;cursor:not-allowed' : ''" @click="viewCategoryProducts(c)"><i class="fas fa-list"></i></button>

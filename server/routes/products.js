@@ -29,7 +29,7 @@ module.exports = (io) => {
             if (err) return res.status(500).json({ error: err.message });
 
             try {
-                const fields = ['id', 'name', 'created_at'];
+                const fields = ['id', 'name', 'icon', 'created_at'];
                 const opts = { fields };
                 const parser = new Parser(opts);
                 const csvData = parser.parse(rows);
@@ -73,6 +73,7 @@ module.exports = (io) => {
                         try {
                             const name = (row.name || row.nombre || row.categoria || '').trim();
                             if (!name) continue;
+                            const icon = String(row.icon || row.icono || '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 40);
 
                             let existing = null;
                             if (row.id) {
@@ -87,10 +88,10 @@ module.exports = (io) => {
                             }
 
                             if (existing) {
-                                await dbRun("UPDATE categories SET name = ? WHERE id = ?", [name, existing.id]);
+                                await dbRun("UPDATE categories SET name = ?, icon = COALESCE(NULLIF(?, ''), icon) WHERE id = ?", [name, icon, existing.id]);
                             } else {
                                 const newId = row.id || uuidv4();
-                                await dbRun("INSERT INTO categories (id, name) VALUES (?, ?)", [newId, name]);
+                                await dbRun("INSERT INTO categories (id, name, icon) VALUES (?, ?, ?)", [newId, name, icon || null]);
                             }
                             processed++;
                         } catch (e) {
@@ -113,6 +114,7 @@ module.exports = (io) => {
 
     router.post('/categories', verifyToken, requireRole(['admin', 'cajero']), (req, res) => {
         const { id, name } = req.body;
+        const cleanIcon = String(req.body?.icon || '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 40) || null;
         if (id) {
             db.get("SELECT name FROM categories WHERE id = ?", [id], (err, row) => {
                 if (err) return res.status(500).json({ error: err.message });
@@ -123,19 +125,19 @@ module.exports = (io) => {
                 db.run("UPDATE products SET category = ? WHERE category = ?", [name, oldName], function (err) {
                     if (err) return res.status(500).json({ error: err.message });
 
-                    db.run("UPDATE categories SET name = ? WHERE id = ?", [name, id], function (err) {
+                    db.run("UPDATE categories SET name = ?, icon = ? WHERE id = ?", [name, cleanIcon, id], function (err) {
                         if (err) return res.status(500).json({ error: err.message });
                         io.emit('categories_updated');
-                        res.json({ id, name });
+                        res.json({ id, name, icon: cleanIcon });
                     });
                 });
             });
         } else {
             const newId = uuidv4();
-            db.run("INSERT INTO categories (id, name) VALUES (?, ?)", [newId, name], function (err) {
+            db.run("INSERT INTO categories (id, name, icon) VALUES (?, ?, ?)", [newId, name, cleanIcon], function (err) {
                 if (err) return res.status(500).json({ error: err.message });
                 io.emit('categories_updated');
-                res.json({ id: newId, name });
+                res.json({ id: newId, name, icon: cleanIcon });
             });
         }
     });

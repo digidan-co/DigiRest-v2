@@ -7,3 +7,13 @@
 @import url('css/theme.css?v=4.0');
 @import url('css/components.css');
 @import url('css/modals.css');
+
+/* Subtle, tactile micro-texture for Client & Display menu views */
+#main-container:has(> #client-view:not(.hidden)),
+#main-container:has(> #display-view:not(.hidden)) {
+    background-color: #f3f4f6;
+    background-image:
+        radial-gradient(rgba(17, 24, 39, 0.022) 0.75px, transparent 0.75px),
+        linear-gradient(135deg, rgba(255, 255, 255, 0.06) 25%, transparent 25%, transparent 50%, rgba(255, 255, 255, 0.06) 50%, rgba(255, 255, 255, 0.06) 75%, transparent 75%, transparent);
+    background-size: 22px 22px, 44px 44px;
+}

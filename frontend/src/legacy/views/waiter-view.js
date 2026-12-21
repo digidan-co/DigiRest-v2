@@ -10,6 +10,7 @@ import { compressProof } from '../utils/image-utils.js';
 import { openClientToppingsModal } from './client-view.js';
 import { validateCoupon } from '../services/coupons-service.js';
 import { calculateOrderCampaignDiscount } from '../utils/campaign-calculator.js';
+import { getPhosphorIconSvg } from '../../utils/phosphorFoodIcons.js';
 
 let waiterCart = [];
 let waiterCurrentCategory = 'all';
@@ -197,33 +198,34 @@ export function renderWaiterProducts() {
 
     state.categories.forEach((cat, index) => {
         const catProducts = availableProducts.filter(p => p.category === cat.name);
+        const catIconSvg = cat.icon ? `<span class="inline-flex items-center shrink-0" style="color: var(--system-primary, #ea580c);">${getPhosphorIconSvg(cat.icon, 17)}</span>` : '';
 
         if (catProducts.length > 0) {
             const isOpen = _waiterSearchQuery ? 'open' : (localCombos.length === 0 && index === 0 ? 'open' : '');
             html += `
                 <details class="group w-full bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden" name="waiter-accordion" ${isOpen}>
-                    <summary class="flex justify-between items-center p-3 cursor-pointer list-none bg-gray-50 hover:bg-gray-100 active:bg-gray-200 transition-colors select-none">
-                        <div class="flex items-center gap-3">
-                            <span class="w-1.5 h-6 bg-orange-500 rounded-full"></span>
-                            <span class="font-bold text-gray-800 text-sm uppercase tracking-wider">
+                    <summary class="flex justify-between items-center px-2.5 py-2 cursor-pointer list-none bg-gray-50 hover:bg-gray-100 active:bg-gray-200 transition-colors select-none">
+                        <div class="flex items-center gap-2 min-w-0">
+                            ${catIconSvg}
+                            <span class="font-bold text-gray-800 text-xs uppercase tracking-wide truncate">
                                 ${escapeHtml(cat.name)}
                             </span>
-                            <span class="text-[10px] font-bold text-gray-400 bg-white border border-gray-200 px-1.5 py-0.5 rounded-full">
+                            <span class="text-[10px] font-bold text-gray-400 bg-white border border-gray-200 px-1.5 py-0.5 rounded-full shrink-0">
                                 ${catProducts.length}
                             </span>
                         </div>
-                        <i class="fas fa-chevron-down text-gray-400 transition-transform duration-200 group-open:rotate-180"></i>
+                        <i class="fas fa-chevron-down text-xs text-gray-400 transition-transform duration-200 group-open:rotate-180 shrink-0"></i>
                     </summary>
                     
                     <div class="p-2 bg-white border-t border-gray-100">
-                        <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
+                        <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-1.5">
                              ${catProducts.map(p => `
-                                <div class="waiter-prod-card bg-white border border-gray-100 p-1.5 rounded-lg shadow-sm hover:shadow-md cursor-pointer flex flex-col justify-center items-center h-[74px] active:scale-95 transition-transform duration-75 relative overflow-hidden group/card" data-id="${p.id}">
+                                <div class="waiter-prod-card bg-white border border-gray-100 px-2 py-1.5 rounded-lg shadow-sm hover:shadow-md cursor-pointer flex flex-col justify-between items-start text-left h-[64px] active:scale-95 transition-transform duration-75 relative overflow-hidden group/card" data-id="${p.id}">
                                     <div class="absolute inset-0 bg-orange-50 opacity-0 group-hover/card:opacity-100 transition-opacity pointer-events-none"></div>
-                                    ${(p.is_promo && p.promo_price) ? `<span class="w-4 h-4 rounded-md bg-red-100 text-red-600 flex items-center justify-center text-[8px] border border-red-200 shadow-2xs z-20 pointer-events-none" style="position: absolute; top: 4px; left: 4px;" title="Promoción"><i class="fas fa-fire"></i></span>` : ''}
-                                    ${(p.has_variants && p.has_toppings) ? `<span class="px-1.5 h-5 rounded-md bg-indigo-100 text-indigo-800 flex items-center justify-center gap-0.5 text-[9px] font-bold border border-indigo-200 shadow-2xs z-20 pointer-events-none" style="position: absolute; top: 4px; right: 4px;" title="Tamaños y Adiciones"><i class="fas fa-layer-group"></i><i class="fas fa-cookie-bite text-amber-600"></i></span>` : p.has_variants ? `<span class="w-5 h-5 rounded-md bg-indigo-100 text-indigo-800 flex items-center justify-center text-[10px] border border-indigo-200 shadow-2xs z-20 pointer-events-none" style="position: absolute; top: 4px; right: 4px;" title="Tamaños"><i class="fas fa-layer-group"></i></span>` : p.has_toppings ? `<span class="w-5 h-5 rounded-md bg-amber-100 text-amber-700 flex items-center justify-center text-[10px] border border-amber-200 shadow-2xs z-20 pointer-events-none" style="position: absolute; top: 4px; right: 4px;" title="Personalizable"><i class="fas fa-cookie-bite"></i></span>` : ''}
-                                    <h4 class="font-bold text-gray-700 text-[13px] leading-[15px] text-center mb-1 relative z-10 w-full line-clamp-2 px-1">${escapeHtml(p.name)}</h4>
-                                    <span class="font-bold ${(p.is_promo && p.promo_price) ? 'text-red-600' : 'text-orange-600'} text-[13px] relative z-10">${p.has_variants ? 'Desde ' : ''}${formatMoney((p.is_promo && p.promo_price) ? p.promo_price : p.price)}</span>
+                                    ${(p.is_promo && p.promo_price) ? `<span class="w-4 h-4 rounded-md bg-red-100 text-red-600 flex items-center justify-center text-[8px] border border-red-200 shadow-2xs z-20 pointer-events-none" style="position: absolute; top: 4px; right: 4px;" title="Promoción"><i class="fas fa-fire"></i></span>` : ''}
+                                    ${(p.has_variants && p.has_toppings) ? `<span class="px-1 h-4 rounded-md bg-indigo-100 text-indigo-800 flex items-center justify-center gap-0.5 text-[8px] font-bold border border-indigo-200 shadow-2xs z-20 pointer-events-none" style="position: absolute; bottom: 4px; right: 4px;" title="Tamaños y Adiciones"><i class="fas fa-layer-group"></i><i class="fas fa-cookie-bite text-amber-600"></i></span>` : p.has_variants ? `<span class="w-4 h-4 rounded-md bg-indigo-100 text-indigo-800 flex items-center justify-center text-[9px] border border-indigo-200 shadow-2xs z-20 pointer-events-none" style="position: absolute; bottom: 4px; right: 4px;" title="Tamaños"><i class="fas fa-layer-group"></i></span>` : p.has_toppings ? `<span class="w-4 h-4 rounded-md bg-amber-100 text-amber-700 flex items-center justify-center text-[9px] border border-amber-200 shadow-2xs z-20 pointer-events-none" style="position: absolute; bottom: 4px; right: 4px;" title="Personalizable"><i class="fas fa-cookie-bite"></i></span>` : ''}
+                                    <h4 class="font-bold text-gray-700 text-[11px] text-left relative z-10 w-full line-clamp-2 ${(p.is_promo && p.promo_price) ? 'pr-5' : ''}" style="font-size: 11px; line-height: 1.12; margin: 0;">${escapeHtml(p.name)}</h4>
+                                    <span class="font-bold ${(p.is_promo && p.promo_price) ? 'text-red-600' : 'text-orange-600'} text-[11px] leading-none text-left relative z-10 w-full ${(p.has_variants && p.has_toppings) ? 'pr-9' : ((p.has_variants || p.has_toppings) ? 'pr-6' : '')}" style="font-size: 11px; line-height: 1; margin-top: 6px;">${p.has_variants ? 'Desde ' : ''}${formatMoney((p.is_promo && p.promo_price) ? p.promo_price : p.price)}</span>
                                 </div>
                             `).join('')}
                         </div>
@@ -413,15 +415,15 @@ function formatToppingsListHtml(item) {
     }
     if (Array.isArray(item.toppings) && item.toppings.length > 0) {
         return variantBadge + `
-            <div class="mt-1.5 bg-amber-50/90 border border-amber-200/80 rounded-lg p-2 text-xs">
-                <span class="text-[10px] font-bold text-amber-800 uppercase tracking-wider flex items-center gap-1 mb-1">
-                    <i class="fas fa-cookie-bite text-amber-600"></i> Toppings / Adiciones:
+            <div class="mt-1.5 w-full bg-amber-50/90 border border-amber-200/80 rounded-lg px-2.5 py-2 text-[11px]">
+                <span class="text-[9.5px] font-bold text-amber-800 uppercase tracking-wider flex items-center gap-1 mb-1">
+                    <i class="fas fa-cookie-bite text-amber-600"></i> Toppings / Adiciones
                 </span>
-                <ul class="space-y-0.5 pl-3 list-disc text-amber-900 font-medium">
+                <ul class="space-y-1 text-amber-950 font-medium">
                     ${item.toppings.map(t => `
-                        <li>
-                            <span>${escapeHtml(t.name)}</span>
-                            ${t.price > 0 ? `<span class="text-[10px] text-amber-700 font-bold ml-1">(+${formatMoney(t.price)})</span>` : ''}
+                        <li class="flex items-center justify-between gap-2">
+                            <span class="min-w-0 truncate">• ${escapeHtml(t.name)}</span>
+                            ${t.price > 0 ? `<span class="text-[10px] text-amber-700 font-bold shrink-0">+${formatMoney(t.price)}</span>` : ''}
                         </li>
                     `).join('')}
                 </ul>
@@ -431,12 +433,12 @@ function formatToppingsListHtml(item) {
     if (item.toppings_text) {
         const listItems = item.toppings_text.split(',').map(s => s.trim()).filter(Boolean);
         return variantBadge + `
-            <div class="mt-1.5 bg-amber-50/90 border border-amber-200/80 rounded-lg p-2 text-xs">
-                <span class="text-[10px] font-bold text-amber-800 uppercase tracking-wider flex items-center gap-1 mb-1">
-                    <i class="fas fa-cookie-bite text-amber-600"></i> Toppings / Adiciones:
+            <div class="mt-1.5 w-full bg-amber-50/90 border border-amber-200/80 rounded-lg px-2.5 py-2 text-[11px]">
+                <span class="text-[9.5px] font-bold text-amber-800 uppercase tracking-wider flex items-center gap-1 mb-1">
+                    <i class="fas fa-cookie-bite text-amber-600"></i> Toppings / Adiciones
                 </span>
-                <ul class="space-y-0.5 pl-3 list-disc text-amber-900 font-medium">
-                    ${listItems.map(s => `<li>${escapeHtml(s)}</li>`).join('')}
+                <ul class="space-y-0.5 text-amber-950 font-medium">
+                    ${listItems.map(s => `<li>• ${escapeHtml(s)}</li>`).join('')}
                 </ul>
             </div>
         `;
@@ -455,45 +457,47 @@ function renderReviewCartList() {
     list.innerHTML = waiterCart.map((item, index) => {
         total += item.price * item.qty;
         return `
-            <div class="flex flex-col bg-white p-2.5 rounded-lg border ${item.is_combo ? 'border-amber-200 bg-amber-50/20' : 'border-gray-100'} shadow-sm">
-                <div class="flex items-start gap-2">
-                    <div class="flex-1 min-w-0">
-                        <div class="flex items-center gap-1.5 flex-wrap mb-0.5">
-                            ${item.is_combo ? `<span class="text-[9px] bg-amber-100 text-amber-900 border border-amber-300 font-black px-1.5 py-0.2 rounded inline-flex items-center gap-1"><i class="fas fa-tags text-[8px]"></i>COMBO</span>` : ''}
-                            ${item.combo_name && !item.is_combo ? `<span class="text-[9px] bg-amber-100 text-amber-900 border border-amber-300 font-black px-1.5 py-0.2 rounded inline-flex items-center gap-1"><i class="fas fa-tags text-[8px]"></i>${escapeHtml(item.combo_name)}</span>` : ''}
-                            <h4 class="font-bold text-gray-800 text-xs leading-tight">${escapeHtml(item.name)}</h4>
-                        </div>
-                        ${item.is_combo && Array.isArray(item.combo_items) && item.combo_items.length > 0 ? `
-                            <div class="mt-1 mb-1 pl-2 border-l-2 border-amber-400 space-y-0.5 text-xs text-gray-600">
-                                ${item.combo_items.map(ci => `<div>• ${(parseFloat(ci.qty) || 1) * item.qty}x ${escapeHtml(ci.name)}${ci.is_free ? ' <span class="text-emerald-700 font-bold text-[9px]">(Cortesía)</span>' : ''}</div>`).join('')}
-                            </div>
-                        ` : ''}
-                        ${formatToppingsListHtml(item)}
-                        ${item.notes && !item._editingNote ? `<p class="text-[10px] text-orange-700 bg-orange-50/80 border border-orange-200/70 rounded px-1.5 py-0.5 italic inline-block mt-1"><i class="fas fa-comment-alt mr-1 text-[8px]"></i>Nota: ${escapeHtml(item.notes)}</p>` : ''}
-                        <div class="flex items-center gap-2 mt-1 flex-wrap">
-                            <span class="text-[10px] text-gray-500 font-bold">${formatMoney(item.price)} c/u</span>
-                            <button type="button" onclick="toggleWaiterCartItemNote(${index})"
-                                class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer border ${item.notes ? 'bg-orange-50 text-orange-700 border-orange-200 hover:bg-orange-100' : 'bg-gray-50 text-gray-500 border-gray-200 hover:bg-gray-100 hover:text-gray-700'}">
-                                <i class="fas ${item.notes ? 'fa-pen' : 'fa-comment-dots'} text-[9px]"></i>
-                                <span>${item.notes ? 'Editar nota' : 'Añadir nota'}</span>
-                            </button>
-                        </div>
+            <div class="flex flex-col bg-white p-3 rounded-xl border ${item.is_combo ? 'border-amber-200 bg-amber-50/20' : 'border-gray-100'} shadow-sm gap-2">
+                <!-- Row 1: Name + Subtotal -->
+                <div class="flex items-start justify-between gap-2">
+                    <div class="flex items-center gap-1.5 flex-wrap flex-1 min-w-0">
+                        ${item.is_combo ? `<span class="text-[9px] bg-amber-100 text-amber-900 border border-amber-300 font-black px-1.5 py-0.5 rounded inline-flex items-center gap-1"><i class="fas fa-tags text-[8px]"></i>COMBO</span>` : ''}
+                        ${item.combo_name && !item.is_combo ? `<span class="text-[9px] bg-amber-100 text-amber-900 border border-amber-300 font-black px-1.5 py-0.5 rounded inline-flex items-center gap-1"><i class="fas fa-tags text-[8px]"></i>${escapeHtml(item.combo_name)}</span>` : ''}
+                        <h4 class="font-bold text-gray-800 text-xs" style="line-height: 1.25;">${escapeHtml(item.name)}</h4>
                     </div>
-                    
-                    <div class="flex items-center bg-gray-100 rounded-md p-0.5 shrink-0 self-center">
-                        <button class="w-8 h-8 bg-white rounded shadow-sm text-gray-600 hover:text-red-500 font-bold text-base flex items-center justify-center active:scale-95 transition-transform" 
+                    <span class="font-black text-gray-900 text-xs shrink-0">${formatMoney(item.price * item.qty)}</span>
+                </div>
+
+                <!-- Row 2: Full-width details (combo items / variant / toppings / note) -->
+                ${item.is_combo && Array.isArray(item.combo_items) && item.combo_items.length > 0 ? `
+                    <div class="pl-2.5 border-l-2 border-amber-400 space-y-0.5 text-[11px] text-gray-600">
+                        ${item.combo_items.map(ci => `<div>• ${(parseFloat(ci.qty) || 1) * item.qty}x ${escapeHtml(ci.name)}${ci.is_free ? ' <span class="text-emerald-700 font-bold text-[9px]">(Cortesía)</span>' : ''}</div>`).join('')}
+                    </div>
+                ` : ''}
+                ${formatToppingsListHtml(item)}
+                ${item.notes && !item._editingNote ? `<p class="text-[10px] text-orange-700 bg-orange-50/80 border border-orange-200/70 rounded-md px-2 py-1 italic"><i class="fas fa-comment-alt mr-1 text-[8px]"></i>Nota: ${escapeHtml(item.notes)}</p>` : ''}
+
+                <!-- Row 3: Unit price + Add note on left | Qty stepper on right -->
+                <div class="flex items-center justify-between gap-2 pt-2 border-t border-gray-100">
+                    <div class="flex items-center gap-2 flex-wrap min-w-0">
+                        <span class="text-[10.5px] text-gray-500 font-semibold">${formatMoney(item.price)} c/u</span>
+                        <button type="button" onclick="toggleWaiterCartItemNote(${index})"
+                            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer border ${item.notes ? 'bg-orange-50 text-orange-700 border-orange-200 hover:bg-orange-100' : 'bg-gray-50 text-gray-500 border-gray-200 hover:bg-gray-100 hover:text-gray-700'}">
+                            <i class="fas ${item.notes ? 'fa-pen' : 'fa-comment-dots'} text-[9px]"></i>
+                            <span>${item.notes ? 'Editar nota' : 'Añadir nota'}</span>
+                        </button>
+                    </div>
+
+                    <div class="flex items-center bg-gray-100 rounded-lg p-0.5 shrink-0">
+                        <button class="w-7 h-7 bg-white rounded-md shadow-sm text-gray-600 hover:text-red-500 font-bold text-sm flex items-center justify-center active:scale-95 transition-transform cursor-pointer" 
                             onclick="updateWaiterCartQty(${index}, -1)" title="Disminuir / Eliminar">
                             -
                         </button>
-                        <span class="w-8 text-center font-bold text-gray-800 text-sm">${item.qty}</span>
-                        <button class="w-8 h-8 bg-white rounded shadow-sm text-gray-600 hover:text-[var(--system-primary)] font-bold text-base flex items-center justify-center active:scale-95 transition-transform" 
+                        <span class="w-7 text-center font-bold text-gray-800 text-xs">${item.qty}</span>
+                        <button class="w-7 h-7 bg-white rounded-md shadow-sm text-gray-600 hover:text-[var(--system-primary)] font-bold text-sm flex items-center justify-center active:scale-95 transition-transform cursor-pointer" 
                             onclick="updateWaiterCartQty(${index}, 1)" title="Aumentar">
                             +
                         </button>
-                    </div>
-                    
-                    <div class="w-16 text-right shrink-0 self-center">
-                        <span class="font-bold text-gray-900 text-xs">${formatMoney(item.price * item.qty)}</span>
                     </div>
                 </div>
                 ${item._editingNote ? `
@@ -1589,19 +1593,20 @@ function renderWaiProducts(searchTerm = '') {
 
     state.categories.forEach(cat => {
         const catProducts = availableProducts.filter(p => p.category === cat.name);
+        const catIconSvg = cat.icon ? `<span class="inline-flex items-center shrink-0" style="color: var(--system-primary, #ea580c);">${getPhosphorIconSvg(cat.icon, 15)}</span>` : '';
         if (catProducts.length > 0) {
             html += `
-                <div class="col-span-full mt-2 mb-1">
-                    <h5 class="font-bold text-gray-500 text-xs uppercase tracking-wider border-b border-gray-100 pb-1">${cat.name}</h5>
+                <div class="col-span-full mt-2 mb-0.5">
+                    <h5 class="font-bold text-gray-600 text-[11px] uppercase tracking-wide border-b border-gray-100 pb-1 flex items-center gap-1.5">${catIconSvg}<span>${escapeHtml(cat.name)}</span></h5>
                 </div>
             `;
 
             html += catProducts.map(p => `
-                <div class="wai-prod-card bg-white border border-gray-100 p-2 rounded-xl shadow-sm hover:shadow-md cursor-pointer flex flex-col items-center text-center active:scale-95 transition-all h-24 justify-center relative overflow-hidden group" data-id="${p.id}">
-                    ${(p.is_promo && p.promo_price) ? `<span class="w-4 h-4 rounded-md bg-red-100 text-red-600 flex items-center justify-center text-[8px] border border-red-200 shadow-2xs z-20 pointer-events-none" style="position: absolute; top: 4px; left: 4px;" title="Promoción"><i class="fas fa-fire"></i></span>` : ''}
-                    ${(p.has_variants && p.has_toppings) ? `<span class="px-1.5 h-5 rounded-md bg-indigo-100 text-indigo-800 flex items-center justify-center gap-0.5 text-[9px] font-bold border border-indigo-200 shadow-2xs z-20 pointer-events-none" style="position: absolute; top: 4px; right: 4px;" title="Tamaños y Adiciones"><i class="fas fa-layer-group"></i><i class="fas fa-cookie-bite text-amber-600"></i></span>` : p.has_variants ? `<span class="w-5 h-5 rounded-md bg-indigo-100 text-indigo-800 flex items-center justify-center text-[10px] border border-indigo-200 shadow-2xs z-20 pointer-events-none" style="position: absolute; top: 4px; right: 4px;" title="Tamaños"><i class="fas fa-layer-group"></i></span>` : p.has_toppings ? `<span class="w-5 h-5 rounded-md bg-amber-100 text-amber-700 flex items-center justify-center text-[10px] border border-amber-200 shadow-2xs z-20 pointer-events-none" style="position: absolute; top: 4px; right: 4px;" title="Personalizable"><i class="fas fa-cookie-bite"></i></span>` : ''}
-                    <h4 class="font-bold text-gray-700 text-xs leading-tight line-clamp-2 w-full mb-1">${escapeHtml(p.name)}</h4>
-                    <span class="font-bold ${(p.is_promo && p.promo_price) ? 'text-red-600' : 'text-orange-600'} text-xs">${p.has_variants ? 'Desde ' : ''}${formatMoney((p.is_promo && p.promo_price) ? p.promo_price : p.price)}</span>
+                <div class="wai-prod-card bg-white border border-gray-100 px-2 py-1.5 rounded-xl shadow-sm hover:shadow-md cursor-pointer flex flex-col items-start text-left active:scale-95 transition-all h-[72px] justify-between relative overflow-hidden group" data-id="${p.id}">
+                    ${(p.is_promo && p.promo_price) ? `<span class="w-4 h-4 rounded-md bg-red-100 text-red-600 flex items-center justify-center text-[8px] border border-red-200 shadow-2xs z-20 pointer-events-none" style="position: absolute; top: 4px; right: 4px;" title="Promoción"><i class="fas fa-fire"></i></span>` : ''}
+                    ${(p.has_variants && p.has_toppings) ? `<span class="px-1 h-4 rounded-md bg-indigo-100 text-indigo-800 flex items-center justify-center gap-0.5 text-[8px] font-bold border border-indigo-200 shadow-2xs z-20 pointer-events-none" style="position: absolute; bottom: 4px; right: 4px;" title="Tamaños y Adiciones"><i class="fas fa-layer-group"></i><i class="fas fa-cookie-bite text-amber-600"></i></span>` : p.has_variants ? `<span class="w-4 h-4 rounded-md bg-indigo-100 text-indigo-800 flex items-center justify-center text-[9px] border border-indigo-200 shadow-2xs z-20 pointer-events-none" style="position: absolute; bottom: 4px; right: 4px;" title="Tamaños"><i class="fas fa-layer-group"></i></span>` : p.has_toppings ? `<span class="w-4 h-4 rounded-md bg-amber-100 text-amber-700 flex items-center justify-center text-[9px] border border-amber-200 shadow-2xs z-20 pointer-events-none" style="position: absolute; bottom: 4px; right: 4px;" title="Personalizable"><i class="fas fa-cookie-bite"></i></span>` : ''}
+                    <h4 class="font-bold text-gray-700 text-[11px] text-left line-clamp-2 w-full ${(p.is_promo && p.promo_price) ? 'pr-5' : ''}" style="font-size: 11px; line-height: 1.12; margin: 0;">${escapeHtml(p.name)}</h4>
+                    <span class="font-bold ${(p.is_promo && p.promo_price) ? 'text-red-600' : 'text-orange-600'} text-[11px] leading-none text-left w-full ${(p.has_variants && p.has_toppings) ? 'pr-9' : ((p.has_variants || p.has_toppings) ? 'pr-6' : '')}" style="font-size: 11px; line-height: 1; margin-top: 6px;">${p.has_variants ? 'Desde ' : ''}${formatMoney((p.is_promo && p.promo_price) ? p.promo_price : p.price)}</span>
                 </div>
             `).join('');
         }

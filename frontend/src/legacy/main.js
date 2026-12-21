@@ -64,6 +64,7 @@ const DEFAULT_WA_TEMPLATES = {
 import { listenToOrders, listenToWaiterOrders, getOrder, getSocket, authenticateSocket } from './services/order-service.js';
 import { loginUser, logoutUser, confirmLogin, saveUser, deleteUser as serviceDeleteUser, getUsers } from './services/auth-service.js';
 import { saveProduct, deleteProduct, saveCategory, deleteCategory, getProducts, getCategories, listenToProducts } from './services/product-service.js';
+import { PHOSPHOR_FOOD_ICONS, getPhosphorIconSvg } from '../utils/phosphorFoodIcons.js';
 import { getActiveDiscounts } from './services/coupons-service.js';
 import { compressImage, compressImageAsBlob, compressProof, compressBanner } from './utils/image-utils.js';
 import { setLoading } from './components/ui.js';
@@ -2515,9 +2516,37 @@ $('prod-form').addEventListener('submit', async (e) => {
     }
 });
 
+function renderCategoryIconPicker(selectedKey = '') {
+    const picker = $('cat-icon-picker');
+    const hidden = $('cat-icon');
+    const cleanSelected = String(selectedKey || '').trim().toLowerCase();
+    if (hidden) hidden.value = cleanSelected;
+    if (!picker) return;
+    picker.innerHTML = PHOSPHOR_FOOD_ICONS.map((ic) => {
+        const isActive = ic.key === cleanSelected;
+        const style = isActive
+            ? 'background:#111827;color:#ffffff;border:1px solid #111827;'
+            : 'background:#ffffff;color:#374151;border:1px solid #e5e7eb;';
+        return `<button type="button" data-icon-key="${ic.key}" title="${ic.label}" style="display:flex;align-items:center;justify-content:center;height:38px;border-radius:0.65rem;cursor:pointer;transition:transform 0.12s,background 0.12s;${style}">${getPhosphorIconSvg(ic.key, 20)}</button>`;
+    }).join('');
+    picker.querySelectorAll('[data-icon-key]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const k = btn.getAttribute('data-icon-key') || '';
+            const nextKey = (hidden && hidden.value === k) ? '' : k;
+            renderCategoryIconPicker(nextKey);
+        });
+    });
+}
+window.renderCategoryIconPicker = renderCategoryIconPicker;
+
+$('btn-clear-cat-icon')?.addEventListener('click', () => {
+    renderCategoryIconPicker('');
+});
+
 $('btn-new-category').addEventListener('click', () => {
     $('cat-id').value = '';
     $('cat-form').reset();
+    renderCategoryIconPicker('');
     $('btn-save-cat').innerText = "Guardar";
     $('cat-modal').classList.remove('hidden');
 });
@@ -2527,9 +2556,10 @@ $('cat-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     setLoading('btn-save-cat', true, "Guardando...");
     const name = $('cat-name').value;
+    const icon = $('cat-icon') ? $('cat-icon').value : '';
     const id = $('cat-id').value;
     try {
-        await saveCategory({ name }, id);
+        await saveCategory({ name, icon }, id);
         toast(id ? "Categoría actualizada" : "Categoría guardada");
         $('cat-modal').classList.add('hidden');
         state.categories = await getCategories();
