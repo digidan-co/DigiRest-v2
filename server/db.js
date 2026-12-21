@@ -517,6 +517,8 @@ function initSchema() {
         order_notify_enabled INTEGER DEFAULT 0,
         order_notify_statuses_json TEXT,
         max_ai_replies_per_hour INTEGER DEFAULT 25,
+        operation_mode TEXT DEFAULT 'full',
+        public_menu_url TEXT,
         connection_status TEXT DEFAULT 'disconnected',
         last_verified_at DATETIME,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -696,6 +698,8 @@ function initSchema() {
             db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN dpa_accepted_at DATETIME", (err) => { });
             db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN dpa_accepted_by TEXT", (err) => { });
             db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN dpa_accepted_ip TEXT", (err) => { });
+            db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN operation_mode TEXT DEFAULT 'full'", (err) => { });
+            db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN public_menu_url TEXT", (err) => { });
             db.run("ALTER TABLE orders ADD COLUMN completed_at DATETIME", (err) => { });
             db.run("ALTER TABLE orders ADD COLUMN review_followup_sent_at DATETIME", (err) => { });
             db.run("ALTER TABLE orders ADD COLUMN status_updated_at DATETIME", (err) => { });

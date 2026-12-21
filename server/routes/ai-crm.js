@@ -130,6 +130,10 @@ function sanitizeConfigForClient(row, req, saasAiPolicy = null, isMaster = false
         orderNotifyEnabled: Boolean(row.order_notify_enabled),
         orderNotifyStatuses: parseOrderNotifyStatuses(row.order_notify_statuses_json),
         maxAiRepliesPerHour: Number(row.max_ai_replies_per_hour) || 25,
+        operationMode: ['full', 'standard', 'saving'].includes(String(row.operation_mode || '').toLowerCase())
+            ? String(row.operation_mode).toLowerCase()
+            : 'full',
+        publicMenuUrl: row.public_menu_url || '',
         reviewFollowupEnabled: row.review_followup_enabled !== 0,
         reviewFollowupMinutes: Number(row.review_followup_minutes) || 30,
         reviewFollowupAutoPublish: row.review_followup_auto_publish !== 0,
@@ -350,6 +354,20 @@ module.exports = function (io) {
                 ? JSON.stringify(parseOrderNotifyStatuses(body.orderNotifyStatuses))
                 : (current.order_notify_statuses_json || JSON.stringify(parseOrderNotifyStatuses(null)));
             const maxAiRepliesPerHour = Math.max(5, Math.min(200, parseInt(body.maxAiRepliesPerHour, 10) || current.max_ai_replies_per_hour || 25));
+            const rawOpMode = String(body.operationMode ?? current.operation_mode ?? 'full').trim().toLowerCase();
+            const operationMode = ['full', 'standard', 'saving'].includes(rawOpMode) ? rawOpMode : 'full';
+            let publicMenuUrl = String(body.publicMenuUrl ?? current.public_menu_url ?? '').trim().slice(0, 250);
+            if (publicMenuUrl && !/^https?:\/\//i.test(publicMenuUrl)) {
+                publicMenuUrl = `https://${publicMenuUrl}`;
+            }
+            if (publicMenuUrl) {
+                try {
+                    const parsedMenuUrl = new URL(publicMenuUrl);
+                    publicMenuUrl = `${parsedMenuUrl.protocol}//${parsedMenuUrl.host}${parsedMenuUrl.pathname}`.replace(/\/+$/, '');
+                } catch {
+                    return res.status(400).json({ error: 'La URL pública de la carta web no es válida.' });
+                }
+            }
             const reviewFollowupEnabled = body.reviewFollowupEnabled !== undefined
                 ? (body.reviewFollowupEnabled ? 1 : 0)
                 : (current.review_followup_enabled !== 0 ? 1 : 0);
@@ -382,6 +400,7 @@ module.exports = function (io) {
                     human_handoff_minutes = ?, active_hours_only = ?, opt_out_keywords = ?,
                     ai_allow_order_creation = ?, order_notify_enabled = ?,
                     order_notify_statuses_json = ?, max_ai_replies_per_hour = ?,
+                    operation_mode = ?, public_menu_url = ?,
                     review_followup_enabled = ?, review_followup_minutes = ?,
                     review_followup_auto_publish = ?,
                     updated_at = CURRENT_TIMESTAMP
@@ -396,6 +415,7 @@ module.exports = function (io) {
                     humanHandoffMinutes, activeHoursOnly, optOutKeywords,
                     aiAllowOrderCreation, orderNotifyEnabled,
                     orderNotifyStatusesJson, maxAiRepliesPerHour,
+                    operationMode, publicMenuUrl || null,
                     reviewFollowupEnabled, reviewFollowupMinutes,
                     reviewFollowupAutoPublish,
                 ]
@@ -405,6 +425,7 @@ module.exports = function (io) {
                 providerMode,
                 aiProvider,
                 aiEnabled: Boolean(aiEnabled),
+                operationMode,
             });
 
             const updated = await ensureConfigRow();
