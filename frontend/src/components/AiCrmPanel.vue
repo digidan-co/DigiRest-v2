@@ -2676,7 +2676,7 @@ onUnmounted(() => {
                             <strong>Autorización de clientes finales:</strong> El Establecimiento garantiza contar con autorización o relación comercial válida para atender y notificar pedidos o reservas a sus clientes vía carta web y WhatsApp, respetando inmediatamente las solicitudes de baja (<code>STOP</code> / <code>BAJA</code>).
                         </li>
                         <li>
-                            <strong>Infraestructura y subencargados de IA:</strong> El Establecimiento autoriza el alojamiento en infraestructura cloud administrada por Digidan.co y el uso de API empresarial de Inteligencia Artificial exclusivamente para responder y gestionar pedidos de su propio negocio, sin mezclar ni comercializar datos con terceros.
+                            <strong>Infraestructura y subencargados de IA:</strong> El Establecimiento autoriza el alojamiento en infraestructura cloud administrada por Digidan.co y el uso de proveedores de IA empresarial asignados a su plan —incluyendo <strong>Google Gemini</strong> (texto y notas de voz opcionales) y/o <strong>DeepSeek</strong> (procesamiento exclusivo de texto, sujeto a transferencia internacional y términos vigentes de su API)— únicamente para responder y gestionar pedidos de su propio negocio, sin mezclar ni comercializar datos con terceros.
                         </li>
                         <li>
                             <strong>Límites de la IA y políticas de Meta:</strong> El Asistente IA es una herramienta de apoyo; el Establecimiento debe verificar sus precios, carta, cuentas bancarias e instrucciones configuradas, y cumplir las políticas antispam de WhatsApp/Meta.

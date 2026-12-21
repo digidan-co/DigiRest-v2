@@ -575,8 +575,9 @@ app.get(['/privacidad', '/privacy', '/privacy-policy'], async (_req, res) => {
               <li>Brindar atención al cliente mediante asesores humanos o asistentes automatizados.</li>
               <li>Cumplir obligaciones legales, fiscales y contables vigentes.</li>
             </ul>
-            <h2>3. Protección y uso de API oficial</h2>
+            <h2>3. Protección, subencargados y uso de API oficial</h2>
             <p>No vendemos ni cedemos tus datos personales a terceros con fines publicitarios ajenos a la operación del establecimiento. Los tokens e integraciones utilizan canales oficiales cifrados.</p>
+            <p>Para operar la mensajería oficial y el asistente virtual (según el plan contratado por el establecimiento), se pueden utilizar los siguientes proveedores tecnológicos: <strong>Meta Platforms, Inc.</strong> (WhatsApp Cloud API), <strong>Hostinger International Ltd.</strong> (infraestructura VPS), <strong>Google LLC (Gemini API)</strong> para texto y notas de voz opcionales, y <strong>Hangzhou DeepSeek Artificial Intelligence Co., Ltd. (DeepSeek API)</strong> exclusivamente para mensajes de texto en instancias configuradas con dicho proveedor (con procesamiento internacional sujeto a sus términos vigentes). Consulta el detalle completo en <a href="https://digidan.co/privacidad" target="_blank" rel="noopener noreferrer">digidan.co/privacidad</a>.</p>
             <h2>4. Derechos del titular y baja voluntaria (Opt-Out)</h2>
             <p>De conformidad con la normativa de protección de datos (Ley 1581 de 2012 y estándares aplicables), puedes conocer, actualizar, rectificar o solicitar la supresión de tus datos en cualquier momento. En WhatsApp puedes detener los mensajes automatizados enviando las palabras <strong>STOP</strong> o <strong>BAJA</strong>. Para eliminación completa de datos visita <a href="/eliminacion-datos">/eliminacion-datos</a>.</p>
         `
