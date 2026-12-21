@@ -329,9 +329,16 @@ onUnmounted(() => {
                             </span>
                         </div>
                         <div class="digirest-bot-subcard p-3 rounded-xl">
-                            <span class="block text-[10px] uppercase digirest-bot-muted">Cliente</span>
-                            <span class="block font-bold mt-0.5 digirest-bot-text">{{ selectedReminder.details?.clientName }}</span>
-                            <span v-if="selectedReminder.details?.phone" class="block font-mono text-[10px] digirest-bot-muted">{{ selectedReminder.details.phone }}</span>
+                            <span class="block text-[10px] uppercase digirest-bot-muted">
+                                {{ (selectedReminder.details?.type === 'Local' && selectedReminder.details?.tableNum && (!selectedReminder.details?.clientName || ['cliente', 'cliente final', 'consumidor final'].includes(String(selectedReminder.details.clientName).trim().toLowerCase()) || String(selectedReminder.details.clientName).startsWith('Mesa '))) ? 'Mesa' : 'Cliente' }}
+                            </span>
+                            <span class="block font-bold mt-0.5 digirest-bot-text">
+                                {{ (selectedReminder.details?.type === 'Local' && selectedReminder.details?.tableNum && (!selectedReminder.details?.clientName || ['cliente', 'cliente final', 'consumidor final'].includes(String(selectedReminder.details.clientName).trim().toLowerCase()) || String(selectedReminder.details.clientName).startsWith('Mesa '))) ? `Mesa ${selectedReminder.details.tableNum}` : selectedReminder.details?.clientName }}
+                            </span>
+                            <span
+                                v-if="selectedReminder.details?.phone && !(selectedReminder.details?.type === 'Local' && ['3000000000', '573000000000', '0000000000'].includes(String(selectedReminder.details.phone).replace(/\D/g, '')))"
+                                class="block font-mono text-[10px] digirest-bot-muted"
+                            >{{ selectedReminder.details.phone }}</span>
                         </div>
                         <div class="digirest-bot-subcard p-3 rounded-xl">
                             <span class="block text-[10px] uppercase digirest-bot-muted">Total Pedido</span>

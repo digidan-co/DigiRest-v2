@@ -1931,71 +1931,67 @@ export function renderSevenDayDashboardCharts(generalOrders, localOrders, server
         });
     }
 
-    // Render Line Chart
+    // Render Line Chart (update in place to prevent flicker/jump on live order updates)
     const ctxRevenue = document.getElementById('chart-revenue-7d');
     if (ctxRevenue && window.Chart) {
-        if (chartRevenue7d) chartRevenue7d.destroy();
-
-        // Smooth fade-in without jagged bezier curve jumping
-        ctxRevenue.style.transition = 'none';
-        ctxRevenue.style.opacity = '0';
-
-        chartRevenue7d = new Chart(ctxRevenue, {
-            type: 'line',
-            data: {
-                labels: dateLabels,
-                datasets: [{
-                    label: 'Ingresos',
-                    data: revenueData,
-                    borderColor: '#3b82f6',
-                    backgroundColor: 'rgba(59, 130, 246, 0.1)',
-                    borderWidth: 3,
-                    pointBackgroundColor: '#fff',
-                    pointBorderColor: '#3b82f6',
-                    pointHoverBackgroundColor: '#3b82f6',
-                    pointHoverBorderColor: '#fff',
-                    pointRadius: 4,
-                    pointHoverRadius: 6,
-                    fill: true,
-                    tension: 0.4
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                animation: false,
-                plugins: {
-                    legend: { display: false },
-                    tooltip: {
-                        callbacks: {
-                            label: function (context) {
-                                return formatMoney(context.raw);
+        if (chartRevenue7d && chartRevenue7d.canvas === ctxRevenue) {
+            chartRevenue7d.data.labels = dateLabels;
+            chartRevenue7d.data.datasets[0].data = revenueData;
+            chartRevenue7d.update('none');
+        } else {
+            if (chartRevenue7d) chartRevenue7d.destroy();
+            ctxRevenue.style.opacity = '1';
+            chartRevenue7d = new Chart(ctxRevenue, {
+                type: 'line',
+                data: {
+                    labels: dateLabels,
+                    datasets: [{
+                        label: 'Ingresos',
+                        data: revenueData,
+                        borderColor: '#3b82f6',
+                        backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                        borderWidth: 3,
+                        pointBackgroundColor: '#fff',
+                        pointBorderColor: '#3b82f6',
+                        pointHoverBackgroundColor: '#3b82f6',
+                        pointHoverBorderColor: '#fff',
+                        pointRadius: 4,
+                        pointHoverRadius: 6,
+                        fill: true,
+                        tension: 0.4
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    animation: false,
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            callbacks: {
+                                label: function (context) {
+                                    return formatMoney(context.raw);
+                                }
                             }
                         }
-                    }
-                },
-                scales: {
-                    y: {
-                        beginAtZero: true,
-                        ticks: {
-                            callback: function (value) {
-                                return value >= 1000 ? '$' + (value / 1000) + 'k' : '$' + value;
-                            }
-                        },
-                        grid: { borderDash: [5, 5] }
                     },
-                    x: {
-                        grid: { display: false }
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            ticks: {
+                                callback: function (value) {
+                                    return value >= 1000 ? '$' + (value / 1000) + 'k' : '$' + value;
+                                }
+                            },
+                            grid: { borderDash: [5, 5] }
+                        },
+                        x: {
+                            grid: { display: false }
+                        }
                     }
                 }
-            }
-        });
-
-        // Trigger smooth fade-in
-        requestAnimationFrame(() => {
-            ctxRevenue.style.transition = 'opacity 0.6s ease-out';
-            ctxRevenue.style.opacity = '1';
-        });
+            });
+        }
     }
 
     // 3. Waiter Tables Data (Doughnut Chart)
@@ -2035,43 +2031,48 @@ export function renderSevenDayDashboardCharts(generalOrders, localOrders, server
 
     const ctxWaiters = document.getElementById('chart-waiters-7d');
     if (ctxWaiters && window.Chart) {
-        if (chartWaiters7d) chartWaiters7d.destroy();
-        ctxWaiters.style.transition = 'none';
-        ctxWaiters.style.opacity = '0';
-        chartWaiters7d = new Chart(ctxWaiters, {
-            type: 'doughnut',
-            data: {
-                labels: waiterLabels.length > 0 ? waiterLabels : ['Sin datos'],
-                datasets: [{
-                    data: waiterData.length > 0 ? waiterData : [1],
-                    backgroundColor: waiterData.length > 0 ? waiterPalette : ['#f3f4f6'],
-                    borderWidth: 2,
-                    borderColor: '#ffffff',
-                    hoverOffset: 4
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                animation: false,
-                cutout: '70%',
-                plugins: {
-                    legend: { position: 'bottom', labels: { boxWidth: 12, usePointStyle: true, padding: 20 } },
-                    tooltip: {
-                        callbacks: {
-                            label: function (context) {
-                                if (waiterData.length === 0) return ' Sin datos';
-                                return ` ${context.label}: ${context.raw} mesas`;
+        const nextWaiterLabels = waiterLabels.length > 0 ? waiterLabels : ['Sin datos'];
+        const nextWaiterData = waiterData.length > 0 ? waiterData : [1];
+        const nextWaiterBg = waiterData.length > 0 ? waiterPalette : ['#f3f4f6'];
+        if (chartWaiters7d && chartWaiters7d.canvas === ctxWaiters) {
+            chartWaiters7d.data.labels = nextWaiterLabels;
+            chartWaiters7d.data.datasets[0].data = nextWaiterData;
+            chartWaiters7d.data.datasets[0].backgroundColor = nextWaiterBg;
+            chartWaiters7d.update('none');
+        } else {
+            if (chartWaiters7d) chartWaiters7d.destroy();
+            ctxWaiters.style.opacity = '1';
+            chartWaiters7d = new Chart(ctxWaiters, {
+                type: 'doughnut',
+                data: {
+                    labels: nextWaiterLabels,
+                    datasets: [{
+                        data: nextWaiterData,
+                        backgroundColor: nextWaiterBg,
+                        borderWidth: 2,
+                        borderColor: '#ffffff',
+                        hoverOffset: 4
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    animation: false,
+                    cutout: '70%',
+                    plugins: {
+                        legend: { position: 'bottom', labels: { boxWidth: 12, usePointStyle: true, padding: 20 } },
+                        tooltip: {
+                            callbacks: {
+                                label: function (context) {
+                                    if (waiterData.length === 0) return ' Sin datos';
+                                    return ` ${context.label}: ${context.raw} mesas`;
+                                }
                             }
                         }
                     }
                 }
-            }
-        });
-        requestAnimationFrame(() => {
-            ctxWaiters.style.transition = 'opacity 0.6s ease-out';
-            ctxWaiters.style.opacity = '1';
-        });
+            });
+        }
     }
 
     // 4. Top 5 Platos de la Semana

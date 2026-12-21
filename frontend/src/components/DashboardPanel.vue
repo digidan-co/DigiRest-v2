@@ -189,6 +189,16 @@ const transferToday = computed(() => Number(todayData.value.today_transfer) || 0
 
 function isTodayOpen() { return state.restaurantData.isOpen !== false; }
 
+let statsDebounceTimer = null;
+
+function scheduleLoadStats(delayMs = 350) {
+    if (statsDebounceTimer) clearTimeout(statsDebounceTimer);
+    statsDebounceTimer = setTimeout(() => {
+        statsDebounceTimer = null;
+        loadStats();
+    }, delayMs);
+}
+
 async function loadStats() {
     if (!ApiClient.token && !localStorage.getItem('pos_token')) return;
     try {
@@ -203,13 +213,15 @@ async function loadStats() {
         );
         updateQuotaWidget();
     } catch (e) {
-        realStats.value = null;
-        await nextTick();
-        renderSevenDayDashboardCharts(
-            (state.orders || []).filter(o => o.type !== 'Local'),
-            state.waiterOrders || [],
-            null
-        );
+        // Keep last valid stats on transient error to avoid KPI flicker
+        if (!realStats.value) {
+            await nextTick();
+            renderSevenDayDashboardCharts(
+                (state.orders || []).filter(o => o.type !== 'Local'),
+                state.waiterOrders || [],
+                null
+            );
+        }
         updateQuotaWidget();
     }
 }
@@ -272,6 +284,7 @@ onMounted(() => {
 
 onUnmounted(() => {
     if (clockTimer) clearInterval(clockTimer);
+    if (statsDebounceTimer) clearTimeout(statsDebounceTimer);
 });
 
 watch(() => state.user, (u) => {
@@ -281,7 +294,7 @@ watch(() => state.user, (u) => {
     }
 });
 
-watch([() => state.orders, () => state.waiterOrders], () => loadStats());
+watch([() => state.orders, () => state.waiterOrders], () => scheduleLoadStats(350));
 </script>
 
 <template>

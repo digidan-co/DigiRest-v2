@@ -297,18 +297,28 @@ async function evaluateBotReminders({ io = null, nowMs = Date.now(), database = 
                 const inserted = await markReminderSent(database, key, 'stalled_order', ord.id);
                 if (!inserted) continue;
 
+                const isLocalOrder = String(ord.type || '').toLowerCase() === 'local' || Boolean(ord.tableNum && String(ord.tableNum).trim());
+                const rawClient = String(ord.client || '').trim();
+                const isGenericClient = !rawClient || ['cliente', 'cliente final', 'consumidor final'].includes(rawClient.toLowerCase());
+                const mesaLabel = ord.tableNum && String(ord.tableNum).trim()
+                    ? `Mesa ${String(ord.tableNum).trim()}`
+                    : '';
+                const displayTarget = (isLocalOrder && mesaLabel && isGenericClient)
+                    ? mesaLabel
+                    : (rawClient || mesaLabel || 'Cliente');
+
                 const payload = {
                     id: key,
                     kind: 'stalled_order',
                     title: `Pedido #${ord.id} sin movimiento`,
-                    message: `Lleva ${elapsedMin} min en "${ord.status}" · ${ord.client || 'Cliente'}`,
+                    message: `Lleva ${elapsedMin} min en "${ord.status}" · ${displayTarget}`,
                     badge: `${elapsedMin} min`,
                     durationSeconds: cfg.bubbleDurationSeconds,
                     soundEnabled: cfg.soundEnabled,
                     createdAt: new Date(nowMs).toISOString(),
                     details: {
                         orderId: ord.id,
-                        clientName: ord.client || 'Cliente',
+                        clientName: displayTarget,
                         phone: ord.phone || '',
                         type: ord.type || 'Local',
                         status: ord.status,

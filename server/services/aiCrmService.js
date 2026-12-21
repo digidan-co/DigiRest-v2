@@ -1183,6 +1183,7 @@ async function triggerHumanHandoff({ configRow, conversation, reason = '', io = 
         const enrichedConv = {
             ...updatedConv,
             optedOut: Boolean(updatedConv.opted_out),
+            aiMuted: Boolean(updatedConv.ai_muted),
             isSimulated: Boolean(updatedConv.is_simulated),
             within24h: isWithin24Hours(updatedConv.last_customer_msg_at),
             humanRequested: Boolean(updatedConv.human_requested_at),
@@ -1410,6 +1411,7 @@ async function saveAndEmitMessage({
         const enrichedConv = {
             ...updatedConv,
             optedOut: Boolean(updatedConv.opted_out),
+            aiMuted: Boolean(updatedConv.ai_muted),
             isSimulated: Boolean(updatedConv.is_simulated),
             within24h: isWithin24Hours(updatedConv.last_customer_msg_at),
             humanRequested: Boolean(updatedConv.human_requested_at),
@@ -1694,6 +1696,10 @@ async function evaluateAndGenerateBotReply({
     onlyOversizedAudio = false,
 }) {
     const optOutList = parseKeywords(configRow.opt_out_keywords, ['STOP', 'BAJA', 'NO MAS', 'NO MÁS', 'CANCELAR']);
+
+    if (conversation.ai_muted && !skipMetaSend) {
+        return { action: 'skipped', reason: 'ai_muted_by_admin' };
+    }
 
     if (matchesKeyword(incomingText, optOutList)) {
         await runAsync(
@@ -2533,7 +2539,7 @@ async function processDueReviewFollowups(io = null) {
             if (digits.length < 10) continue;
 
             const conv = await getOrCreateConversation(digits, order.client || '');
-            if (conv.opted_out) continue;
+            if (conv.opted_out || conv.ai_muted) continue;
 
             const followupText =
                 `🍽️✨ ¡Hola! Esperamos que hayas disfrutado tu pedido #${order.id}.\n` +

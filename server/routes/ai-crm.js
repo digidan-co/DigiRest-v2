@@ -1009,6 +1009,8 @@ module.exports = function (io) {
 
             if (status === 'opted_out') {
                 conditions.push('c.opted_out = 1');
+            } else if (status === 'muted') {
+                conditions.push('COALESCE(c.ai_muted, 0) = 1');
             } else if (status && status !== 'all' && ALLOWED_CONV_MODES.has(status)) {
                 conditions.push('c.status = ? AND COALESCE(c.opted_out, 0) = 0');
                 params.push(status);
@@ -1045,6 +1047,7 @@ module.exports = function (io) {
             const data = pageRows.map((row) => ({
                 ...row,
                 optedOut: Boolean(row.opted_out),
+                aiMuted: Boolean(row.ai_muted),
                 isSimulated: Boolean(row.is_simulated_calc),
                 within24h: isWithin24Hours(row.last_customer_msg_at),
                 humanRequested: Boolean(row.human_requested_at),
@@ -1081,6 +1084,7 @@ module.exports = function (io) {
                     io.to(CRM_INBOX_ROOMS).emit('crm_conversation_updated', {
                         ...conv,
                         optedOut: Boolean(conv.opted_out),
+                        aiMuted: Boolean(conv.ai_muted),
                         isSimulated: simulated,
                         within24h: isWithin24Hours(conv.last_customer_msg_at),
                         humanRequested: Boolean(conv.human_requested_at),
@@ -1108,6 +1112,7 @@ module.exports = function (io) {
                 conversation: {
                     ...conv,
                     optedOut: Boolean(conv.opted_out),
+                    aiMuted: Boolean(conv.ai_muted),
                     isSimulated: simulated,
                     within24h: isWithin24Hours(conv.last_customer_msg_at),
                     humanRequested: Boolean(conv.human_requested_at),
@@ -1562,6 +1567,7 @@ module.exports = function (io) {
             const enriched = {
                 ...updated,
                 optedOut: Boolean(updated.opted_out),
+                aiMuted: Boolean(updated.ai_muted),
                 isSimulated: await isSimulatedConversation(updated),
                 within24h: isWithin24Hours(updated.last_customer_msg_at),
                 humanRequested: false,
@@ -1571,6 +1577,37 @@ module.exports = function (io) {
             return res.json({ success: true, conversation: enriched });
         } catch (err) {
             return res.status(500).json({ error: 'Error actualizando modo de conversación' });
+        }
+    });
+
+    router.patch('/conversations/:id/mute', verifyToken, requireRole(['admin', 'cajero']), checkFeature('aiCrmInbox'), async (req, res) => {
+        try {
+            const { id } = req.params;
+            const conv = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [id]);
+            if (!conv) {
+                return res.status(404).json({ error: 'Conversación no encontrada' });
+            }
+
+            const nextMuted = req.body?.muted !== undefined ? (req.body.muted ? 1 : 0) : (conv.ai_muted ? 0 : 1);
+            await runAsync(
+                `UPDATE crm_conversations SET ai_muted = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+                [nextMuted, id]
+            );
+
+            const updated = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [id]);
+            const enriched = {
+                ...updated,
+                optedOut: Boolean(updated.opted_out),
+                aiMuted: Boolean(updated.ai_muted),
+                isSimulated: await isSimulatedConversation(updated),
+                within24h: isWithin24Hours(updated.last_customer_msg_at),
+                humanRequested: Boolean(updated.human_requested_at),
+            };
+            if (io) io.to(CRM_INBOX_ROOMS).emit('crm_conversation_updated', enriched);
+
+            return res.json({ success: true, conversation: enriched });
+        } catch (err) {
+            return res.status(500).json({ error: 'Error actualizando silencio de IA en la conversación' });
         }
     });
 
