@@ -23,6 +23,7 @@ const {
     DEFAULT_SYSTEM_INSTRUCTIONS,
     ALLOWED_AI_PROVIDERS,
     inferAiProvider,
+    resolveAiApiKeyMeta,
     normalizePhone,
     isWithin24Hours,
     validateAiEndpoint,
@@ -70,7 +71,6 @@ function buildWebhookUrl(req) {
 function sanitizeConfigForClient(row, req, saasAiPolicy = null, isMaster = false) {
     const plainAccess = decryptSecret(row.access_token_enc);
     const plainSecret = decryptSecret(row.app_secret_enc);
-    const plainAiKey = decryptSecret(row.ai_api_key_enc);
     const modelLockedBySaas = Boolean(saasAiPolicy?.managed && saasAiPolicy?.ai_model_locked);
     const resolvedModel = modelLockedBySaas
         ? (saasAiPolicy.ai_model || row.ai_model || DEFAULT_GEMINI_MODEL)
@@ -78,6 +78,8 @@ function sanitizeConfigForClient(row, req, saasAiPolicy = null, isMaster = false
     const resolvedProvider = modelLockedBySaas
         ? (ALLOWED_AI_PROVIDERS.has(saasAiPolicy.ai_provider) ? saasAiPolicy.ai_provider : inferAiProvider(resolvedModel, row.ai_provider))
         : (ALLOWED_AI_PROVIDERS.has(row.ai_provider) ? row.ai_provider : inferAiProvider(resolvedModel, 'gemini'));
+    const aiKeyMeta = resolveAiApiKeyMeta(resolvedProvider, row.ai_api_key_enc);
+    const plainAiKey = aiKeyMeta.apiKey;
 
     const safePolicy = saasAiPolicy && saasAiPolicy.managed
         ? (isMaster
@@ -120,7 +122,8 @@ function sanitizeConfigForClient(row, req, saasAiPolicy = null, isMaster = false
         aiModel: isMaster ? resolvedModel : '',
         saasAiPolicy: safePolicy,
         hasAiApiKey: Boolean(plainAiKey),
-        aiApiKeyMask: isMaster ? maskSecret(plainAiKey) : '',
+        usingEnvAiKey: aiKeyMeta.source === 'env',
+        aiApiKeyMask: (isMaster && !modelLockedBySaas && aiKeyMeta.source === 'db') ? maskSecret(plainAiKey) : '',
         aiCustomEndpoint: isMaster ? (row.ai_custom_endpoint || '') : '',
         botName: row.bot_name || 'Asistente Virtual',
         systemInstructions: row.system_instructions || DEFAULT_SYSTEM_INSTRUCTIONS,
@@ -647,16 +650,8 @@ module.exports = function (io) {
                 : (modelLockedBySaas
                     ? (ALLOWED_AI_PROVIDERS.has(saasAiPolicy.ai_provider) ? saasAiPolicy.ai_provider : inferAiProvider(model, current.ai_provider))
                     : (current.ai_provider || inferAiProvider(model, 'gemini')));
-            const rawInputKey = isMaster ? String(req.body?.aiApiKey || '').trim() : '';
-            const storedDecryptedKey = decryptSecret(current.ai_api_key_enc) || '';
-            const apiKey = rawInputKey
-                || (provider === 'deepseek'
-                    ? ((storedDecryptedKey && !/^AIza/i.test(storedDecryptedKey)) ? storedDecryptedKey : String(process.env.DEEPSEEK_API_KEY || '').trim())
-                    : provider === 'openai'
-                        ? ((storedDecryptedKey && !/^AIza/i.test(storedDecryptedKey)) ? storedDecryptedKey : String(process.env.OPENAI_API_KEY || '').trim())
-                        : provider === 'gemini'
-                            ? ((storedDecryptedKey && /^AIza/i.test(storedDecryptedKey)) ? storedDecryptedKey : String(process.env.GEMINI_API_KEY || storedDecryptedKey || '').trim())
-                            : storedDecryptedKey);
+            const rawInputKey = (isMaster && !modelLockedBySaas) ? String(req.body?.aiApiKey || '').trim() : '';
+            const apiKey = rawInputKey || resolveAiApiKeyMeta(provider, current.ai_api_key_enc).apiKey;
             const customEndpoint = provider === 'custom'
                 ? validateAiEndpoint((isMaster ? req.body?.aiCustomEndpoint : '') || current.ai_custom_endpoint || '')
                 : '';

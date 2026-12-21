@@ -174,21 +174,31 @@ function inferAiProvider(modelId, fallbackProvider = 'gemini') {
     return ALLOWED_AI_PROVIDERS.has(fallbackProvider) ? fallbackProvider : 'gemini';
 }
 
-function resolveAiApiKeyForProvider(provider, storedEncKey) {
-    const storedKey = decryptSecret(storedEncKey) || '';
+function resolveAiApiKeyMeta(provider, storedEncKey) {
+    const storedKey = String(decryptSecret(storedEncKey) || '').trim();
     if (provider === 'deepseek') {
-        if (storedKey && !/^AIza/i.test(storedKey)) return storedKey;
-        return String(process.env.DEEPSEEK_API_KEY || '').trim();
+        const envKey = String(process.env.DEEPSEEK_API_KEY || '').trim();
+        if (envKey) return { apiKey: envKey, source: 'env' };
+        if (storedKey && /^sk-/i.test(storedKey)) return { apiKey: storedKey, source: 'db' };
+        return { apiKey: '', source: 'none' };
     }
     if (provider === 'openai') {
-        if (storedKey && !/^AIza/i.test(storedKey)) return storedKey;
-        return String(process.env.OPENAI_API_KEY || '').trim();
+        const envKey = String(process.env.OPENAI_API_KEY || '').trim();
+        if (envKey) return { apiKey: envKey, source: 'env' };
+        if (storedKey && /^sk-/i.test(storedKey)) return { apiKey: storedKey, source: 'db' };
+        return { apiKey: '', source: 'none' };
     }
     if (provider === 'gemini') {
-        if (storedKey && /^AIza/i.test(storedKey)) return storedKey;
-        return String(process.env.GEMINI_API_KEY || storedKey || '').trim();
+        const envKey = String(process.env.GEMINI_API_KEY || '').trim();
+        if (envKey) return { apiKey: envKey, source: 'env' };
+        if (storedKey && !/^sk-/i.test(storedKey)) return { apiKey: storedKey, source: 'db' };
+        return { apiKey: '', source: 'none' };
     }
-    return storedKey;
+    return { apiKey: storedKey, source: storedKey ? 'db' : 'none' };
+}
+
+function resolveAiApiKeyForProvider(provider, storedEncKey) {
+    return resolveAiApiKeyMeta(provider, storedEncKey).apiKey;
 }
 const HANDOFF_TRIGGER_KEYWORDS = ['ASESOR', 'HUMANO', 'PERSONA', 'AGENTE', 'OPERADOR', 'SERVICIO AL CLIENTE'];
 const DAY_KEYS = { sun: 'sun', mon: 'mon', tue: 'tue', wed: 'wed', thu: 'thu', fri: 'fri', sat: 'sat' };
@@ -2932,6 +2942,7 @@ module.exports = {
     DEFAULT_ORDER_NOTIFY_STATUSES,
     ALLOWED_AI_PROVIDERS,
     inferAiProvider,
+    resolveAiApiKeyMeta,
     normalizePhone,
     parseSqliteDate,
     isWithin24Hours,

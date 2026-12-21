@@ -122,6 +122,7 @@ const form = reactive({
     aiProvider: 'gemini',
     aiModel: DEFAULT_GEMINI_MODEL,
     hasAiApiKey: false,
+    usingEnvAiKey: false,
     aiApiKeyMask: '',
     aiApiKeyInput: '',
     aiCustomEndpoint: '',
@@ -317,6 +318,7 @@ function applyConfigData(data) {
     form.aiModel = data.aiModel || DEFAULT_GEMINI_MODEL;
     form.saasAiPolicy = data.saasAiPolicy || { managed: false };
     form.hasAiApiKey = !!data.hasAiApiKey;
+    form.usingEnvAiKey = !!data.usingEnvAiKey;
     form.aiApiKeyMask = data.aiApiKeyMask || '';
     if (form.hasAiApiKey) {
         editingAiApiKey.value = false;
@@ -1983,7 +1985,7 @@ onUnmounted(() => {
                             </h3>
                             <p class="text-xs text-gray-500 mt-0.5">
                                 {{ isMasterAdmin
-                                    ? 'Configura el proveedor, modelo y API Key del asistente.'
+                                    ? 'Supervisa el proveedor y el modelo del asistente (API Keys gestionadas por entorno en Dokploy).'
                                     : 'Activa o pausa la auto-respuesta y verifica el estado del asistente.' }}
                             </p>
                         </div>
@@ -2091,13 +2093,29 @@ onUnmounted(() => {
                         </button>
                     </div>
 
-                    <!-- Modelo & API Key (SOLO digidanMasterAdmin) -->
-                    <div v-if="isMasterAdmin" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <!-- Modelo & API Key (SOLO digidanMasterAdmin; oculta la caja de API Key cuando se gestiona desde Dokploy / Digidan Center) -->
+                    <div
+                        v-if="isMasterAdmin"
+                        :class="['grid grid-cols-1 gap-4', (!isModelLockedBySaas && !form.usingEnvAiKey) ? 'md:grid-cols-2' : '']"
+                    >
                         <div>
-                            <label class="block text-xs font-bold text-gray-700 mb-1">
-                                Modelo IA
-                                <span v-if="isModelLockedBySaas" class="ml-1.5 text-[10px] font-normal text-indigo-600">(Bloqueado desde panel central)</span>
-                            </label>
+                            <div class="flex items-center justify-between gap-2 mb-1">
+                                <label class="block text-xs font-bold text-gray-700">
+                                    Modelo IA
+                                    <span v-if="isModelLockedBySaas" class="ml-1.5 text-[10px] font-normal text-indigo-600">(Bloqueado desde panel central)</span>
+                                </label>
+                                <span
+                                    v-if="isModelLockedBySaas || form.usingEnvAiKey"
+                                    :class="[
+                                        'text-[10px] font-mono px-2 py-0.5 rounded-md border',
+                                        form.hasAiApiKey
+                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                                    ]"
+                                >
+                                    {{ form.hasAiApiKey ? 'API Key activa (Dokploy / ENV)' : 'Falta variable de entorno en Dokploy' }}
+                                </span>
+                            </div>
                             <input
                                 v-model="form.aiModel"
                                 type="text"
@@ -2119,7 +2137,7 @@ onUnmounted(() => {
                             </div>
                         </div>
 
-                        <div>
+                        <div v-if="!isModelLockedBySaas && !form.usingEnvAiKey">
                             <div class="flex items-center justify-between mb-1">
                                 <label class="text-xs font-bold text-gray-700">API Key del Proveedor</label>
                                 <span v-if="form.hasAiApiKey" class="text-[10px] font-mono px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
