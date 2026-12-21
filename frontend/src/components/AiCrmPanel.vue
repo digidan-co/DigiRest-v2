@@ -226,6 +226,9 @@ const modelPresets = computed(() => {
     if (form.aiProvider === 'gemini') {
         return ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.8-flash', 'gemini-flash-latest'];
     }
+    if (form.aiProvider === 'deepseek') {
+        return ['deepseek-flash', 'deepseek-v4-pro'];
+    }
     if (form.aiProvider === 'openai') {
         return ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini'];
     }
@@ -697,9 +700,11 @@ function selectProvider(provider) {
     form.aiProvider = provider;
     if (provider === 'gemini' && (!form.aiModel || !form.aiModel.includes('gemini'))) {
         form.aiModel = DEFAULT_GEMINI_MODEL;
-    } else if (provider === 'openai' && (!form.aiModel || form.aiModel.includes('gemini'))) {
+    } else if (provider === 'deepseek' && (!form.aiModel || !form.aiModel.includes('deepseek'))) {
+        form.aiModel = 'deepseek-flash';
+    } else if (provider === 'openai' && (!form.aiModel || form.aiModel.includes('gemini') || form.aiModel.includes('deepseek'))) {
         form.aiModel = 'gpt-4o-mini';
-    } else if (provider === 'custom' && (form.aiModel.includes('gemini') || form.aiModel.includes('gpt-'))) {
+    } else if (provider === 'custom' && (form.aiModel.includes('gemini') || form.aiModel.includes('gpt-') || form.aiModel.includes('deepseek'))) {
         form.aiModel = 'llama3.1:8b';
     }
 }
@@ -2031,7 +2036,7 @@ onUnmounted(() => {
                     </div>
 
                     <!-- Provider Selector (SOLO digidanMasterAdmin cuando no está bloqueado) -->
-                    <div v-if="isMasterAdmin && !isModelLockedBySaas" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div v-if="isMasterAdmin && !isModelLockedBySaas" class="grid grid-cols-2 md:grid-cols-4 gap-3">
                         <button
                             type="button"
                             @click="selectProvider('gemini')"
@@ -2043,7 +2048,20 @@ onUnmounted(() => {
                             ]"
                         >
                             <p class="text-xs font-bold text-gray-800">Google Gemini</p>
-                            <p class="text-[11px] text-gray-500 mt-0.5">Rápido y económico (Flash)</p>
+                            <p class="text-[11px] text-gray-500 mt-0.5">Flash-Lite · Con audio</p>
+                        </button>
+                        <button
+                            type="button"
+                            @click="selectProvider('deepseek')"
+                            :class="[
+                                'p-3.5 rounded-xl border text-left transition-all cursor-pointer',
+                                form.aiProvider === 'deepseek'
+                                    ? 'border-gray-900 bg-gray-50 ring-1 ring-gray-900'
+                                    : 'border-gray-200 hover:border-gray-300'
+                            ]"
+                        >
+                            <p class="text-xs font-bold text-gray-800">DeepSeek</p>
+                            <p class="text-[11px] text-gray-500 mt-0.5">Ultra económico · Sin audio</p>
                         </button>
                         <button
                             type="button"

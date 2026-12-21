@@ -164,7 +164,32 @@ const DEFAULT_ORDER_NOTIFY_STATUSES = {
     Entregado: { enabled: true, templateName: '' },
     Anulado: { enabled: false, templateName: '' },
 };
-const ALLOWED_AI_PROVIDERS = new Set(['gemini', 'openai', 'custom']);
+const ALLOWED_AI_PROVIDERS = new Set(['gemini', 'deepseek', 'openai', 'custom']);
+
+function inferAiProvider(modelId, fallbackProvider = 'gemini') {
+    const cleanModel = String(modelId || '').trim().toLowerCase();
+    if (cleanModel.startsWith('deepseek')) return 'deepseek';
+    if (cleanModel.startsWith('gpt-') || cleanModel.startsWith('o1') || cleanModel.startsWith('o3') || cleanModel.startsWith('o4')) return 'openai';
+    if (cleanModel.startsWith('gemini')) return 'gemini';
+    return ALLOWED_AI_PROVIDERS.has(fallbackProvider) ? fallbackProvider : 'gemini';
+}
+
+function resolveAiApiKeyForProvider(provider, storedEncKey) {
+    const storedKey = decryptSecret(storedEncKey) || '';
+    if (provider === 'deepseek') {
+        if (storedKey && !/^AIza/i.test(storedKey)) return storedKey;
+        return String(process.env.DEEPSEEK_API_KEY || '').trim();
+    }
+    if (provider === 'openai') {
+        if (storedKey && !/^AIza/i.test(storedKey)) return storedKey;
+        return String(process.env.OPENAI_API_KEY || '').trim();
+    }
+    if (provider === 'gemini') {
+        if (storedKey && /^AIza/i.test(storedKey)) return storedKey;
+        return String(process.env.GEMINI_API_KEY || storedKey || '').trim();
+    }
+    return storedKey;
+}
 const HANDOFF_TRIGGER_KEYWORDS = ['ASESOR', 'HUMANO', 'PERSONA', 'AGENTE', 'OPERADOR', 'SERVICIO AL CLIENTE'];
 const DAY_KEYS = { sun: 'sun', mon: 'mon', tue: 'tue', wed: 'wed', thu: 'thu', fri: 'fri', sat: 'sat' };
 
@@ -837,13 +862,17 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
         ? extraOptions.mediaParts.filter((p) => p && p.mimeType && p.data)
         : [];
 
-    const provider = ALLOWED_AI_PROVIDERS.has(configRow.ai_provider) ? configRow.ai_provider : 'gemini';
-    const model = String(configRow.ai_model || DEFAULT_GEMINI_MODEL).trim();
-    const apiKey = decryptSecret(configRow.ai_api_key_enc);
+    const provider = ALLOWED_AI_PROVIDERS.has(configRow.ai_provider)
+        ? configRow.ai_provider
+        : inferAiProvider(configRow.ai_model, 'gemini');
+    const model = String(configRow.ai_model || (provider === 'deepseek' ? 'deepseek-flash' : DEFAULT_GEMINI_MODEL)).trim();
+    const apiKey = resolveAiApiKeyForProvider(provider, configRow.ai_api_key_enc);
     const customEndpoint = provider === 'custom' ? validateAiEndpoint(configRow.ai_custom_endpoint || '') : '';
 
     if (!apiKey && provider !== 'custom') {
-        throw new Error('API Key de IA no configurada');
+        throw new Error(provider === 'deepseek'
+            ? 'API Key de DeepSeek no configurada (agrega DEEPSEEK_API_KEY o configúrala en el panel maestro).'
+            : 'API Key de IA no configurada');
     }
     if (provider === 'custom' && !customEndpoint) {
         throw new Error('Endpoint personalizado de IA no configurado');
@@ -857,6 +886,7 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
     let createdReservation = null;
     let createdReview = null;
     let totalInputTokens = 0;
+    let totalCachedInputTokens = 0;
     let totalOutputTokens = 0;
 
     const activeSchemas = [];
@@ -929,6 +959,7 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
 
             const usageMeta = r.data?.usageMetadata || {};
             totalInputTokens += Number(usageMeta.promptTokenCount || 0);
+            totalCachedInputTokens += Number(usageMeta.cachedContentTokenCount || 0);
             totalOutputTokens += Number(usageMeta.candidatesTokenCount || 0) + Number(usageMeta.thoughtsTokenCount || 0);
 
             const candidateContent = r.data?.candidates?.[0]?.content;
@@ -958,7 +989,12 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
                 createdReservation,
                 createdReview,
                 modelUsed: model,
-                usage: { inputTokens: totalInputTokens, outputTokens: totalOutputTokens, messagesCount: 1 },
+                usage: {
+                    inputTokens: totalInputTokens,
+                    cachedInputTokens: totalCachedInputTokens,
+                    outputTokens: totalOutputTokens,
+                    messagesCount: 1,
+                },
             };
         }
 
@@ -968,11 +1004,20 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
             createdReservation,
             createdReview,
             modelUsed: model,
-            usage: { inputTokens: totalInputTokens, outputTokens: totalOutputTokens, messagesCount: 1 },
+            usage: {
+                inputTokens: totalInputTokens,
+                cachedInputTokens: totalCachedInputTokens,
+                outputTokens: totalOutputTokens,
+                messagesCount: 1,
+            },
         };
     }
 
-    const baseUrl = provider === 'openai' ? 'https://api.openai.com/v1' : customEndpoint;
+    const baseUrl = provider === 'openai'
+        ? 'https://api.openai.com/v1'
+        : provider === 'deepseek'
+            ? 'https://api.deepseek.com'
+            : customEndpoint;
     const headers = { 'Content-Type': 'application/json' };
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
@@ -1005,6 +1050,7 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
 
         const openaiUsage = r.data?.usage || {};
         totalInputTokens += Number(openaiUsage.prompt_tokens || 0);
+        totalCachedInputTokens += Number(openaiUsage.prompt_cache_hit_tokens || openaiUsage.prompt_tokens_details?.cached_tokens || 0);
         totalOutputTokens += Number(openaiUsage.completion_tokens || 0);
 
         const msgObj = r.data?.choices?.[0]?.message || {};
@@ -1039,7 +1085,12 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
             createdReservation,
             createdReview,
             modelUsed: model,
-            usage: { inputTokens: totalInputTokens, outputTokens: totalOutputTokens, messagesCount: 1 },
+            usage: {
+                inputTokens: totalInputTokens,
+                cachedInputTokens: totalCachedInputTokens,
+                outputTokens: totalOutputTokens,
+                messagesCount: 1,
+            },
         };
     }
 
@@ -1049,7 +1100,12 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
         createdReservation,
         createdReview,
         modelUsed: model,
-        usage: { inputTokens: totalInputTokens, outputTokens: totalOutputTokens, messagesCount: 1 },
+        usage: {
+            inputTokens: totalInputTokens,
+            cachedInputTokens: totalCachedInputTokens,
+            outputTokens: totalOutputTokens,
+            messagesCount: 1,
+        },
     };
 }
 
@@ -1740,9 +1796,15 @@ async function evaluateAndGenerateBotReply({
         }
     }
 
+    const effectiveModel = (aiPolicy?.managed && aiPolicy?.ai_model_locked)
+        ? (aiPolicy.ai_model || configRow.ai_model || DEFAULT_GEMINI_MODEL)
+        : (configRow.ai_model || DEFAULT_GEMINI_MODEL);
+    const effectiveProvider = (aiPolicy?.managed && aiPolicy?.ai_model_locked)
+        ? (ALLOWED_AI_PROVIDERS.has(aiPolicy.ai_provider) ? aiPolicy.ai_provider : inferAiProvider(effectiveModel, configRow.ai_provider))
+        : inferAiProvider(effectiveModel, configRow.ai_provider);
     const effectiveConfigRow = (aiPolicy?.managed && aiPolicy?.ai_model_locked)
-        ? { ...configRow, ai_provider: 'gemini', ai_model: aiPolicy.ai_model || configRow.ai_model || DEFAULT_GEMINI_MODEL }
-        : configRow;
+        ? { ...configRow, ai_provider: effectiveProvider, ai_model: effectiveModel }
+        : { ...configRow, ai_provider: effectiveProvider, ai_model: effectiveModel };
 
     if (conversation.status === 'human') {
         const until = parseSqliteDate(conversation.human_handoff_until);
@@ -2000,9 +2062,22 @@ async function handleSavingModeTurn({
         publicMenuUrl: resolvePublicMenuUrl(configRow, context.restaurant),
     });
 
+    if (validMediaParts.length > 0 && effectiveProvider === 'deepseek') {
+        const cleanTextOnly = String(incomingText || '')
+            .replace(/\[(?:audio|nota de voz)[^\]]*\]/gi, '')
+            .trim();
+        if (!cleanTextOnly) {
+            const noAudioReply = '🎙️ En este momento no puedo escuchar notas de voz. ¿Me podrías escribir tu pedido o consulta en texto? ¡Con gusto te ayudo! 😊';
+            if (!skipMetaSend) {
+                await sendAndRecordOutboundText({ configRow, conversation, content: noAudioReply, senderType: 'bot', io });
+            }
+            return { action: 'audio_not_supported', reply: noAudioReply };
+        }
+    }
+
     const aiRes = await runWithAiConcurrency(() =>
         callAiModel(effectiveConfigRow, systemPrompt, historyForModel, incomingText, toolHandlers, {
-            mediaParts: validMediaParts,
+            mediaParts: effectiveProvider === 'gemini' ? validMediaParts : [],
         })
     );
     const reply = aiRes?.text || '';
@@ -2023,6 +2098,7 @@ async function handleSavingModeTurn({
             conversationId: conversation.id,
             model: aiRes.modelUsed || effectiveConfigRow.ai_model,
             inputTokens: aiRes.usage.inputTokens,
+            cachedInputTokens: aiRes.usage.cachedInputTokens || 0,
             outputTokens: aiRes.usage.outputTokens,
             messagesCount: aiRes.usage.messagesCount || 1,
         }).catch(() => {});
@@ -2855,6 +2931,7 @@ module.exports = {
     DEFAULT_SYSTEM_INSTRUCTIONS,
     DEFAULT_ORDER_NOTIFY_STATUSES,
     ALLOWED_AI_PROVIDERS,
+    inferAiProvider,
     normalizePhone,
     parseSqliteDate,
     isWithin24Hours,

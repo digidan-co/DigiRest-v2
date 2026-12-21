@@ -22,6 +22,7 @@ const {
     DEFAULT_GEMINI_MODEL,
     DEFAULT_SYSTEM_INSTRUCTIONS,
     ALLOWED_AI_PROVIDERS,
+    inferAiProvider,
     normalizePhone,
     isWithin24Hours,
     validateAiEndpoint,
@@ -71,10 +72,12 @@ function sanitizeConfigForClient(row, req, saasAiPolicy = null, isMaster = false
     const plainSecret = decryptSecret(row.app_secret_enc);
     const plainAiKey = decryptSecret(row.ai_api_key_enc);
     const modelLockedBySaas = Boolean(saasAiPolicy?.managed && saasAiPolicy?.ai_model_locked);
-    const resolvedProvider = modelLockedBySaas ? 'gemini' : (row.ai_provider || 'gemini');
     const resolvedModel = modelLockedBySaas
         ? (saasAiPolicy.ai_model || row.ai_model || DEFAULT_GEMINI_MODEL)
         : (row.ai_model || DEFAULT_GEMINI_MODEL);
+    const resolvedProvider = modelLockedBySaas
+        ? (ALLOWED_AI_PROVIDERS.has(saasAiPolicy.ai_provider) ? saasAiPolicy.ai_provider : inferAiProvider(resolvedModel, row.ai_provider))
+        : (ALLOWED_AI_PROVIDERS.has(row.ai_provider) ? row.ai_provider : inferAiProvider(resolvedModel, 'gemini'));
 
     const safePolicy = saasAiPolicy && saasAiPolicy.managed
         ? (isMaster
@@ -304,7 +307,9 @@ module.exports = function (io) {
                 ? body.providerMode
                 : current.provider_mode;
             const aiProvider = isMaster
-                ? (modelLockedBySaas ? 'gemini' : (ALLOWED_AI_PROVIDERS.has(body.aiProvider) ? body.aiProvider : current.ai_provider))
+                ? (modelLockedBySaas
+                    ? (ALLOWED_AI_PROVIDERS.has(saasAiPolicy.ai_provider) ? saasAiPolicy.ai_provider : inferAiProvider(saasAiPolicy.ai_model || current.ai_model, current.ai_provider))
+                    : (ALLOWED_AI_PROVIDERS.has(body.aiProvider) ? body.aiProvider : current.ai_provider))
                 : current.ai_provider;
             const phoneNumberId = isMaster
                 ? String(body.phoneNumberId ?? current.phone_number_id ?? '').trim().slice(0, 64)
@@ -630,19 +635,28 @@ module.exports = function (io) {
                 getAiPolicy().catch(() => ({ managed: false })),
             ]);
             const modelLockedBySaas = Boolean(saasAiPolicy?.managed && saasAiPolicy?.ai_model_locked);
-            const provider = isMaster
-                ? (modelLockedBySaas
-                    ? 'gemini'
-                    : (ALLOWED_AI_PROVIDERS.has(req.body?.aiProvider) ? req.body.aiProvider : (current.ai_provider || 'gemini')))
-                : (modelLockedBySaas ? 'gemini' : (current.ai_provider || 'gemini'));
             const model = isMaster
                 ? (modelLockedBySaas
                     ? String(saasAiPolicy.ai_model || current.ai_model || DEFAULT_GEMINI_MODEL).trim()
                     : String(req.body?.aiModel || current.ai_model || DEFAULT_GEMINI_MODEL).trim())
                 : String((modelLockedBySaas ? saasAiPolicy.ai_model : current.ai_model) || DEFAULT_GEMINI_MODEL).trim();
-            const apiKey = (isMaster && String(req.body?.aiApiKey || '').trim())
-                ? String(req.body.aiApiKey).trim()
-                : decryptSecret(current.ai_api_key_enc);
+            const provider = isMaster
+                ? (modelLockedBySaas
+                    ? (ALLOWED_AI_PROVIDERS.has(saasAiPolicy.ai_provider) ? saasAiPolicy.ai_provider : inferAiProvider(model, current.ai_provider))
+                    : (ALLOWED_AI_PROVIDERS.has(req.body?.aiProvider) ? req.body.aiProvider : inferAiProvider(model, current.ai_provider || 'gemini')))
+                : (modelLockedBySaas
+                    ? (ALLOWED_AI_PROVIDERS.has(saasAiPolicy.ai_provider) ? saasAiPolicy.ai_provider : inferAiProvider(model, current.ai_provider))
+                    : (current.ai_provider || inferAiProvider(model, 'gemini')));
+            const rawInputKey = isMaster ? String(req.body?.aiApiKey || '').trim() : '';
+            const storedDecryptedKey = decryptSecret(current.ai_api_key_enc) || '';
+            const apiKey = rawInputKey
+                || (provider === 'deepseek'
+                    ? ((storedDecryptedKey && !/^AIza/i.test(storedDecryptedKey)) ? storedDecryptedKey : String(process.env.DEEPSEEK_API_KEY || '').trim())
+                    : provider === 'openai'
+                        ? ((storedDecryptedKey && !/^AIza/i.test(storedDecryptedKey)) ? storedDecryptedKey : String(process.env.OPENAI_API_KEY || '').trim())
+                        : provider === 'gemini'
+                            ? ((storedDecryptedKey && /^AIza/i.test(storedDecryptedKey)) ? storedDecryptedKey : String(process.env.GEMINI_API_KEY || storedDecryptedKey || '').trim())
+                            : storedDecryptedKey);
             const customEndpoint = provider === 'custom'
                 ? validateAiEndpoint((isMaster ? req.body?.aiCustomEndpoint : '') || current.ai_custom_endpoint || '')
                 : '';
@@ -687,7 +701,11 @@ module.exports = function (io) {
                 }
                 replyText = r.data?.candidates?.[0]?.content?.parts?.[0]?.text || 'OK';
             } else {
-                const baseUrl = provider === 'openai' ? 'https://api.openai.com/v1' : customEndpoint;
+                const baseUrl = provider === 'openai'
+                    ? 'https://api.openai.com/v1'
+                    : provider === 'deepseek'
+                        ? 'https://api.deepseek.com'
+                        : customEndpoint;
                 const headers = { 'Content-Type': 'application/json' };
                 if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
@@ -709,6 +727,17 @@ module.exports = function (io) {
                 if (r.status < 200 || r.status >= 300) {
                     const msg = r.data?.error?.message || `Estado ${r.status}`;
                     return res.status(400).json({ error: `El proveedor de IA respondió error: ${msg}` });
+                }
+                const usageObj = r.data?.usage || {};
+                if (saasAiPolicy?.managed && (usageObj.prompt_tokens || usageObj.completion_tokens)) {
+                    reportAiUsage({
+                        conversationId: 'connection-test',
+                        model,
+                        inputTokens: Number(usageObj.prompt_tokens || 0),
+                        cachedInputTokens: Number(usageObj.prompt_cache_hit_tokens || usageObj.prompt_tokens_details?.cached_tokens || 0),
+                        outputTokens: Number(usageObj.completion_tokens || 0),
+                        messagesCount: 1,
+                    }).catch(() => {});
                 }
                 replyText = r.data?.choices?.[0]?.message?.content || 'OK';
             }
