@@ -200,7 +200,7 @@ function formatCop(val) {
 function convBadge(conv) {
     if (!conv) return { text: '—', classes: 'bg-gray-100 text-gray-600' };
     if (conv.optedOut || conv.opted_out) return { text: 'Opt-Out', classes: 'bg-red-50 text-red-700 border-red-200' };
-    if (conv.aiMuted || conv.ai_muted) return { text: 'IA Silenciada', classes: 'bg-slate-100 text-slate-700 border-slate-300' };
+    if (conv.aiMuted || conv.ai_muted) return { text: 'IA Silenciada', classes: 'bg-gray-200 text-gray-800 border-gray-300' };
     if (conv.humanRequested || conv.human_requested_at) return { text: 'Solicita Humano', classes: 'bg-amber-500 text-white border-amber-600' };
     if (conv.status === 'human') return { text: 'Asesor Humano', classes: 'bg-indigo-50 text-indigo-700 border-indigo-200' };
     if (conv.status === 'closed') return { text: 'Cerrado', classes: 'bg-gray-100 text-gray-600 border-gray-200' };
@@ -295,7 +295,7 @@ function capsuleStateIcon(conv) {
         return { icon: 'fas fa-ban', classes: 'bg-red-100 text-red-600' };
     }
     if (conv.aiMuted || conv.ai_muted) {
-        return { icon: 'fas fa-comment-slash', classes: 'bg-slate-200 text-slate-600' };
+        return { icon: 'fas fa-comment-slash', classes: 'bg-gray-200 text-gray-700' };
     }
     if (conv.humanRequested || conv.human_requested_at) {
         return { icon: 'fas fa-headset animate-bounce', classes: 'bg-amber-500 text-white shadow-sm' };
@@ -994,7 +994,7 @@ onUnmounted(() => {
                                     </span>
                                     <span
                                         v-else-if="conv.aiMuted || conv.ai_muted"
-                                        class="px-1 py-0 rounded bg-slate-100 text-slate-600 font-bold"
+                                        class="px-1 py-0 rounded bg-gray-200 text-gray-700 font-bold"
                                         title="IA silenciada para este contacto"
                                     >
                                         Silenciado
@@ -1066,9 +1066,10 @@ onUnmounted(() => {
                                     :class="[
                                         'px-2 py-1 rounded-lg border text-[10px] font-bold cursor-pointer whitespace-nowrap inline-flex items-center gap-1 transition-colors',
                                         (selectedConv.aiMuted || selectedConv.ai_muted)
-                                            ? 'border-slate-700 bg-slate-800 text-white hover:bg-slate-900'
+                                            ? 'border-gray-900 bg-gray-900 text-white hover:bg-gray-800'
                                             : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-100'
                                     ]"
+                                    :style="(selectedConv.aiMuted || selectedConv.ai_muted) ? { backgroundColor: '#111827', borderColor: '#111827', color: '#ffffff' } : undefined"
                                     :title="(selectedConv.aiMuted || selectedConv.ai_muted) ? 'Activar respuestas IA para este contacto' : 'Silenciar IA para este contacto (siguen llegando notificaciones)'"
                                 >
                                     <i :class="['fas text-[9.5px]', (selectedConv.aiMuted || selectedConv.ai_muted) ? 'fa-volume-up' : 'fa-comment-slash']"></i>
