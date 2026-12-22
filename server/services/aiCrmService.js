@@ -221,6 +221,17 @@ function normalizePhone(raw) {
     return String(raw || '').replace(/\D/g, '').slice(0, 20);
 }
 
+function isBsuid(raw) {
+    return /^[A-Z]{2}\.[A-Za-z0-9_-]{6,80}$/i.test(String(raw || '').trim());
+}
+
+function normalizeWaIdentifier(raw) {
+    const str = String(raw || '').trim();
+    if (!str) return '';
+    if (isBsuid(str)) return str;
+    return normalizePhone(str);
+}
+
 function parseSqliteDate(val) {
     if (!val) return null;
     if (val instanceof Date) return Number.isNaN(val.getTime()) ? null : val;
@@ -411,6 +422,7 @@ async function getRestaurantConfig() {
 }
 
 async function matchCustomerByPhone(waPhone) {
+    if (isBsuid(waPhone)) return null;
     const digits = normalizePhone(waPhone);
     if (digits.length < 7) return null;
     const last10 = digits.length >= 10 ? digits.slice(-10) : digits;
@@ -466,6 +478,7 @@ function summarizeOrderItems(rawItems) {
 }
 
 async function getRecentCustomerOrders(waPhone) {
+    if (isBsuid(waPhone)) return [];
     const digits = normalizePhone(waPhone);
     if (digits.length < 7) return [];
     const last10 = digits.length >= 10 ? digits.slice(-10) : digits;
@@ -1292,7 +1305,7 @@ async function sendWhatsAppText(configRow, toPhone, text) {
         {
             messaging_product: 'whatsapp',
             recipient_type: 'individual',
-            to: normalizePhone(toPhone),
+            to: normalizeWaIdentifier(toPhone),
             type: 'text',
             text: {
                 preview_url: false,
@@ -1353,7 +1366,7 @@ async function sendWhatsAppTemplate(configRow, toPhone, templateName, languageCo
         {
             messaging_product: 'whatsapp',
             recipient_type: 'individual',
-            to: normalizePhone(toPhone),
+            to: normalizeWaIdentifier(toPhone),
             type: 'template',
             template: templateObj,
         },
@@ -1390,11 +1403,11 @@ async function isSimulatedConversation(conv) {
 }
 
 async function getOrCreateConversation(waPhone, profileName = '', isSimulated = false) {
-    const phone = normalizePhone(waPhone);
-    if (!phone) throw new Error('Número WhatsApp inválido');
+    const phone = normalizeWaIdentifier(waPhone);
+    if (!phone) throw new Error('Número o identificador WhatsApp inválido');
 
     let conv = await getAsync('SELECT * FROM crm_conversations WHERE wa_phone = ?', [phone]);
-    const matchedCustomer = await matchCustomerByPhone(phone);
+    const matchedCustomer = isBsuid(phone) ? null : await matchCustomerByPhone(phone);
 
     if (!conv) {
         const id = crypto.randomUUID();
@@ -2300,7 +2313,7 @@ async function processWebhookPayload(payload, io = null, botFeatureEnabled = tru
                 const handoffUntil = new Date(Date.now() + mins * 60 * 1000).toISOString();
 
                 for (const echo of echoes) {
-                    const customerPhone = normalizePhone(echo?.to);
+                    const customerPhone = normalizeWaIdentifier(echo?.to || echo?.to_user_id);
                     if (!customerPhone) continue;
                     const extracted = extractInboundContent(echo);
                     if (!extracted.text) continue;
@@ -2369,10 +2382,26 @@ async function processWebhookPayload(payload, io = null, botFeatureEnabled = tru
             }
 
             for (const msg of messages) {
-                const fromPhone = normalizePhone(msg.from);
-                if (!fromPhone) continue;
-                const contact = contacts.find((c) => normalizePhone(c.wa_id) === fromPhone) || contacts[0];
-                const profileName = String(contact?.profile?.name || '').trim();
+                const rawFromPhone = normalizePhone(msg.from);
+                const rawFromBsuid = isBsuid(msg.from_user_id) ? String(msg.from_user_id).trim() : (isBsuid(msg.from) ? String(msg.from).trim() : '');
+                const contact = contacts.find((c) =>
+                    (rawFromPhone && normalizePhone(c?.wa_id) === rawFromPhone) ||
+                    (rawFromBsuid && String(c?.user_id || '').trim() === rawFromBsuid)
+                ) || contacts[0];
+                const contactBsuid = isBsuid(contact?.user_id) ? String(contact.user_id).trim() : '';
+                const fromPhone = rawFromPhone || rawFromBsuid || normalizePhone(contact?.wa_id) || contactBsuid;
+                if (!fromPhone) {
+                    console.warn('⚠️ [AI-CRM Webhook] Mensaje omitido sin remitente válido:', JSON.stringify({
+                        id: msg?.id || null,
+                        type: msg?.type || null,
+                        from: msg?.from || null,
+                        from_user_id: msg?.from_user_id || null,
+                        contact_wa_id: contact?.wa_id || null,
+                        contact_user_id: contact?.user_id || null,
+                    }));
+                    continue;
+                }
+                const profileName = String(contact?.profile?.name || contact?.profile?.username || '').trim();
 
                 let conv = await getOrCreateConversation(fromPhone, profileName);
                 const extracted = extractInboundContent(msg);
@@ -2424,6 +2453,8 @@ async function processWebhookPayload(payload, io = null, botFeatureEnabled = tru
                     isCustomerMessage: true,
                     io,
                 });
+
+                console.log(`📨 [AI-CRM Inbound] from=${fromPhone}${isBsuid(fromPhone) ? ' (BSUID)' : ''} type=${extracted.type} duplicated=${saved.duplicated} textLen=${(extracted.text || '').length}`);
 
                 if (saved.duplicated || !extracted.text) continue;
 
