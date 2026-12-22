@@ -1300,12 +1300,16 @@ async function sendWhatsAppText(configRow, toPhone, text) {
         throw new Error('Meta Cloud API no está vinculada (falta Phone Number ID o Access Token)');
     }
 
+    const target = normalizeWaIdentifier(toPhone);
+    const recipientPayload = isBsuid(target)
+        ? { recipient: target }
+        : { recipient_type: 'individual', to: target };
+
     const r = await axios.post(
         `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(phoneNumberId)}/messages`,
         {
             messaging_product: 'whatsapp',
-            recipient_type: 'individual',
-            to: normalizeWaIdentifier(toPhone),
+            ...recipientPayload,
             type: 'text',
             text: {
                 preview_url: false,
@@ -1361,12 +1365,16 @@ async function sendWhatsAppTemplate(configRow, toPhone, templateName, languageCo
         ];
     }
 
+    const target = normalizeWaIdentifier(toPhone);
+    const recipientPayload = isBsuid(target)
+        ? { recipient: target }
+        : { recipient_type: 'individual', to: target };
+
     const r = await axios.post(
         `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(phoneNumberId)}/messages`,
         {
             messaging_product: 'whatsapp',
-            recipient_type: 'individual',
-            to: normalizeWaIdentifier(toPhone),
+            ...recipientPayload,
             type: 'template',
             template: templateObj,
         },
