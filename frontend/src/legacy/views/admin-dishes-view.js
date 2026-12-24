@@ -75,7 +75,7 @@ export function renderAdminProductsPage() {
         html += `
             <tr class="border-b border-gray-50">
                 <td class="p-2 flex items-center gap-3">
-                    <img src="${p.img || 'img/icon.png'}" alt="Miniatura de ${escapeHtml(p.name)}" loading="lazy" class="w-9 h-9 rounded-lg bg-gray-100 object-cover shrink-0">
+                    <img src="${p.img || '/img/noimage.png'}" alt="Miniatura de ${escapeHtml(p.name)}" loading="lazy" onerror="this.onerror=null;this.src='/img/noimage.png';" class="w-9 h-9 rounded-lg bg-gray-100 object-cover shrink-0">
                     <div class="min-w-0">
                         <div class="font-bold text-gray-800 text-xs sm:text-sm truncate">${escapeHtml(p.name)}</div>
                         <div class="text-[11px] text-gray-500 flex items-center gap-1 font-medium mt-0.5">
@@ -442,9 +442,7 @@ export function renderAdminCategoriesPage() {
                     return `
                         <div class="flex items-center justify-between p-2.5 rounded-xl transition-colors ${available ? 'bg-white hover:bg-gray-50' : 'bg-red-50/50 opacity-75'} border border-gray-100">
                             <div class="flex items-center gap-3 min-w-0">
-                                ${p.img && !p.img.includes('noimage.png') && !p.img.includes('icon.png')
-                                    ? `<img src="${p.img}" alt="${escapeHtml(p.name)}" class="w-9 h-9 rounded-lg object-cover shrink-0 border border-gray-100">`
-                                    : `<div class="w-9 h-9 rounded-lg bg-gradient-to-br from-gray-100 to-gray-200 flex items-center justify-center shrink-0"><i class="fas fa-utensils text-gray-400 text-xs"></i></div>`}
+                                <img src="${p.img || '/img/noimage.png'}" alt="${escapeHtml(p.name)}" onerror="this.onerror=null;this.src='/img/noimage.png';" class="w-9 h-9 rounded-lg bg-gray-100 object-cover shrink-0 border border-gray-100">
                                 <span class="text-sm font-medium text-gray-700 truncate">${escapeHtml(p.name)}</span>
                             </div>
                             <div class="flex items-center gap-3 shrink-0">
@@ -658,9 +656,7 @@ window.openCategoryProductsModal = (catId, catName) => {
             return `
                 <div class="flex items-center justify-between p-2.5 rounded-xl transition-colors ${available ? 'bg-white hover:bg-gray-50' : 'bg-red-50/50 opacity-75'} border border-gray-100">
                     <div class="flex items-center gap-3 min-w-0">
-                        ${p.img && !p.img.includes('noimage.png') && !p.img.includes('icon.png')
-                            ? `<img src="${p.img}" alt="${escapeHtml(p.name)}" class="w-9 h-9 rounded-lg object-cover shrink-0 border border-gray-100">`
-                            : `<div class="w-9 h-9 rounded-lg bg-gradient-to-br from-gray-100 to-gray-200 flex items-center justify-center shrink-0"><i class="fas fa-utensils text-gray-400 text-xs"></i></div>`}
+                        <img src="${p.img || '/img/noimage.png'}" alt="${escapeHtml(p.name)}" onerror="this.onerror=null;this.src='/img/noimage.png';" class="w-9 h-9 rounded-lg bg-gray-100 object-cover shrink-0 border border-gray-100">
                         <span class="text-sm font-medium text-gray-700 truncate">${escapeHtml(p.name)}</span>
                     </div>
                     <div class="flex items-center gap-3 shrink-0">

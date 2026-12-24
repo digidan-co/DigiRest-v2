@@ -782,7 +782,7 @@ onUnmounted(() => {
                                     class="p-2.5 hover:bg-amber-50/60 flex items-center justify-between cursor-pointer transition-colors"
                                 >
                                     <div class="flex items-center gap-2 min-w-0">
-                                        <img :src="p.img || '/img/noimage.png'" class="w-7 h-7 rounded-lg object-cover">
+                                        <img :src="p.img || '/img/noimage.png'" @error="$event.target.onerror = null; $event.target.src = '/img/noimage.png'" class="w-7 h-7 rounded-lg bg-gray-100 object-cover">
                                         <span class="text-xs font-bold text-gray-800 truncate">{{ p.name }}</span>
                                         <span class="text-[10px] text-gray-400">({{ p.category }})</span>
                                     </div>
