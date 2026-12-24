@@ -180,6 +180,14 @@ function toggleLogin() {
     }
 }
 
+function onDishImgError(e) {
+    const img = e?.target;
+    if (img && !img.dataset.fallbackApplied) {
+        img.dataset.fallbackApplied = '1';
+        img.src = '/img/noimage.png';
+    }
+}
+
 function handleSelectProduct(id) {
     searchTerm.value = '';
     openDisplayDetail(id);
@@ -391,7 +399,7 @@ onUnmounted(() => {
                     class="client-product-card carousel-product-card snap-start bg-white rounded-xl border border-amber-200 shadow-sm hover:shadow-md transition-all overflow-hidden flex flex-col justify-between group cursor-pointer"
                     @click="handleSelectCombo(combo)">
                     <div class="aspect-square w-full relative bg-amber-50/50 overflow-hidden shrink-0">
-                        <img :src="combo.img || '/img/placeholder-dish.svg'" :alt="'Foto de ' + combo.name" loading="lazy" class="display-img-target absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
+                        <img :src="combo.img || '/img/noimage.png'" :alt="'Foto de ' + combo.name" loading="lazy" @error="onDishImgError" class="display-img-target absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
                         <span class="absolute top-2 right-2 px-2 py-0.5 rounded-lg text-[10px] font-black text-white shadow-md flex items-center gap-1 border border-black/20"
                             style="background-color: rgba(17, 24, 39, 0.75); backdrop-filter: blur(4px); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);">
                             <i class="fas fa-tags text-[8px] text-amber-400"></i>
@@ -451,7 +459,7 @@ onUnmounted(() => {
                     class="client-product-card carousel-product-card snap-start bg-white rounded-xl border border-gray-100 shadow-sm hover:shadow-md transition-all overflow-hidden flex flex-col justify-between group cursor-pointer"
                     @click="handleSelectProduct(p.id)">
                     <div class="aspect-square w-full relative bg-gray-50 overflow-hidden shrink-0">
-                        <img :src="p.img || '/img/placeholder-dish.svg'" :alt="'Foto de ' + p.name" loading="lazy" class="display-img-target absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
+                        <img :src="p.img || '/img/noimage.png'" :alt="'Foto de ' + p.name" loading="lazy" @error="onDishImgError" class="display-img-target absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
                         <span v-if="hasDiscount(p)" class="absolute top-2 left-2 px-2 py-0.5 rounded-lg text-[9px] font-black uppercase tracking-wider bg-red-600 text-white shadow-xs">{{ getDiscountBadge(p) }}</span>
                         <span v-if="p.has_variants && p.has_toppings" class="absolute top-2 right-2 px-1.5 h-6 rounded-full bg-white text-indigo-700 shadow-sm flex items-center justify-center gap-1 border border-gray-100/80 z-10 pointer-events-none" title="Variantes y Adiciones">
                             <i class="fas fa-layer-group text-[10px]"></i>
@@ -514,7 +522,7 @@ onUnmounted(() => {
                     class="client-product-card carousel-product-card snap-start bg-white rounded-xl border border-gray-100 shadow-sm hover:shadow-md transition-all overflow-hidden flex flex-col justify-between group cursor-pointer"
                     @click="handleSelectProduct(p.id)">
                     <div class="aspect-square w-full relative bg-gray-50 overflow-hidden shrink-0">
-                        <img :src="p.img || '/img/placeholder-dish.svg'" :alt="'Foto de ' + p.name" loading="lazy" class="display-img-target absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
+                        <img :src="p.img || '/img/noimage.png'" :alt="'Foto de ' + p.name" loading="lazy" @error="onDishImgError" class="display-img-target absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
                         <span v-if="hasDiscount(p)" class="absolute top-2 left-2 px-2 py-0.5 rounded-lg text-[9px] font-black uppercase tracking-wider bg-red-600 text-white shadow-xs">{{ getDiscountBadge(p) }}</span>
                         <span v-else class="badge-recommended absolute top-2 left-2 px-2.5 py-0.5 rounded-lg text-[9px] font-black uppercase tracking-wider text-white shadow-xs flex items-center gap-1" style="background-color: #d97706; color: #ffffff;">
                             <i class="fas fa-star text-[8px] text-amber-200"></i> Recomendado
@@ -580,7 +588,7 @@ onUnmounted(() => {
                     class="client-product-card carousel-product-card snap-start bg-white rounded-xl border border-gray-100 shadow-sm hover:shadow-md transition-all overflow-hidden flex flex-col justify-between group cursor-pointer"
                     @click="handleSelectProduct(p.id)">
                     <div class="aspect-square w-full relative bg-gray-50 overflow-hidden shrink-0">
-                        <img :src="p.img || '/img/placeholder-dish.svg'" :alt="'Foto de ' + p.name" loading="lazy" class="display-img-target absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
+                        <img :src="p.img || '/img/noimage.png'" :alt="'Foto de ' + p.name" loading="lazy" @error="onDishImgError" class="display-img-target absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
                         <span v-if="hasDiscount(p)" class="absolute top-2 left-2 px-2 py-0.5 rounded-lg text-[9px] font-black uppercase tracking-wider bg-red-600 text-white shadow-xs">{{ getDiscountBadge(p) }}</span>
                         <span v-else-if="idx === 0" class="absolute top-2 left-2 px-2 py-0.5 rounded-lg text-[9px] font-black bg-orange-500 text-white shadow-xs">#{{ idx + 1 }} Más Pedido</span>
                         <span v-if="p.has_variants && p.has_toppings" class="absolute top-2 right-2 px-1.5 h-6 rounded-full bg-white text-indigo-700 shadow-sm flex items-center justify-center gap-1 border border-gray-100/80 z-10 pointer-events-none" title="Variantes y Adiciones">
@@ -642,7 +650,7 @@ onUnmounted(() => {
                         class="client-product-card snap-start cursor-pointer bg-white rounded-xl border border-gray-100 shadow-sm hover:shadow-md transition-all overflow-hidden group flex flex-col justify-between"
                         @click="handleSelectProduct(p.id)">
                         <div class="aspect-square w-full bg-gray-50 relative overflow-hidden shrink-0">
-                            <img :src="p.img || '/img/placeholder-dish.svg'" :alt="'Foto de ' + p.name" loading="lazy"
+                            <img :src="p.img || '/img/noimage.png'" :alt="'Foto de ' + p.name" loading="lazy" @error="onDishImgError"
                                 class="display-img-target absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
                             <span v-if="hasDiscount(p)" class="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[8px] font-black uppercase tracking-wider bg-red-600 text-white shadow-xs">{{ getDiscountBadge(p) }}</span>
                             <span v-if="p.has_variants && p.has_toppings" class="absolute top-1.5 right-1.5 px-1.5 h-6 rounded-full bg-white text-indigo-700 shadow-sm flex items-center justify-center gap-1 border border-gray-100/80 z-10 pointer-events-none" title="Variantes y Adiciones">

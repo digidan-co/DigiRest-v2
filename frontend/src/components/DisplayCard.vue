@@ -42,7 +42,7 @@ const hasOptions = computed(() => hasVariants.value || hasToppings.value);
 
 const hasCustomImage = computed(() => {
     const img = props.p?.img;
-    return Boolean(img && String(img).trim() && !String(img).includes('placeholder-dish.svg'));
+    return Boolean(img && String(img).trim() && !String(img).includes('placeholder-dish.svg') && !String(img).includes('noimage.png'));
 });
 
 function getProductCampaign(x) {

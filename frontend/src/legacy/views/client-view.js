@@ -270,15 +270,15 @@ export function openDisplayDetail(id, cardElement) {
     if (comboContainer) comboContainer.classList.add('hidden');
 
     const imgEl = $('display-img');
-    const hasImage = Boolean(product.img && product.img.trim() && product.img !== 'img/placeholder-dish.svg');
+    const hasImage = Boolean(product.img && product.img.trim() && !product.img.includes('placeholder-dish.svg') && !product.img.includes('noimage.png'));
 
     if (imgEl) {
-        imgEl.src = product.img || 'img/placeholder-dish.svg';
-        if (!hasImage) {
-            imgEl.classList.add('opacity-40');
-        } else {
-            imgEl.classList.remove('opacity-40');
-        }
+        imgEl.onerror = () => {
+            imgEl.onerror = null;
+            imgEl.src = '/img/noimage.png';
+        };
+        imgEl.src = hasImage ? product.img : '/img/noimage.png';
+        imgEl.classList.remove('opacity-40');
     }
 
     $('display-title').innerText = product.name;
@@ -447,15 +447,15 @@ export function openComboDisplayDetail(combo, onAddCallback) {
     if (!modal || !modalCard) return;
 
     const imgEl = $('display-img');
-    const hasImage = Boolean(combo.img && combo.img.trim() && combo.img !== 'img/placeholder-dish.svg');
+    const hasImage = Boolean(combo.img && combo.img.trim() && !combo.img.includes('placeholder-dish.svg') && !combo.img.includes('noimage.png'));
 
     if (imgEl) {
-        imgEl.src = combo.img || '/img/placeholder-dish.svg';
-        if (!hasImage) {
-            imgEl.classList.add('opacity-40');
-        } else {
-            imgEl.classList.remove('opacity-40');
-        }
+        imgEl.onerror = () => {
+            imgEl.onerror = null;
+            imgEl.src = '/img/noimage.png';
+        };
+        imgEl.src = hasImage ? combo.img : '/img/noimage.png';
+        imgEl.classList.remove('opacity-40');
     }
 
     $('display-title').innerText = combo.name;
@@ -846,7 +846,8 @@ function createDishSliderCardHtml(p, { isPromo = false, isRec = false, isTop = f
     return `
         <div class="client-product-card w-40 sm:w-44 md:w-48 shrink-0 snap-start bg-white rounded-xl border border-gray-100 shadow-sm hover:shadow-md transition-all overflow-hidden flex flex-col justify-between group cursor-pointer h-[255px] sm:h-[270px]" data-id="${p.id}">
             <div class="aspect-square w-full relative bg-gray-50 overflow-hidden shrink-0">
-                <img src="${p.img || 'img/placeholder-dish.svg'}" alt="Foto de ${escapeHtml(p.name)}" loading="lazy"
+                <img src="${p.img || '/img/noimage.png'}" alt="Foto de ${escapeHtml(p.name)}" loading="lazy"
+                    onerror="this.onerror=null;this.src='/img/noimage.png';"
                     class="display-img-target w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
                 
                 ${hasDiscount ? `
@@ -936,7 +937,8 @@ function createDishCardHtml(p, { isDisplay = false, isPromo = false, isRec = fal
         <div class="client-product-card cursor-pointer bg-white p-3 sm:p-3.5 rounded-2xl shadow-xs border border-gray-100 flex items-center sm:items-stretch gap-3 hover:shadow-md transition-all group overflow-hidden relative" data-id="${p.id}">
             <!-- Desktop/Tablet Thumbnail (Hidden on mobile <sm) -->
             <div class="hidden sm:block sm:w-24 sm:h-24 md:w-28 md:h-28 rounded-xl overflow-hidden shrink-0 bg-gray-50 relative">
-                <img src="${p.img || 'img/placeholder-dish.svg'}" alt="Foto de ${escapeHtml(p.name)}" loading="lazy"
+                <img src="${p.img || '/img/noimage.png'}" alt="Foto de ${escapeHtml(p.name)}" loading="lazy"
+                    onerror="this.onerror=null;this.src='/img/noimage.png';"
                     class="display-img-target w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
                 
                 ${hasDiscount ? `
@@ -1138,7 +1140,14 @@ export function openClientToppingsModal(product, { onConfirm = null } = {}) {
 
     if ($('ctm-dish-name')) $('ctm-dish-name').innerText = product.name;
     if ($('ctm-dish-category')) $('ctm-dish-category').innerText = product.category;
-    if ($('ctm-dish-img')) $('ctm-dish-img').src = product.img || 'img/placeholder-dish.svg';
+    if ($('ctm-dish-img')) {
+        const ctmImg = $('ctm-dish-img');
+        ctmImg.onerror = () => {
+            ctmImg.onerror = null;
+            ctmImg.src = '/img/noimage.png';
+        };
+        ctmImg.src = product.img || '/img/noimage.png';
+    }
 
     // Parse dish variants (Sizes / Portions)
     if (product.has_variants) {

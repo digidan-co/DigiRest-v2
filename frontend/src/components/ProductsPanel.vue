@@ -54,7 +54,7 @@ function onThumbError(e) {
     const img = e?.target;
     if (img && !img.dataset.fallbackApplied) {
         img.dataset.fallbackApplied = '1';
-        img.src = '/img/placeholder-dish.svg';
+        img.src = '/img/noimage.png';
     }
 }
 
@@ -219,7 +219,7 @@ async function onImportCategories(e) {
                     <tr v-for="p in productPageItems" :key="p.id" class="border-b border-gray-50">
                         <td class="p-2 products-col-name">
                             <div class="flex items-center gap-3 min-w-0">
-                                <img :src="p.img || '/img/placeholder-dish.svg'" :alt="'Miniatura de ' + p.name" loading="lazy" @error="onThumbError" class="w-9 h-9 rounded-lg bg-gray-100 object-cover shrink-0">
+                                <img :src="p.img || '/img/noimage.png'" :alt="'Miniatura de ' + p.name" loading="lazy" @error="onThumbError" class="w-9 h-9 rounded-lg bg-gray-100 object-cover shrink-0">
                                 <div class="min-w-0 flex-1">
                                     <div class="font-bold text-gray-800 text-xs sm:text-sm truncate">{{ p.name }}</div>
                                     <div class="text-[11px] text-gray-500 flex items-center gap-1 font-medium mt-0.5 truncate"><i class="fas fa-tag text-[9px] text-gray-400 shrink-0"></i> <span class="truncate">{{ catName(p) }}</span></div>

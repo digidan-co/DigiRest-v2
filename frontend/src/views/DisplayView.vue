@@ -299,6 +299,14 @@ watch([activeCat, searchTerm], () => {
     }
 });
 function openGps() { if (window.openGpsModal) window.openGpsModal(); }
+function onDishImgError(e) {
+    const img = e?.target;
+    if (img && !img.dataset.fallbackApplied) {
+        img.dataset.fallbackApplied = '1';
+        img.src = '/img/noimage.png';
+    }
+}
+
 function openImagePreview(product) {
     if (!product) return;
     imageModalProduct.value = product;
@@ -478,7 +486,8 @@ onUnmounted(() => {
                 <div class="display-modal-header">
                     <button type="button" class="display-modal-thumb-btn" title="Ampliar imagen" @click="openImageFromDetail">
                         <img
-                            :src="detailModalProduct.img || '/img/placeholder-dish.svg'"
+                            :src="detailModalProduct.img || '/img/noimage.png'"
+                            @error="onDishImgError"
                             :alt="detailModalProduct.name"
                             class="display-modal-thumb"
                         >
@@ -592,7 +601,8 @@ onUnmounted(() => {
                     <i class="fas fa-times"></i>
                 </button>
                 <img
-                    :src="imageModalProduct.img || '/img/placeholder-dish.svg'"
+                    :src="imageModalProduct.img || '/img/noimage.png'"
+                    @error="onDishImgError"
                     :alt="imageModalProduct.name"
                     class="display-image-full"
                 >
