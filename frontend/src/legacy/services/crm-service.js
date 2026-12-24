@@ -22,6 +22,14 @@ export async function syncCustomers() {
     return await ApiClient.post('/customers/sync');
 }
 
+export async function suppressCustomerData(payload) {
+    return await ApiClient.post('/customers/suppress', payload);
+}
+
+export async function getCustomerSuppressions() {
+    return await ApiClient.get('/customers/suppressions');
+}
+
 
 export function listenToCustomers(callback) {
     const socket = window.socket || (typeof io !== 'undefined' ? io() : null);

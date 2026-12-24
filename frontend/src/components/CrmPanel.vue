@@ -2,7 +2,7 @@
 import { ref, computed, watch, onMounted } from 'vue';
 import { state } from '@/legacy/core/state.js';
 import { formatMoney } from '@/legacy/utils/helpers.js';
-import { getCustomers, getCustomerStats, syncCustomers } from '@/legacy/services/crm-service.js';
+import { getCustomers, getCustomerStats, syncCustomers, suppressCustomerData } from '@/legacy/services/crm-service.js';
 import { openCustomerProfileModal } from '@/legacy/features/crm-manager.js';
 import { toast } from '@/legacy/components/ui.js';
 
@@ -10,6 +10,22 @@ const searchTerm = ref('');
 const sortVal = ref('last_order');
 const currentFilter = ref('all');
 const syncing = ref(false);
+
+// --- Ley 1581 Suppression Modal State ---
+const suppressModalOpen = ref(false);
+const suppressPhone = ref('');
+const suppressLabel = ref('');
+const suppressMode = ref('anonymize');
+const suppressReason = ref('Solicitud del titular — Ley 1581 de 2012');
+const suppressConfirmed = ref(false);
+const suppressing = ref(false);
+const suppressError = ref('');
+const suppressResult = ref(null);
+
+const isAdmin = computed(() => {
+    const user = state.user || JSON.parse(localStorage.getItem('pos_user') || 'null');
+    return Boolean(user && user.role === 'admin');
+});
 
 const filters = [
     { key: 'all', label: 'Todos' },
@@ -117,6 +133,65 @@ async function sync() {
 
 function openProfile(phone) { openCustomerProfileModal(phone); }
 
+function openSuppressModal(customer = null) {
+    suppressPhone.value = customer?.phone ? String(customer.phone) : '';
+    suppressLabel.value = customer?.name ? String(customer.name) : '';
+    suppressMode.value = 'anonymize';
+    suppressReason.value = 'Solicitud del titular — Ley 1581 de 2012';
+    suppressConfirmed.value = false;
+    suppressError.value = '';
+    suppressResult.value = null;
+    suppressModalOpen.value = true;
+}
+
+function closeSuppressModal() {
+    if (suppressing.value) return;
+    suppressModalOpen.value = false;
+    suppressResult.value = null;
+    suppressError.value = '';
+}
+
+async function copyRadicado() {
+    const code = suppressResult.value?.radicado;
+    if (!code) return;
+    try {
+        await navigator.clipboard.writeText(code);
+        toast(`Radicado ${code} copiado`, 'success');
+    } catch (_) {
+        toast('No se pudo copiar automáticamente', 'info');
+    }
+}
+
+async function executeSuppression() {
+    suppressError.value = '';
+    const rawPhone = String(suppressPhone.value || '').trim();
+    const digits = rawPhone.replace(/\D/g, '');
+    if (digits.length < 7 || PLACEHOLDER_PHONES.has(digits)) {
+        suppressError.value = 'Ingresa un número de teléfono válido (no genérico ni de local).';
+        return;
+    }
+    if (!suppressConfirmed.value) {
+        suppressError.value = 'Debes confirmar la casilla antes de ejecutar la supresión.';
+        return;
+    }
+
+    suppressing.value = true;
+    try {
+        const res = await suppressCustomerData({
+            phone: rawPhone,
+            mode: suppressMode.value,
+            reason: suppressReason.value.trim() || 'Solicitud del titular — Ley 1581 de 2012',
+        });
+        suppressResult.value = res;
+        await load();
+        toast(`Supresión ejecutada (${res.radicado})`, 'success');
+    } catch (err) {
+        suppressError.value = err?.message || 'Error al ejecutar la supresión de datos.';
+    } finally {
+        suppressing.value = false;
+    }
+}
+
 onMounted(() => {
     if (localStorage.getItem('pos_token') && canAccessCrm()) {
         load();
@@ -137,6 +212,9 @@ watch(() => state.user, (u) => {
             <p class="text-[11px] text-gray-400">Historial de consumo y clientes frecuentes</p>
         </div>
         <div class="flex items-center gap-2 flex-wrap">
+            <button v-if="isAdmin" type="button" @click="openSuppressModal(null)" class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer shadow-xs" title="Eliminar o anonimizar datos personales de un cliente (Ley 1581)">
+                <i class="fas fa-user-shield text-rose-600"></i><span>Supresión Ley 1581</span>
+            </button>
             <button type="button" @click="sync" :disabled="syncing" class="px-3 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer shadow-xs"><i class="fas fa-sync text-gray-500" :class="syncing ? 'fa-spin' : ''"></i><span>Sincronizar Pedidos</span></button>
         </div>
     </div>
@@ -234,6 +312,7 @@ watch(() => state.user, (u) => {
                     <td class="py-1.5 px-3 text-center">
                         <div class="flex items-center justify-center gap-1.5">
                             <button type="button" @click="openProfile(c.phone)" class="px-2.5 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold transition-all active:scale-95 flex items-center gap-1 cursor-pointer shadow-2xs" title="Ver Perfil e Historial"><i class="fas fa-user-circle"></i><span>Perfil</span></button>
+                            <button v-if="isAdmin" type="button" @click="openSuppressModal(c)" class="px-2 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition-all active:scale-95 flex items-center cursor-pointer" title="Suprimir / anonimizar datos (Ley 1581)"><i class="fas fa-user-shield"></i></button>
                         </div>
                     </td>
                 </tr>
@@ -265,5 +344,120 @@ watch(() => state.user, (u) => {
         <i class="fas fa-users-slash text-4xl text-gray-300 mb-3"></i>
         <p class="text-sm font-semibold text-gray-600">No se encontraron clientes</p>
         <p class="text-xs text-gray-400 mt-1">Los clientes se registran automáticamente con cada pedido que ingresa.</p>
+    </div>
+
+    <!-- Modal Supresión de Datos Personales (Ley 1581 de 2012) -->
+    <div v-if="suppressModalOpen" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm" @click.self="closeSuppressModal">
+        <div class="bg-white rounded-2xl shadow-2xl border border-gray-100 w-full max-w-lg overflow-hidden">
+            <div class="px-5 py-4 border-b border-gray-100 flex items-center justify-between bg-rose-50/70">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-9 h-9 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center shrink-0">
+                        <i class="fas fa-user-shield text-sm"></i>
+                    </div>
+                    <div>
+                        <h4 class="text-sm font-black text-gray-900 leading-tight">Supresión de Datos Personales</h4>
+                        <p class="text-[11px] text-rose-700 font-semibold">Ley 1581 de 2012 · Integridad contable preservada</p>
+                    </div>
+                </div>
+                <button type="button" @click="closeSuppressModal" class="w-8 h-8 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-white flex items-center justify-center cursor-pointer transition-colors" :disabled="suppressing">
+                    <i class="fas fa-times text-xs"></i>
+                </button>
+            </div>
+
+            <!-- Result View -->
+            <div v-if="suppressResult" class="p-5 space-y-4">
+                <div class="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-center space-y-1.5">
+                    <div class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 mb-1">
+                        <i class="fas fa-check text-sm"></i>
+                    </div>
+                    <p class="text-xs font-bold text-emerald-900">Supresión completada y registrada en Auditoría</p>
+                    <div class="flex items-center justify-center gap-2 pt-1">
+                        <code class="px-3 py-1 rounded-lg bg-white border border-emerald-300 text-emerald-900 font-black text-sm tracking-wider">{{ suppressResult.radicado }}</code>
+                        <button type="button" @click="copyRadicado" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer transition-colors">
+                            <i class="fas fa-copy mr-1"></i>Copiar
+                        </button>
+                    </div>
+                    <p class="text-[10.5px] text-emerald-800 pt-1">Comparte este radicado con el titular para confirmar su solicitud.</p>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2 text-xs">
+                    <div class="p-2.5 rounded-xl bg-gray-50 border border-gray-100">
+                        <div class="text-[10px] text-gray-400 font-bold uppercase">Ficha CRM eliminada</div>
+                        <div class="text-base font-black text-gray-900">{{ suppressResult.stats?.customersDeleted || 0 }}</div>
+                    </div>
+                    <div class="p-2.5 rounded-xl bg-gray-50 border border-gray-100">
+                        <div class="text-[10px] text-gray-400 font-bold uppercase">{{ suppressResult.mode === 'legal_hold' ? 'Pedidos en retención' : 'Pedidos anonimizados' }}</div>
+                        <div class="text-base font-black text-gray-900">{{ suppressResult.mode === 'legal_hold' ? (suppressResult.stats?.ordersLegalHold || 0) : (suppressResult.stats?.ordersAnonymized || 0) }}</div>
+                    </div>
+                    <div class="p-2.5 rounded-xl bg-gray-50 border border-gray-100">
+                        <div class="text-[10px] text-gray-400 font-bold uppercase">Chats / Mensajes WA</div>
+                        <div class="text-base font-black text-gray-900">{{ suppressResult.stats?.conversationsDeleted || 0 }} / {{ suppressResult.stats?.messagesDeleted || 0 }}</div>
+                    </div>
+                    <div class="p-2.5 rounded-xl bg-gray-50 border border-gray-100">
+                        <div class="text-[10px] text-gray-400 font-bold uppercase">Reseñas / Reservas</div>
+                        <div class="text-base font-black text-gray-900">{{ suppressResult.stats?.reviewsDeleted || 0 }} / {{ suppressResult.stats?.reservationsAnonymized || 0 }}</div>
+                    </div>
+                </div>
+
+                <button type="button" @click="closeSuppressModal" class="w-full py-2.5 rounded-xl bg-gray-900 hover:bg-gray-800 text-white text-xs font-bold cursor-pointer transition-colors">
+                    Cerrar
+                </button>
+            </div>
+
+            <!-- Form View -->
+            <div v-else class="p-5 space-y-4">
+                <p class="text-[11.5px] text-gray-600 leading-relaxed">
+                    <strong>Nunca se borran ventas ni totales contables.</strong> Esta acción elimina la ficha CRM, chats de WhatsApp y reseñas, y guarda constancia en Auditoría con un código de radicado (sin volver a almacenar el nombre ni el teléfono).
+                </p>
+
+                <div>
+                    <label class="block text-[11px] font-bold text-gray-700 mb-1">
+                        Teléfono / WhatsApp del titular
+                        <span v-if="suppressLabel" class="font-normal text-gray-400">({{ suppressLabel }})</span>
+                    </label>
+                    <input v-model="suppressPhone" type="text" placeholder="Ej: 3001234567" class="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs outline-none focus:border-rose-400" :disabled="suppressing" />
+                </div>
+
+                <div class="space-y-2">
+                    <label class="block text-[11px] font-bold text-gray-700">Tratamiento de pedidos históricos</label>
+                    <label class="flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors" :class="suppressMode === 'anonymize' ? 'border-rose-300 bg-rose-50/50' : 'border-gray-200 hover:bg-gray-50'">
+                        <input v-model="suppressMode" type="radio" value="anonymize" class="mt-0.5 cursor-pointer" :disabled="suppressing" />
+                        <div class="text-[11px] leading-snug">
+                            <div class="font-bold text-gray-900">Anonimizar pedidos (Recomendado)</div>
+                            <div class="text-gray-500 mt-0.5">Conserva tickets, fecha, platos, valores y métodos de pago; reemplaza nombre por <em>Cliente Eliminado</em> y borra teléfono, dirección y notas.</div>
+                        </div>
+                    </label>
+                    <label class="flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors" :class="suppressMode === 'legal_hold' ? 'border-amber-300 bg-amber-50/50' : 'border-gray-200 hover:bg-gray-50'">
+                        <input v-model="suppressMode" type="radio" value="legal_hold" class="mt-0.5 cursor-pointer" :disabled="suppressing" />
+                        <div class="text-[11px] leading-snug">
+                            <div class="font-bold text-gray-900">Retención fiscal bloqueada (DIAN / Factura nominal)</div>
+                            <div class="text-gray-500 mt-0.5">Elimina CRM, WhatsApp y reseñas, pero mantiene los datos del pedido marcados como <em>solo uso fiscal</em> (no regresan al CRM al sincronizar).</div>
+                        </div>
+                    </label>
+                </div>
+
+                <div>
+                    <label class="block text-[11px] font-bold text-gray-700 mb-1">Motivo / referencia (sin incluir datos personales)</label>
+                    <input v-model="suppressReason" type="text" maxlength="220" placeholder="Solicitud del titular — Ley 1581 de 2012" class="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs outline-none focus:border-gray-400" :disabled="suppressing" />
+                </div>
+
+                <label class="flex items-start gap-2.5 p-3 rounded-xl bg-gray-50 border border-gray-200 cursor-pointer">
+                    <input v-model="suppressConfirmed" type="checkbox" class="mt-0.5 cursor-pointer shrink-0" :disabled="suppressing" />
+                    <span class="text-[11px] font-semibold text-gray-700 leading-snug">Confirmo que recibí una solicitud válida de supresión de datos y comprendo que esta operación no se puede deshacer.</span>
+                </label>
+
+                <div v-if="suppressError" class="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-semibold">
+                    <i class="fas fa-exclamation-circle mr-1"></i>{{ suppressError }}
+                </div>
+
+                <div class="flex items-center justify-end gap-2 pt-1">
+                    <button type="button" @click="closeSuppressModal" class="px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold cursor-pointer transition-colors" :disabled="suppressing">Cancelar</button>
+                    <button type="button" @click="executeSuppression" :disabled="suppressing || !suppressConfirmed" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold cursor-pointer transition-colors flex items-center gap-1.5">
+                        <i class="fas" :class="suppressing ? 'fa-spinner fa-spin' : 'fa-user-shield'"></i>
+                        <span>{{ suppressing ? 'Procesando...' : 'Ejecutar supresión' }}</span>
+                    </button>
+                </div>
+            </div>
+        </div>
     </div>
 </template>

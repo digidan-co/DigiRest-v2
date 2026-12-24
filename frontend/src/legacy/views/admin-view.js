@@ -695,7 +695,8 @@ export function setupAdminListeners() {
             'FINANCE_ACCOUNT_UPDATED': { label: 'Cuenta Editada', bg: 'bg-indigo-100 text-indigo-800 border-indigo-200' },
             'FINANCE_ACCOUNT_DELETED': { label: 'Cuenta Eliminada', bg: 'bg-red-100 text-red-800 border-red-200' },
             'FINANCE_TRANSFER': { label: 'Transferencia de Fondos', bg: 'bg-blue-100 text-blue-800 border-blue-200' },
-            'FINANCE_RECONCILE': { label: 'Conciliación de Saldo', bg: 'bg-teal-100 text-teal-800 border-teal-200 font-bold' }
+            'FINANCE_RECONCILE': { label: 'Conciliación de Saldo', bg: 'bg-teal-100 text-teal-800 border-teal-200 font-bold' },
+            'CUSTOMER_DATA_SUPPRESSED': { label: 'Supresión Ley 1581', bg: 'bg-rose-100 text-rose-800 border-rose-200 font-bold' }
         };
 
         const parseAuditDate = (val) => {
@@ -746,6 +747,10 @@ export function setupAdminListeners() {
                 const origDateFmt = d.originalDate ? ` • Fecha orig: <b>${fmtOrigDate(d.originalDate)}</b>` : '';
                 const authBy = d.authorizedBy ? ` • Autorizado por: <b>${d.authorizedBy}</b>` : '';
                 detailText = `<b>Pedido #${d.orderId}</b> ($${Number(d.total || 0).toLocaleString('es-CO')}) de ${d.client || 'Cliente'}${origDateFmt}${authBy}`;
+            } else if (l.event_type === 'CUSTOMER_DATA_SUPPRESSED') {
+                const modeLabel = d.mode === 'legal_hold' ? 'Retención fiscal bloqueada' : 'Pedidos anonimizados';
+                const ordersCount = d.mode === 'legal_hold' ? Number(d.ordersLegalHold || 0) : Number(d.ordersAnonymized || 0);
+                detailText = `Radicado <b>${d.radicado || 'N/A'}</b> • Modo: <b>${modeLabel}</b> • CRM: ${Number(d.customersDeleted || 0)}, Pedidos: ${ordersCount}, Chats: ${Number(d.conversationsDeleted || 0)}, Reseñas: ${Number(d.reviewsDeleted || 0)}${d.executedBy ? ` • Por: <b>${d.executedBy}</b>` : ''}`;
             } else if (l.event_type === 'CASH_CLOSING_CREATED') {
                 detailText = `Cierre <b>#${d.cierreId}</b> • Total: $${Number(d.totalGeneral || 0).toLocaleString('es-CO')} (Efectivo: $${Number(d.ingresoEfectivo || 0).toLocaleString('es-CO')}, Transf: $${Number(d.ingresoTransferencia || 0).toLocaleString('es-CO')})`;
             } else if (l.event_type === 'CASH_CLOSINGS_DELETED') {

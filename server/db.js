@@ -119,7 +119,8 @@ function initSchema() {
         transfer_amount REAL DEFAULT 0,
         cash_account_id INTEGER,
         transfer_account_id INTEGER,
-        payment_details TEXT
+        payment_details TEXT,
+        legal_hold INTEGER DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS config (
@@ -592,6 +593,17 @@ function initSchema() {
         published INTEGER DEFAULT 0,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS privacy_suppressions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        radicado TEXT NOT NULL UNIQUE,
+        phone_hash TEXT NOT NULL,
+        mode TEXT NOT NULL DEFAULT 'anonymize',
+        reason TEXT,
+        executed_by TEXT,
+        stats_json TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
     `;
 
     db.exec(schema, (err) => {
@@ -624,6 +636,9 @@ function initSchema() {
 
             // Migration: Add stock_deducted flag to orders
             db.run("ALTER TABLE orders ADD COLUMN stock_deducted INTEGER DEFAULT 0", (err) => { });
+
+            // Migration: Add legal_hold flag for Ley 1581 fiscal retention
+            db.run("ALTER TABLE orders ADD COLUMN legal_hold INTEGER DEFAULT 0", (err) => { });
 
             // Migration: Add tips and discounts if missing
             db.run("ALTER TABLE orders ADD COLUMN tip REAL DEFAULT 0", (err) => { });
@@ -990,7 +1005,10 @@ function isPlaceholderCustomerPhone(phone) {
 }
 
 function syncCustomersFromOrders(callback) {
-    db.all("SELECT phone, client, address, delivery_zone, total, timestamp FROM orders WHERE phone IS NOT NULL AND TRIM(phone) != '' ORDER BY timestamp ASC", [], (err, rows) => {
+    db.all(
+        "SELECT phone, client, address, delivery_zone, total, timestamp FROM orders WHERE phone IS NOT NULL AND TRIM(phone) != '' AND UPPER(TRIM(phone)) != 'SUPRIMIDO' AND COALESCE(legal_hold, 0) = 0 ORDER BY timestamp ASC",
+        [],
+        (err, rows) => {
         if (err) {
             console.error("Error fetching orders for customer sync:", err.message);
             if (callback) callback(err);
@@ -1021,9 +1039,9 @@ function syncCustomersFromOrders(callback) {
             g.last_order_at = row.timestamp || g.last_order_at;
 
             const clientName = (row.client || '').trim();
-            if (clientName && !['cliente', 'cliente final', 'consumidor final'].includes(clientName.toLowerCase())) {
+            if (clientName && !['cliente', 'cliente final', 'consumidor final', 'cliente eliminado'].includes(clientName.toLowerCase())) {
                 g.name = clientName;
-            } else if (g.name === 'Cliente' && clientName) {
+            } else if (g.name === 'Cliente' && clientName && clientName.toLowerCase() !== 'cliente eliminado') {
                 g.name = clientName;
             }
 
@@ -1056,7 +1074,7 @@ function syncCustomersFromOrders(callback) {
 
         db.serialize(() => {
             db.run("BEGIN TRANSACTION");
-            db.run("DELETE FROM customers WHERE phone IN ('3000000000', '573000000000', '0000000000')");
+            db.run("DELETE FROM customers WHERE phone IN ('3000000000', '573000000000', '0000000000', 'SUPRIMIDO')");
             if (list.length > 0) {
                 const stmt = db.prepare(upsertSql);
                 list.forEach(c => {
