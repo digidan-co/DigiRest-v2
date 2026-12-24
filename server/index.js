@@ -495,6 +495,23 @@ function getPublicBusinessInfo() {
     });
 }
 
+function getPublicAiStatus() {
+    return new Promise((resolve) => {
+        db.get(
+            "SELECT ai_enabled, connection_status, phone_number_id FROM crm_whatsapp_config WHERE id = 'default'",
+            [],
+            (err, row) => {
+                if (err || !row) return resolve({ aiEnabled: false, whatsappActive: false });
+                const aiEnabled = Number(row.ai_enabled || 0) === 1;
+                const whatsappActive =
+                    String(row.connection_status || '').toLowerCase() === 'connected'
+                    || Boolean(String(row.phone_number_id || '').trim());
+                resolve({ aiEnabled, whatsappActive });
+            }
+        );
+    });
+}
+
 function renderLegalHtml({ title, subtitle, businessName, bodyHtml }) {
     return `<!DOCTYPE html>
 <html lang="es">
@@ -521,7 +538,7 @@ function renderLegalHtml({ title, subtitle, businessName, bodyHtml }) {
     <p class="subtitle">${escapeHtmlServer(subtitle)}</p>
     ${bodyHtml}
     <div class="footer">
-      <p>Operado tecnológicamente con <strong>DigiRest</strong> (Digidan.co). &middot; <a href="/">Volver al inicio</a></p>
+      <p>Plataforma operada tecnológicamente por <strong>Digidan.co</strong> (Encargado del tratamiento). &middot; <a href="https://digidan.co/privacidad" target="_blank" rel="noopener noreferrer">Política del proveedor tecnológico</a> &middot; <a href="/">Volver al inicio</a></p>
     </div>
   </main>
 </body>
@@ -534,7 +551,7 @@ app.get('/api/public/business-info', async (req, res) => {
         res.setHeader('Access-Control-Allow-Origin', origin);
         res.setHeader('Vary', 'Origin');
     }
-    const info = await getPublicBusinessInfo();
+    const [info, aiStatus] = await Promise.all([getPublicBusinessInfo(), getPublicAiStatus()]);
     return res.json({
         success: true,
         data: {
@@ -543,67 +560,78 @@ app.get('/api/public/business-info', async (req, res) => {
             phone: String(info.phone || ''),
             email: String(info.email || ''),
             address: String(info.address || ''),
+            aiEnabled: aiStatus.aiEnabled,
+            whatsappActive: aiStatus.whatsappActive,
         },
     });
 });
 
 app.get(['/privacidad', '/privacy', '/privacy-policy'], async (_req, res) => {
-    const info = await getPublicBusinessInfo();
-    const name = info.name || 'Restaurante DigiRest';
-    const nit = info.nit || 'No registrado';
+    const [info, aiStatus] = await Promise.all([getPublicBusinessInfo(), getPublicAiStatus()]);
+    const name = info.name || 'Establecimiento Comercial';
+    const nit = info.nit || 'Registrado por el establecimiento';
     const phone = info.phone || 'Canal de atención en plataforma';
-    const email = info.email || 'soporte@digidan.co';
+    const email = info.email || 'Contacto directo del establecimiento';
     const address = info.address || 'Dirección comercial del establecimiento';
+    const hasMessagingAi = Boolean(aiStatus.aiEnabled || aiStatus.whatsappActive);
 
     const html = renderLegalHtml({
         title: 'Política de Privacidad y Tratamiento de Datos',
-        subtitle: `${name} · Última actualización: 2026`,
+        subtitle: `${name} · Última actualización: diciembre de 2026`,
         businessName: name,
         bodyHtml: `
             <div class="box">
               <strong>Responsable del tratamiento:</strong> ${escapeHtmlServer(name)}<br>
               <strong>NIT / Identificación:</strong> ${escapeHtmlServer(nit)}<br>
               <strong>Dirección:</strong> ${escapeHtmlServer(address)}<br>
-              <strong>Contacto:</strong> ${escapeHtmlServer(phone)} · ${escapeHtmlServer(email)}
+              <strong>Contacto del establecimiento:</strong> ${escapeHtmlServer(phone)} · ${escapeHtmlServer(email)}<br>
+              <strong>Encargado tecnológico (software e infraestructura):</strong> Digidan.co (<a href="https://digidan.co/privacidad" target="_blank" rel="noopener noreferrer">digidan.co/privacidad</a>)
             </div>
             <h2>1. Datos personales que recopilamos</h2>
-            <p>Cuando utilizas nuestra carta digital o canales oficiales de mensajería (incluida la API oficial de WhatsApp Cloud de Meta), podemos recopilar únicamente los datos necesarios para prestarte el servicio: nombre, número de teléfono, dirección de entrega, detalle de pedidos o reservas y comprobantes de pago enviados voluntariamente.</p>
+            <p>Cuando realizas un pedido, reserva o interacción a través de la carta digital de <strong>${escapeHtmlServer(name)}</strong>${hasMessagingAi ? ' o sus canales oficiales de mensajería' : ''}, recopilamos únicamente los datos necesarios para prestarte el servicio: nombre, número de teléfono, dirección de entrega, detalle de pedidos o reservas, reseñas y comprobantes de pago enviados voluntariamente${hasMessagingAi ? ', así como los mensajes o notas de voz que envíes voluntariamente para gestionar tu solicitud' : ''}.</p>
             <h2>2. Finalidad del tratamiento</h2>
             <ul>
               <li>Gestionar, preparar, facturar y entregar pedidos y reservas solicitadas por el cliente.</li>
-              <li>Enviar notificaciones transaccionales y actualizaciones sobre el estado de tu pedido.</li>
-              <li>Brindar atención al cliente mediante asesores humanos o asistentes automatizados.</li>
+              <li>Enviar confirmaciones y actualizaciones sobre el estado de tu pedido o reserva.</li>
+              <li>Brindar atención al cliente mediante el equipo del establecimiento${hasMessagingAi ? ' y su asistente virtual autorizado' : ''}.</li>
               <li>Cumplir obligaciones legales, fiscales y contables vigentes.</li>
             </ul>
-            <h2>3. Protección, subencargados y uso de API oficial</h2>
-            <p>No vendemos ni cedemos tus datos personales a terceros con fines publicitarios ajenos a la operación del establecimiento. Los tokens e integraciones utilizan canales oficiales cifrados.</p>
-            <p>Para operar la mensajería oficial y el asistente virtual (según el plan contratado por el establecimiento), se pueden utilizar los siguientes proveedores tecnológicos: <strong>Meta Platforms, Inc.</strong> (WhatsApp Cloud API), <strong>Hostinger International Ltd.</strong> (infraestructura VPS), <strong>Google LLC (Gemini API)</strong> para texto y notas de voz opcionales, y <strong>Hangzhou DeepSeek Artificial Intelligence Co., Ltd. (DeepSeek API)</strong> exclusivamente para mensajes de texto en instancias configuradas con dicho proveedor (con procesamiento internacional sujeto a sus términos vigentes). Consulta el detalle completo en <a href="https://digidan.co/privacidad" target="_blank" rel="noopener noreferrer">digidan.co/privacidad</a>.</p>
-            <h2>4. Derechos del titular y baja voluntaria (Opt-Out)</h2>
-            <p>De conformidad con la normativa de protección de datos (Ley 1581 de 2012 y estándares aplicables), puedes conocer, actualizar, rectificar o solicitar la supresión de tus datos en cualquier momento. En WhatsApp puedes detener los mensajes automatizados enviando las palabras <strong>STOP</strong> o <strong>BAJA</strong>. Para eliminación completa de datos visita <a href="/eliminacion-datos">/eliminacion-datos</a>.</p>
+            <h2>3. Roles, seguridad y proveedores tecnológicos</h2>
+            <p><strong>${escapeHtmlServer(name)}</strong> es el único <em>Responsable del Tratamiento</em> de tus datos personales y no los vende ni cede a terceros con fines publicitarios ajenos a su operación. La plataforma tecnológica es operada por <strong>Digidan.co</strong> en calidad de <em>Encargado del Tratamiento</em>, bajo conexiones cifradas y aislamiento por establecimiento.</p>
+            ${hasMessagingAi
+                ? `<p>Para operar la infraestructura, la mensajería oficial y la atención automatizada, el servicio se apoya en subencargados tecnológicos autorizados: <strong>Hostinger International Ltd.</strong> (alojamiento en la nube), <strong>Meta Platforms, Inc.</strong> (WhatsApp Cloud API) y proveedores de procesamiento de lenguaje natural —<strong>Google LLC</strong> (texto y notas de voz opcionales) y/o <strong>Hangzhou DeepSeek Artificial Intelligence Co., Ltd.</strong> (procesamiento de texto con transmisión internacional sujeta a sus términos vigentes)— exclusivamente para atender tus solicitudes con este establecimiento.</p>`
+                : `<p>Para alojar y operar esta carta digital de forma segura, la plataforma utiliza infraestructura en la nube administrada por <strong>Digidan.co</strong> a través de <strong>Hostinger International Ltd.</strong></p>`
+            }
+            <h2>4. Derechos del titular y eliminación de datos</h2>
+            <p>De conformidad con la normativa vigente de protección de datos personales (Ley 1581 de 2012 y disposiciones aplicables), puedes conocer, actualizar, rectificar o solicitar la supresión de tus datos en cualquier momento directamente ante <strong>${escapeHtmlServer(name)}</strong>.${hasMessagingAi ? ' En WhatsApp puedes detener las respuestas y avisos automatizados enviando las palabras <strong>STOP</strong> o <strong>BAJA</strong>.' : ''} Para consultar el procedimiento de eliminación visita <a href="/eliminacion-datos">/eliminacion-datos</a>.</p>
         `
     });
     res.status(200).type('html').send(html);
 });
 
 app.get(['/eliminacion-datos', '/data-deletion'], async (_req, res) => {
-    const info = await getPublicBusinessInfo();
-    const name = info.name || 'Restaurante DigiRest';
+    const [info, aiStatus] = await Promise.all([getPublicBusinessInfo(), getPublicAiStatus()]);
+    const name = info.name || 'Establecimiento Comercial';
     const phone = info.phone || 'Canal de atención en plataforma';
-    const email = info.email || 'soporte@digidan.co';
+    const email = info.email || 'Contacto directo del establecimiento';
+    const hasMessagingAi = Boolean(aiStatus.aiEnabled || aiStatus.whatsappActive);
 
     const html = renderLegalHtml({
         title: 'Solicitud de Eliminación de Datos de Usuario',
         subtitle: `${name} · Instrucciones de baja y supresión`,
         businessName: name,
         bodyHtml: `
-            <p>En <strong>${escapeHtmlServer(name)}</strong> respetamos tu privacidad. Si deseas dejar de recibir mensajes o eliminar tus datos personales y registros de conversación asociados a tu número de WhatsApp:</p>
+            <p>En <strong>${escapeHtmlServer(name)}</strong> respetamos tu privacidad. Si deseas ${hasMessagingAi ? 'dejar de recibir mensajes o ' : ''}eliminar tus datos personales registrados con nosotros:</p>
+            ${hasMessagingAi ? `
             <h2>Opción 1: Baja inmediata en WhatsApp</h2>
             <p>Responde en el chat de WhatsApp con la palabra <strong>STOP</strong> o <strong>BAJA</strong>. El sistema desactivará automáticamente las respuestas y notificaciones automatizadas para tu número.</p>
-            <h2>Opción 2: Solicitud de supresión total de registros</h2>
+            <h2>Opción 2: Solicitud de supresión total de registros</h2>` : `
+            <h2>Solicitud de supresión de registros</h2>`}
             <p>Envía una solicitud indicando tu nombre completo y número de teléfono registrado a:</p>
             <div class="box">
+              <strong>Responsable:</strong> ${escapeHtmlServer(name)}<br>
               <strong>Correo electrónico:</strong> ${escapeHtmlServer(email)}<br>
-              <strong>Teléfono / WhatsApp de soporte:</strong> ${escapeHtmlServer(phone)}
+              <strong>Teléfono / WhatsApp de atención:</strong> ${escapeHtmlServer(phone)}
             </div>
             <p>Atenderemos la eliminación o anonimización de los datos que no estén sujetos a retención legal obligatoria dentro de los plazos establecidos por la ley aplicable.</p>
         `

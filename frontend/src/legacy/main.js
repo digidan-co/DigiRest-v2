@@ -1492,14 +1492,8 @@ function applyConfig() {
     applyClientDeliveryModelUI();
 
     const privacyLinkEl = $('checkout-privacy-link');
-    if (privacyLinkEl && typeof window !== 'undefined') {
-        const host = String(window.location.hostname || '').toLowerCase();
-        if (host.endsWith('.digidan.co') && host !== 'www.digidan.co') {
-            const sub = host.replace(/\.digidan\.co$/, '').trim();
-            privacyLinkEl.href = sub ? `https://digidan.co/privacidad?cliente=${encodeURIComponent(sub)}` : 'https://digidan.co/privacidad';
-        } else {
-            privacyLinkEl.href = 'https://digidan.co/privacidad';
-        }
+    if (privacyLinkEl) {
+        privacyLinkEl.href = '/privacidad';
     }
 
     if (typeof window !== 'undefined') {
@@ -1642,14 +1636,8 @@ window.switchView = (viewName) => {
     applyClientDeliveryModelUI();
 
     const privacyLinkEl = $('checkout-privacy-link');
-    if (privacyLinkEl && typeof window !== 'undefined') {
-        const host = String(window.location.hostname || '').toLowerCase();
-        if (host.endsWith('.digidan.co') && host !== 'www.digidan.co') {
-            const sub = host.replace(/\.digidan\.co$/, '').trim();
-            privacyLinkEl.href = sub ? `https://digidan.co/privacidad?cliente=${encodeURIComponent(sub)}` : 'https://digidan.co/privacidad';
-        } else {
-            privacyLinkEl.href = 'https://digidan.co/privacidad';
-        }
+    if (privacyLinkEl) {
+        privacyLinkEl.href = '/privacidad';
     }
 
     if (typeof window !== 'undefined') {
