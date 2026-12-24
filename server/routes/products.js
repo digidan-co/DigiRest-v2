@@ -238,10 +238,14 @@ module.exports = (io) => {
         return raw;
     }
 
+    function normalizeImportText(val) {
+        return String(val || '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+    }
+
     async function materializeImportedImage(rawImg) {
-        if (!rawImg) return '/img/noimage.png';
+        if (!rawImg) return { img: '/img/noimage.png', missing: false };
         const raw = String(rawImg).trim();
-        if (!raw || raw === '/img/noimage.png' || raw.includes('noimage.png')) return '/img/noimage.png';
+        if (!raw || raw === '/img/noimage.png' || raw.includes('noimage.png')) return { img: '/img/noimage.png', missing: false };
 
         const uploadsDir = path.join(__dirname, '../uploads');
         if (!fs.existsSync(uploadsDir)) {
@@ -258,7 +262,7 @@ module.exports = (io) => {
                     const outName = `${uuidv4()}_opt.webp`;
                     fs.writeFileSync(path.join(uploadsDir, outName), buffer);
                     invalidateUploadsStorageCache();
-                    return `/server/uploads/${outName}`;
+                    return { img: `/server/uploads/${outName}`, missing: false };
                 }
 
                 const ext = mime.includes('png') ? '.png' : (mime.includes('gif') ? '.gif' : '.jpg');
@@ -266,12 +270,12 @@ module.exports = (io) => {
                 fs.writeFileSync(tempPath, buffer);
                 const optimizedPath = await processImage(tempPath);
                 invalidateUploadsStorageCache();
-                return `/server/uploads/${path.basename(optimizedPath)}`;
+                return { img: `/server/uploads/${path.basename(optimizedPath)}`, missing: false };
             }
         }
 
         if (/^https?:\/\//i.test(raw)) {
-            return raw;
+            return { img: raw, missing: false };
         }
 
         // Si el CSV trae una ruta local de uploads (ej. exportado previamente sin base64)
@@ -280,7 +284,7 @@ module.exports = (io) => {
             const filename = path.basename(cleanPath);
             const destPath = path.join(uploadsDir, filename);
             if (fs.existsSync(destPath)) {
-                return `/server/uploads/${filename}`;
+                return { img: `/server/uploads/${filename}`, missing: false };
             }
 
             // Fallback: intentar copiar desde DigiRest v1/server/uploads si existe en el mismo entorno
@@ -288,11 +292,13 @@ module.exports = (io) => {
             if (fs.existsSync(v1Candidate)) {
                 fs.copyFileSync(v1Candidate, destPath);
                 invalidateUploadsStorageCache();
-                return `/server/uploads/${filename}`;
+                return { img: `/server/uploads/${filename}`, missing: false };
             }
+
+            return { img: `/server/uploads/${filename}`, missing: true };
         }
 
-        return raw;
+        return { img: raw, missing: false };
     }
 
     // --- CSV PRODUCTS ---
@@ -339,8 +345,10 @@ module.exports = (io) => {
             .pipe(csv())
             .on('data', (data) => results.push(data))
             .on('end', () => {
-                let processed = 0;
+                let created = 0;
+                let updated = 0;
                 let errors = 0;
+                let missingImages = 0;
 
                 const dbRun = (sql, params) => {
                     return new Promise((resolve, reject) => {
@@ -352,6 +360,10 @@ module.exports = (io) => {
                 };
 
                 const processBatch = async () => {
+                    const allExistingProducts = await new Promise((resolve) => {
+                        db.all("SELECT id, name, desc, img FROM products", [], (err, rows) => resolve(err ? [] : (rows || [])));
+                    });
+
                     for (const row of results) {
                         try {
                             // Extract values supporting both English headers and Spanish aliases
@@ -369,7 +381,9 @@ module.exports = (io) => {
                             const available = (rawAvail === undefined || rawAvail === '' || rawAvail === '1' || rawAvail === 1 || rawAvail === 'true' || rawAvail === true || String(rawAvail).toLowerCase() === 'si' || String(rawAvail).toLowerCase() === 'sí') ? 1 : 0;
 
                             const rawImg = row.img || row.imagen || row.foto || '/img/noimage.png';
-                            const img = await materializeImportedImage(rawImg);
+                            const imgResult = await materializeImportedImage(rawImg);
+                            const img = imgResult.img;
+                            if (imgResult.missing) missingImages++;
 
                             // New v2 fields with safe defaults for older CSV exports
                             const rawHasTop = row.has_toppings !== undefined ? row.has_toppings : (row.tiene_toppings !== undefined ? row.tiene_toppings : 0);
@@ -400,17 +414,21 @@ module.exports = (io) => {
                                 }
                             }
 
-                            // Check if product exists by id or by case-insensitive name
+                            // Check if product exists by: 1) id, 2) normalized name + desc, 3) normalized name
+                            const normName = normalizeImportText(name);
+                            const normDesc = normalizeImportText(desc);
                             let existing = null;
                             if (row.id) {
-                                existing = await new Promise((resolve) => {
-                                    db.get("SELECT id FROM products WHERE id = ?", [row.id], (err, r) => resolve(r));
-                                });
+                                existing = allExistingProducts.find(p => String(p.id) === String(row.id)) || null;
                             }
                             if (!existing) {
-                                existing = await new Promise((resolve) => {
-                                    db.get("SELECT id FROM products WHERE LOWER(name) = LOWER(?)", [name], (err, r) => resolve(r));
-                                });
+                                existing = allExistingProducts.find(p =>
+                                    normalizeImportText(p.name) === normName &&
+                                    normalizeImportText(p.desc) === normDesc
+                                ) || null;
+                            }
+                            if (!existing) {
+                                existing = allExistingProducts.find(p => normalizeImportText(p.name) === normName) || null;
                             }
 
                             if (existing) {
@@ -421,6 +439,10 @@ module.exports = (io) => {
                                      WHERE id=?`,
                                     [name, desc, price, category, available, img, has_toppings, toppings_config, has_variants, variants_config, is_recommended, is_promo, promo_price, existing.id]
                                 );
+                                existing.name = name;
+                                existing.desc = desc;
+                                existing.img = img;
+                                updated++;
                             } else {
                                 const newId = row.id || uuidv4();
                                 await dbRun(
@@ -429,8 +451,9 @@ module.exports = (io) => {
                                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                                     [newId, name, desc, price, category, available, img, has_toppings, toppings_config, has_variants, variants_config, is_recommended, is_promo, promo_price]
                                 );
+                                allExistingProducts.push({ id: newId, name, desc, img });
+                                created++;
                             }
-                            processed++;
                         } catch (e) {
                             console.error("Import Error product row:", row, e);
                             errors++;
@@ -441,9 +464,20 @@ module.exports = (io) => {
                         if (err) console.error("Error deleting uploaded file:", err);
                     });
 
+                    const processed = created + updated;
                     io.emit('categories_updated');
                     io.emit('products_updated');
-                    res.json({ message: `Importación completada. Procesados: ${processed}, Errores: ${errors}` });
+                    const missingNote = missingImages > 0
+                        ? ` · Imágenes no encontradas en disco: ${missingImages} (copia los archivos a /app/server/uploads)`
+                        : '';
+                    res.json({
+                        message: `Importación completada. Creados: ${created}, Reemplazados: ${updated}, Errores: ${errors}${missingNote}`,
+                        created,
+                        updated,
+                        processed,
+                        errors,
+                        missingImages
+                    });
                 };
 
                 processBatch();
