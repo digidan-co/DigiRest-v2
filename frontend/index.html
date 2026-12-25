@@ -1495,8 +1495,9 @@
                                     </div>
                                 </div>
 
-                                <!-- Columna Derecha: Horario de Atención Semanal -->
-                                <div class="lg:col-span-7 bg-gray-50/70 p-5 rounded-2xl border border-gray-200/70 shadow-2xs space-y-3.5">
+                                <!-- Columna Derecha: Horario de Atención Semanal + Toggle Automático -->
+                                <div class="lg:col-span-7 space-y-4">
+                                <div class="bg-gray-50/70 p-5 rounded-2xl border border-gray-200/70 shadow-2xs space-y-3.5">
                                     <div class="flex items-center justify-between pb-2.5 border-b border-gray-200/70">
                                         <div class="flex items-center gap-2">
                                             <span class="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
@@ -1615,6 +1616,27 @@
                                             </div>
                                         </div>
                                     </div>
+                                </div>
+
+                                <!-- Toggle: Cambio automático de estado según horario semanal -->
+                                <div class="bg-gray-50/70 p-4 rounded-2xl border border-gray-200/70 shadow-2xs flex items-center justify-between gap-4">
+                                    <div class="flex items-start gap-3 min-w-0">
+                                        <span class="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0 mt-0.5">
+                                            <i class="fas fa-calendar-check text-xs"></i>
+                                        </span>
+                                        <div class="min-w-0">
+                                            <div class="flex items-center flex-wrap gap-2">
+                                                <h4 class="font-bold text-gray-800 text-sm leading-tight">Apertura y cierre automático según horario</h4>
+                                                <span id="conf-auto-schedule-badge" class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-gray-200 text-gray-600">Manual</span>
+                                            </div>
+                                            <p class="text-[11px] text-gray-500 mt-0.5 leading-snug">Cambia automáticamente el estado del restaurante (Abierto/Cerrado) conforme al horario semanal configurado (hora Colombia). Al cambiar el estado manualmente se desactiva.</p>
+                                        </div>
+                                    </div>
+                                    <label class="relative inline-flex items-center cursor-pointer shrink-0">
+                                        <input type="checkbox" id="conf-auto-schedule" class="sr-only peer">
+                                        <div class="relative w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all"></div>
+                                    </label>
+                                </div>
                                 </div>
                             </div>
 

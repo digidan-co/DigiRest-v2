@@ -899,6 +899,10 @@ startPostOrderReviewScheduler(io);
 const { startDigiRestBotScheduler } = require('./services/digirestBotService');
 startDigiRestBotScheduler(io);
 
+// Start automatic open/close scheduler based on weekly business hours
+const { startBusinessHoursScheduler } = require('./services/businessHoursService');
+startBusinessHoursScheduler(io);
+
 // 404 handler (must be after all routes)
 app.use(notFoundHandler);
 

@@ -730,6 +730,13 @@ function loadAdminConfig() {
         switchEl.checked = state.config.isOpen !== false;
     }
 
+    // Sync Auto-Schedule Switch (default false)
+    const autoScheduleEl = $('conf-auto-schedule');
+    if (autoScheduleEl) {
+        autoScheduleEl.checked = state.restaurantData.autoScheduleStatus === true;
+        updateAutoScheduleBadge();
+    }
+
     // Sync Cajero Permissions Switches (Default to true if undefined)
     const canCancelEl = $('conf-cajero-can-cancel');
     if (canCancelEl) {
@@ -1248,6 +1255,12 @@ async function init() {
                 state.config.nombreRestaurante = data.value.name;
                 state.config.sloganRestaurante = data.value.slogan;
                 state.config.isOpen = data.value.isOpen;
+
+                if ($('conf-is-open')) $('conf-is-open').checked = data.value.isOpen !== false;
+                if ($('conf-auto-schedule')) {
+                    $('conf-auto-schedule').checked = data.value.autoScheduleStatus === true;
+                    updateAutoScheduleBadge();
+                }
 
                 applyConfig(); // Updates Navbar title/logo
                 // Vue ClientView renders the restaurant status badge reactively (no legacy call).
@@ -2638,19 +2651,27 @@ $('conf-is-open')?.addEventListener('click', (e) => {
     e.preventDefault(); // Prevent immediate toggle
     const newState = e.target.checked;
 
+    const isAutoOn = state.restaurantData.autoScheduleStatus === true;
+    const isAdmin = state.user?.role !== 'cajero';
+    const autoNote = (isAutoOn && isAdmin)
+        ? "\n\nEl cambio automático según horario está activado; al cambiar manualmente el estado se desactivará el modo automático."
+        : "";
+
     showConfirmModal(
         newState ? "Abrir Restaurante" : "Cerrar Restaurante",
-        newState
+        (newState
             ? "¿Estás seguro de que deseas ABRIR el restaurante? Se habilitará la recepción de pedidos."
-            : "¿Estás seguro de que deseas CERRAR el restaurante? Se bloqueará la recepción de nuevos pedidos.",
+            : "¿Estás seguro de que deseas CERRAR el restaurante? Se bloqueará la recepción de nuevos pedidos.") + autoNote,
         async () => {
-            // On Confirm
             // On Confirm
             try {
                 // Update via API
                 // We need to send the FULL object because our simple SQL upsert replaces the JSON value.
-                // Ideally, backend should support PATCH, but for safety in this simple system, we assume we update 'dataRestaurant'.
-                const newData = { ...state.restaurantData, isOpen: newState };
+                const newData = {
+                    ...state.restaurantData,
+                    isOpen: newState,
+                    ...(isAutoOn && isAdmin ? { autoScheduleStatus: false } : {})
+                };
 
                 await ApiClient.post('/config', {
                     key: 'dataRestaurant',
@@ -2660,6 +2681,11 @@ $('conf-is-open')?.addEventListener('click', (e) => {
                 // Update Local State
                 state.restaurantData.isOpen = newState;
                 state.config.isOpen = newState;
+                if (isAutoOn && isAdmin) {
+                    state.restaurantData.autoScheduleStatus = false;
+                    if ($('conf-auto-schedule')) $('conf-auto-schedule').checked = false;
+                    updateAutoScheduleBadge();
+                }
                 e.target.checked = newState; // Manually toggle visual state
                 toast(newState ? "Restaurante Abierto" : "Restaurante Cerrado", "success");
             } catch (err) {
@@ -2673,6 +2699,86 @@ $('conf-is-open')?.addEventListener('click', (e) => {
         },
         "Aceptar"
     );
+});
+
+function evaluateSchedulePreview(hoursMap) {
+    if (!hoursMap || typeof hoursMap !== 'object') return null;
+    const dayKeys = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+    const shortMap = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+    const parse = (str) => {
+        const m = /^(\d{1,2}):(\d{2})$/.exec(String(str || '').trim());
+        return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+    };
+    const fmt = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Bogota',
+        weekday: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+    });
+    const parts = Object.fromEntries(fmt.formatToParts(new Date()).map((p) => [p.type, p.value]));
+    const idx = shortMap[String(parts.weekday || '').toLowerCase().slice(0, 3)] ?? 1;
+    const prevIdx = (idx + 6) % 7;
+    const h = Number(parts.hour === '24' ? 0 : parts.hour);
+    const min = Number(parts.minute || 0);
+    const nowMin = h * 60 + min;
+
+    const y = hoursMap[dayKeys[prevIdx]];
+    if (y && y.active !== false) {
+        const yo = parse(y.open), yc = parse(y.close);
+        if (yo !== null && yc !== null && yc < yo && nowMin < yc) return true;
+    }
+    const t = hoursMap[dayKeys[idx]];
+    if (!t || t.active === false) return false;
+    const o = parse(t.open), c = parse(t.close);
+    if (o === null || c === null) return false;
+    if (o === c) return true;
+    return c > o ? (nowMin >= o && nowMin < c) : (nowMin >= o);
+}
+
+function readHoursFromDom() {
+    const hours = {};
+    ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].forEach(day => {
+        if ($(`conf-hours-${day}-active`)) {
+            hours[day] = {
+                active: $(`conf-hours-${day}-active`).checked,
+                open: $(`conf-hours-${day}-open`).value,
+                close: $(`conf-hours-${day}-close`).value
+            };
+        }
+    });
+    return hours;
+}
+
+function updateAutoScheduleBadge() {
+    const badge = $('conf-auto-schedule-badge');
+    const toggle = $('conf-auto-schedule');
+    if (!badge || !toggle) return;
+
+    if (!toggle.checked) {
+        badge.className = 'inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-gray-200 text-gray-600';
+        badge.textContent = 'Manual';
+        return;
+    }
+
+    const previewOpen = evaluateSchedulePreview(readHoursFromDom());
+    if (previewOpen === true) {
+        badge.className = 'inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700';
+        badge.textContent = 'Automático · Según horario: Abierto';
+    } else if (previewOpen === false) {
+        badge.className = 'inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700';
+        badge.textContent = 'Automático · Según horario: Cerrado';
+    } else {
+        badge.className = 'inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-700';
+        badge.textContent = 'Automático';
+    }
+}
+
+$('conf-auto-schedule')?.addEventListener('change', updateAutoScheduleBadge);
+['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].forEach(day => {
+    $(`conf-hours-${day}-active`)?.addEventListener('change', updateAutoScheduleBadge);
+    $(`conf-hours-${day}-open`)?.addEventListener('change', updateAutoScheduleBadge);
+    $(`conf-hours-${day}-close`)?.addEventListener('change', updateAutoScheduleBadge);
 });
 
 $('config-form').addEventListener('submit', async (e) => {
@@ -2716,6 +2822,7 @@ $('config-form').addEventListener('submit', async (e) => {
             email: $('conf-email') ? $('conf-email').value.trim() : (state.restaurantData.email || ''),
             welcome: $('conf-welcome') ? $('conf-welcome').value : (state.restaurantData.welcome || ''),
             isOpen: $('conf-is-open') ? $('conf-is-open').checked : (state.config.isOpen !== false),
+            autoScheduleStatus: $('conf-auto-schedule') ? $('conf-auto-schedule').checked : (state.restaurantData.autoScheduleStatus === true),
             cajeroCanCancel: $('conf-cajero-can-cancel') ? $('conf-cajero-can-cancel').checked : true,
             cajeroCanEdit: $('conf-cajero-can-edit') ? $('conf-cajero-can-edit').checked : true,
             manualWhatsappEnabled: $('conf-manual-wa-enabled') ? $('conf-manual-wa-enabled').checked : (state.restaurantData.manualWhatsappEnabled !== false),
@@ -2726,9 +2833,16 @@ $('config-form').addEventListener('submit', async (e) => {
 
         // Save Restaurant Data
         await ApiClient.post('/config', { key: 'dataRestaurant', value: data });
+        if (data.autoScheduleStatus === true) {
+            const previewOpen = evaluateSchedulePreview(hours);
+            if (previewOpen !== null) data.isOpen = previewOpen;
+        }
         state.restaurantData = data;
         state.config.nombreRestaurante = data.name;
         state.config.sloganRestaurante = data.slogan;
+        state.config.isOpen = data.isOpen;
+        if ($('conf-is-open')) $('conf-is-open').checked = data.isOpen !== false;
+        updateAutoScheduleBadge();
 
         // Save Bank Accounts
         syncBankAccountsFromDOM();

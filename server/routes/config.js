@@ -5,6 +5,7 @@ const bcrypt = require('bcrypt');
 const { verifyToken, requireRole } = require('./auth');
 const { validateConfig } = require('../middleware/validators');
 const { logAudit } = require('../utils/auditLogger');
+const { applyAutoScheduleToConfig } = require('../services/businessHoursService');
 
 const PUBLIC_CONFIG_KEYS = new Set([
     'dataRestaurant',
@@ -94,7 +95,11 @@ module.exports = (io) => {
             });
         }
 
-        saveValue(value);
+        const finalPayload = (key === 'dataRestaurant' && value && typeof value === 'object' && value.autoScheduleStatus === true)
+            ? applyAutoScheduleToConfig(value)
+            : value;
+
+        saveValue(finalPayload);
     });
 
     // Reset Order Counters (Admin only — requires password re-confirmation)
