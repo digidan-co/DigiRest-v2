@@ -1,5 +1,7 @@
 <script setup>
-import { computed, onMounted } from 'vue';
+import { computed, onMounted, watch } from 'vue';
+import { state } from '@/legacy/core/state.js';
+import { useUiStore } from '@/stores/ui.js';
 import { toast } from '@/legacy/components/ui.js';
 import { usePushBadge } from '@/composables/usePushBadge.js';
 
@@ -12,6 +14,7 @@ const props = defineProps({
 });
 
 const pushBadge = usePushBadge();
+const uiStore = useUiStore();
 
 const copy = computed(() => {
     if (props.mode === 'delivery') {
@@ -81,8 +84,15 @@ async function handleTestPush() {
 }
 
 onMounted(() => {
-    pushBadge.refreshStatus();
+    if (state.user) pushBadge.refreshStatus();
 });
+
+watch(
+    () => [state.user?.id, state.user?.role, uiStore.activeView],
+    () => {
+        if (state.user) pushBadge.refreshStatus();
+    }
+);
 </script>
 
 <template>
