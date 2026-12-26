@@ -32,6 +32,33 @@ function allAsync(sql, params = []) {
 let vapidConfigured = false;
 let cachedPublicKey = '';
 
+const MANAGEMENT_PUSH_ROLES = ['admin', 'supervisor', 'cajero'];
+const DELIVERY_PUSH_ROLES = ['delivery', 'repartidor'];
+
+function normalizePushRole(rawRole) {
+    const clean = String(rawRole || '').trim().toLowerCase();
+    if (clean === 'admin' || clean === 'supervisor' || clean === 'cajero') return clean;
+    if (clean === 'delivery' || clean === 'repartidor') return 'delivery';
+    return null;
+}
+
+function expandRoleList(roles) {
+    const set = new Set();
+    for (const r of Array.isArray(roles) ? roles : [roles]) {
+        const norm = normalizePushRole(r);
+        if (!norm) continue;
+        set.add(norm);
+        if (norm === 'delivery') set.add('repartidor');
+    }
+    return Array.from(set);
+}
+
+function formatCopSimple(value) {
+    const num = Math.round(Number(value) || 0);
+    if (num <= 0) return '';
+    return `$${num.toLocaleString('es-CO')}`;
+}
+
 async function ensureVapidConfig() {
     const envPub = String(process.env.VAPID_PUBLIC_KEY || '').trim();
     const envPriv = String(process.env.VAPID_PRIVATE_KEY || '').trim();
@@ -108,18 +135,21 @@ function isValidPushEndpoint(rawUrl) {
     return true;
 }
 
-async function upsertPushSubscription({ userId, endpoint, p256dh, auth, userAgent }) {
+async function upsertPushSubscription({ userId, userRole, endpoint, p256dh, auth, userAgent }) {
     const now = Date.now();
+    const role = normalizePushRole(userRole) || 'admin';
     await runAsync(
-        `INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent, pending_badge_count, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+        `INSERT INTO push_subscriptions (user_id, user_role, endpoint, p256dh, auth, user_agent, pending_badge_count, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
          ON CONFLICT(endpoint) DO UPDATE SET
            user_id = excluded.user_id,
+           user_role = excluded.user_role,
            p256dh = excluded.p256dh,
            auth = excluded.auth,
            user_agent = excluded.user_agent,
+           pending_badge_count = 0,
            updated_at = excluded.updated_at`,
-        [String(userId), endpoint, p256dh, auth, userAgent ? String(userAgent).slice(0, 300) : null, now, now]
+        [String(userId), role, endpoint, p256dh, auth, userAgent ? String(userAgent).slice(0, 300) : null, now, now]
     );
 }
 
@@ -142,16 +172,23 @@ async function clearPendingBadge({ userId, endpoint }) {
     );
 }
 
-async function getUserPushStatus(userId, endpoint) {
+async function getUserPushStatus(userId, userRole, endpoint) {
+    const roleList = expandRoleList(userRole);
+    if (!roleList.length) {
+        return { subscribedCount: 0, hasEndpoint: false };
+    }
+    const placeholders = roleList.map(() => '?').join(', ');
     const row = await getAsync(
-        'SELECT COUNT(*) AS cnt FROM push_subscriptions WHERE user_id = ?',
-        [String(userId)]
+        `SELECT COUNT(*) AS cnt FROM push_subscriptions
+         WHERE user_id = ? AND LOWER(COALESCE(user_role, 'admin')) IN (${placeholders})`,
+        [String(userId), ...roleList]
     );
     let hasEndpoint = false;
     if (endpoint) {
         const found = await getAsync(
-            'SELECT id FROM push_subscriptions WHERE user_id = ? AND endpoint = ?',
-            [String(userId), endpoint]
+            `SELECT id FROM push_subscriptions
+             WHERE user_id = ? AND endpoint = ? AND LOWER(COALESCE(user_role, 'admin')) IN (${placeholders})`,
+            [String(userId), endpoint, ...roleList]
         );
         hasEndpoint = Boolean(found);
     }
@@ -192,19 +229,30 @@ async function deliverToSubscriptions(subs, payloadBuilder) {
     return { sent, failed, removed };
 }
 
-async function sendPushToAllSubscribers({ title, body, url = '/', tag = 'digirest-wa-msg', urgent = false }) {
-    const existing = await allAsync('SELECT * FROM push_subscriptions');
+async function sendPushToRoles({ roles, title, body, url = '/', tag = 'digirest-alert', urgent = false }) {
+    const roleList = expandRoleList(roles);
+    if (!roleList.length) return { sent: 0, failed: 0, removed: 0 };
+
+    const placeholders = roleList.map(() => '?').join(', ');
+    const existing = await allAsync(
+        `SELECT id FROM push_subscriptions WHERE LOWER(COALESCE(user_role, 'admin')) IN (${placeholders})`,
+        roleList
+    );
     if (!existing.length) return { sent: 0, failed: 0, removed: 0 };
 
     await runAsync(
-        'UPDATE push_subscriptions SET pending_badge_count = pending_badge_count + 1, updated_at = ?',
-        [Date.now()]
+        `UPDATE push_subscriptions SET pending_badge_count = pending_badge_count + 1, updated_at = ?
+         WHERE LOWER(COALESCE(user_role, 'admin')) IN (${placeholders})`,
+        [Date.now(), ...roleList]
     );
-    const updated = await allAsync('SELECT * FROM push_subscriptions');
+    const updated = await allAsync(
+        `SELECT * FROM push_subscriptions WHERE LOWER(COALESCE(user_role, 'admin')) IN (${placeholders})`,
+        roleList
+    );
 
     return deliverToSubscriptions(updated, (sub) => ({
         title: String(title || 'DigiRest').slice(0, 80),
-        body: String(body || 'Tienes un nuevo mensaje en WhatsApp.').slice(0, 180),
+        body: String(body || 'Tienes una nueva notificación.').slice(0, 180),
         url,
         tag,
         badgeCount: Math.max(1, Number(sub.pending_badge_count || 1)),
@@ -212,13 +260,82 @@ async function sendPushToAllSubscribers({ title, body, url = '/', tag = 'digires
     }));
 }
 
-async function sendTestPushToUser(userId) {
-    const subs = await allAsync('SELECT * FROM push_subscriptions WHERE user_id = ?', [String(userId)]);
+async function sendPushToAllSubscribers({ title, body, url = '/', tag = 'digirest-wa-msg', urgent = false }) {
+    return sendPushToRoles({
+        roles: MANAGEMENT_PUSH_ROLES,
+        title,
+        body: body || 'Tienes un nuevo mensaje en WhatsApp.',
+        url,
+        tag,
+        urgent,
+    });
+}
+
+async function notifyIncomingOrderPush(order) {
+    if (!order || !order.id) return { sent: 0, failed: 0, removed: 0 };
+    const typeLabel = String(order.type || 'General').trim();
+    const isLocal = typeLabel.toLowerCase() === 'local';
+    const rawTable = order.table ?? order.tableNum;
+    const tableLabel = rawTable ? ` · Mesa ${rawTable}` : '';
+    const title = isLocal
+        ? `Pedido Local #${order.id}${tableLabel}`
+        : `Pedido ${typeLabel || 'General'} #${order.id}`;
+
+    const client = String(order.client || 'Cliente').trim();
+    const zone = order.delivery_zone ? ` · ${String(order.delivery_zone).trim()}` : '';
+    const totalStr = formatCopSimple(order.total);
+    const totalPart = totalStr ? ` · ${totalStr}` : '';
+    const body = `${client}${zone}${totalPart}`;
+
+    return sendPushToRoles({
+        roles: MANAGEMENT_PUSH_ROLES,
+        title,
+        body,
+        url: '/',
+        tag: `digirest-order-${order.id}`,
+        urgent: true,
+    });
+}
+
+async function notifyDeliveryOrderReadyPush(order) {
+    if (!order || !order.id) return { sent: 0, failed: 0, removed: 0 };
+    if (String(order.type || '').trim().toLowerCase() !== 'domicilio') {
+        return { sent: 0, failed: 0, removed: 0 };
+    }
+
+    const title = `Domicilio listo #${order.id}`;
+    const client = String(order.client || 'Cliente').trim();
+    const zone = order.delivery_zone ? ` · ${String(order.delivery_zone).trim()}` : '';
+    const address = order.address && order.address !== 'N/A' ? ` — ${String(order.address).trim()}` : '';
+    const body = `${client}${zone}${address}`;
+
+    return sendPushToRoles({
+        roles: DELIVERY_PUSH_ROLES,
+        title,
+        body,
+        url: '/',
+        tag: `digirest-delivery-ready-${order.id}`,
+        urgent: true,
+    });
+}
+
+async function sendTestPushToUser(userId, userRole) {
+    const roleList = expandRoleList(userRole);
+    if (!roleList.length) return { sent: 0, failed: 0, removed: 0 };
+    const placeholders = roleList.map(() => '?').join(', ');
+    const subs = await allAsync(
+        `SELECT * FROM push_subscriptions
+         WHERE user_id = ? AND LOWER(COALESCE(user_role, 'admin')) IN (${placeholders})`,
+        [String(userId), ...roleList]
+    );
     if (!subs.length) return { sent: 0, failed: 0, removed: 0 };
 
+    const isDelivery = normalizePushRole(userRole) === 'delivery';
     return deliverToSubscriptions(subs, (sub) => ({
-        title: 'DigiRest · Prueba de alertas',
-        body: 'Las notificaciones y el badge en el ícono de inicio están activos.',
+        title: isDelivery ? 'DigiRest · Alertas de Domicilios' : 'DigiRest · Alertas de Pedidos',
+        body: isDelivery
+            ? 'Te avisaremos cuando un pedido a domicilio pase a estado Terminado.'
+            : 'Las notificaciones de pedidos entrantes y el badge en el ícono están activos.',
         url: '/',
         tag: 'digirest-push-test',
         badgeCount: Math.max(1, Number(sub.pending_badge_count || 0) + 1),
@@ -227,6 +344,9 @@ async function sendTestPushToUser(userId) {
 }
 
 module.exports = {
+    MANAGEMENT_PUSH_ROLES,
+    DELIVERY_PUSH_ROLES,
+    normalizePushRole,
     ensureVapidConfig,
     getVapidPublicKey,
     isValidPushEndpoint,
@@ -234,6 +354,9 @@ module.exports = {
     removePushSubscription,
     clearPendingBadge,
     getUserPushStatus,
+    sendPushToRoles,
     sendPushToAllSubscribers,
+    notifyIncomingOrderPush,
+    notifyDeliveryOrderReadyPush,
     sendTestPushToUser,
 };

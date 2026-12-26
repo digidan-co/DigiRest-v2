@@ -605,6 +605,7 @@ function initSchema() {
     CREATE TABLE IF NOT EXISTS push_subscriptions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id TEXT NOT NULL,
+        user_role TEXT NOT NULL DEFAULT 'admin',
         endpoint TEXT NOT NULL UNIQUE,
         p256dh TEXT NOT NULL,
         auth TEXT NOT NULL,
@@ -688,6 +689,9 @@ function initSchema() {
             db.run("ALTER TABLE users ADD COLUMN username TEXT", (err) => {
                 db.run("UPDATE users SET username = name WHERE username IS NULL OR username = ''", () => { });
             });
+
+            // Migration: Add user_role column to push_subscriptions for role-segmented push alerts
+            db.run("ALTER TABLE push_subscriptions ADD COLUMN user_role TEXT NOT NULL DEFAULT 'admin'", () => {});
 
             // Migration: Add work_schedule column to users for schedule enforcement
             db.run("ALTER TABLE users ADD COLUMN work_schedule TEXT", (err) => { });

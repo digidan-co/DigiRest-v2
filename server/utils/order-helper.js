@@ -1,6 +1,7 @@
 const db = require('../db');
 const { calculateOrderCombos } = require('./combo-calculator');
 const { filterActiveCampaigns, calculateOrderCampaignDiscount } = require('./campaign-calculator');
+const { notifyIncomingOrderPush } = require('../services/pushService');
 
 const STAFF_ORDER_ROOMS = ['admin', 'cajero', 'supervisor', 'chef', 'cocinero', 'mesero', 'waiter'];
 const ALLOWED_DELIVERY_MODELS = new Set(['driver', 'restaurant', 'included', 'disabled']);
@@ -546,6 +547,8 @@ async function createOrderFromCrm({
         io.to(targetRooms).emit('new_order', newOrder);
         io.to('tracker').emit('new_order', sanitizeOrderForPublicTracker(newOrder));
     }
+
+    notifyIncomingOrderPush(newOrder).catch(() => {});
 
     return {
         orderId: newId,

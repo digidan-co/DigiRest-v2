@@ -5,6 +5,10 @@ import { listenToOrders, updateOrder } from '@/legacy/services/order-service.js'
 import { ApiClient } from '@/legacy/services/api-client.js';
 import { initSlideButtons, formatMoney, isSameDayOrder } from '@/legacy/utils/helpers.js';
 import { toast, showConfirmModal } from '@/legacy/components/ui.js';
+import { usePushBadge } from '@/composables/usePushBadge.js';
+import PushAlertsBar from '@/components/PushAlertsBar.vue';
+
+const { clearAppBadgeAndNotifications } = usePushBadge();
 
 const orders = ref([]);
 const userName = computed(() => state.user?.name || 'Delivery');
@@ -52,10 +56,20 @@ async function unlockOrder(o) {
 }
 
 let unsub = null;
+function onDeliveryVisibilityChange() {
+    if (!document.hidden) {
+        clearAppBadgeAndNotifications();
+    }
+}
 onMounted(() => {
     unsub = listenToOrders('delivery', (list) => { orders.value = list; });
+    clearAppBadgeAndNotifications();
+    document.addEventListener('visibilitychange', onDeliveryVisibilityChange);
 });
-onUnmounted(() => { if (unsub) unsub(); });
+onUnmounted(() => {
+    if (unsub) unsub();
+    document.removeEventListener('visibilitychange', onDeliveryVisibilityChange);
+});
 
 // Re-init the drag-to-act sliders after each render of the grid.
 watch(orders, async () => {
@@ -78,6 +92,8 @@ watch(orders, async () => {
             </button>
         </div>
     </div>
+
+    <PushAlertsBar mode="delivery" class="mb-4" />
 
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pb-10">
         <div v-for="o in visibleOrders" :key="o.id"

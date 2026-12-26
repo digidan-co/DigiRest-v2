@@ -11,6 +11,7 @@ const { logAudit } = require('../utils/auditLogger');
 const { isSameDayOrder } = require('../utils/date-helper');
 const { verifyAdminCode, consumeAdminVerification } = require('../utils/admin-verifier');
 const { notifyOrderStatusViaWhatsApp } = require('../services/aiCrmService');
+const { notifyDeliveryOrderReadyPush } = require('../services/pushService');
 const { getRestaurantDeliveryModel } = require('../utils/order-helper');
 
 const STAFF_ORDER_ROOMS = ['admin', 'cajero', 'supervisor', 'chef', 'cocinero', 'mesero', 'waiter'];
@@ -199,6 +200,21 @@ module.exports = (io) => {
                             console.warn('⚠️ [AI-CRM Status Notify]:', nErr.message);
                         });
                     });
+                    if (
+                        status === 'Terminado' &&
+                        currentOrder.status !== 'En Reparto' &&
+                        currentOrder.status !== 'En ruta' &&
+                        String(type || currentOrder.type || '').trim().toLowerCase() === 'domicilio'
+                    ) {
+                        notifyDeliveryOrderReadyPush({
+                            id,
+                            client,
+                            address,
+                            delivery_zone,
+                            type: type || currentOrder.type,
+                            total
+                        }).catch(() => {});
+                    }
                 }
 
                 // Log audit for order edit

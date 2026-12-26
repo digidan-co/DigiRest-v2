@@ -20,6 +20,7 @@ const saasService = require('../saasService');
 
 const { logAudit } = require('../utils/auditLogger');
 const { notifyOrderStatusViaWhatsApp } = require('../services/aiCrmService');
+const { notifyIncomingOrderPush, notifyDeliveryOrderReadyPush } = require('../services/pushService');
 
 const {
     STAFF_ORDER_ROOMS,
@@ -303,6 +304,14 @@ module.exports = (io) => {
 
                 // Al turnero público ('tracker') solo se emite ID y estado sin PII ni comprobantes
                 io.to('tracker').emit('new_order', sanitizeOrderForPublicTracker(newOrder));
+
+                // Push nativo a Admin / Supervisor / Cajero para pedidos entrantes (Local y General)
+                if (finalStatus !== 'Anulado' && finalStatus !== 'Cancelado' && finalStatus !== 'Cobrado') {
+                    notifyIncomingOrderPush(newOrder).catch(() => {});
+                }
+                if (finalStatus === 'Terminado' && String(type || '').trim().toLowerCase() === 'domicilio') {
+                    notifyDeliveryOrderReadyPush(newOrder).catch(() => {});
+                }
 
                 // Incrementar contador de uso de cupón si aplica
                 if (appliedCouponId) {
@@ -710,8 +719,12 @@ module.exports = (io) => {
 
             const sql = `UPDATE orders SET ${updates.join(', ')} WHERE id = ?`;
 
-            db.run(sql, values, function (err) {
-                if (err) return res.status(500).json({ error: err.message });
+            db.get('SELECT status, type FROM orders WHERE id = ?', [id], (prevErr, prevRow) => {
+                const prevStatus = !prevErr && prevRow ? prevRow.status : null;
+                const prevType = !prevErr && prevRow ? prevRow.type : null;
+
+                db.run(sql, values, function (err) {
+                    if (err) return res.status(500).json({ error: err.message });
 
                 const updateData = {
                     id,
@@ -789,6 +802,18 @@ module.exports = (io) => {
                         });
                     }
 
+                    // Push nativo al domiciliario cuando un pedido a Domicilio entra a estado Terminado
+                    const resolvedType = String(payload?.type || prevType || '').trim().toLowerCase();
+                    if (
+                        status === 'Terminado' &&
+                        prevStatus !== 'Terminado' &&
+                        prevStatus !== 'En Reparto' &&
+                        prevStatus !== 'En ruta' &&
+                        resolvedType === 'domicilio'
+                    ) {
+                        notifyDeliveryOrderReadyPush(payload && payload.id ? payload : { id, type: 'Domicilio' }).catch(() => {});
+                    }
+
                     res.json(payload);
                 });
 
@@ -816,6 +841,7 @@ module.exports = (io) => {
                         });
                     });
                 }
+                });
             });
         }
     });
