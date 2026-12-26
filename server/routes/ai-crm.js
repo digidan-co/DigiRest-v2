@@ -1101,9 +1101,10 @@ module.exports = function (io) {
             }
 
             const simulated = await isSimulatedConversation(conv);
-            if (!isLoadingOlder && conv.unread_count > 0) {
-                await runAsync('UPDATE crm_conversations SET unread_count = 0 WHERE id = ?', [id]);
+            if (!isLoadingOlder && (conv.unread_count > 0 || conv.human_requested_at)) {
+                await runAsync('UPDATE crm_conversations SET unread_count = 0, human_requested_at = NULL WHERE id = ?', [id]);
                 conv.unread_count = 0;
+                conv.human_requested_at = null;
                 if (io) {
                     io.to(CRM_INBOX_ROOMS).emit('crm_conversation_updated', {
                         ...conv,
@@ -1111,7 +1112,7 @@ module.exports = function (io) {
                         aiMuted: Boolean(conv.ai_muted),
                         isSimulated: simulated,
                         within24h: isWithin24Hours(conv.last_customer_msg_at),
-                        humanRequested: Boolean(conv.human_requested_at),
+                        humanRequested: false,
                     });
                 }
             }

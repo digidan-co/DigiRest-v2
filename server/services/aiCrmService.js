@@ -11,6 +11,7 @@ const { createOrderFromCrm, normalizeDeliveryModel } = require('../utils/order-h
 const { getFeatures } = require('../config/features');
 const { getColombiaDayRangeUTC, getColombiaDateString } = require('../utils/date-helper');
 const saasService = require('../saasService');
+const { sendPushToAllSubscribers } = require('./pushService');
 
 const GRAPH_VERSION = 'v21.0';
 const CRM_INBOX_ROOMS = ['admin', 'cajero', 'supervisor'];
@@ -1277,6 +1278,15 @@ async function triggerHumanHandoff({ configRow, conversation, reason = '', io = 
             requestedAt: updatedConv.human_requested_at || new Date().toISOString(),
         });
     }
+    if (updatedConv && !updatedConv.is_simulated) {
+        sendPushToAllSubscribers({
+            title: 'DigiRest · Atención humana',
+            body: `${updatedConv.customer_name || updatedConv.wa_phone || 'Un cliente'} solicita asesor: ${String(reason || 'Revisar chat').slice(0, 100)}`,
+            url: '/',
+            tag: 'digirest-wa-handoff',
+            urgent: true,
+        }).catch(() => {});
+    }
     return updatedConv;
 }
 
@@ -1476,6 +1486,27 @@ async function saveAndEmitMessage({
                  last_message_at = CURRENT_TIMESTAMP,
                  last_message_preview = ?,
                  unread_count = COALESCE(unread_count, 0) + 1,
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?`,
+            [preview, conversationId]
+        );
+    } else if (senderType === 'bot') {
+        await runAsync(
+            `UPDATE crm_conversations
+             SET last_message_at = CURRENT_TIMESTAMP,
+                 last_message_preview = ?,
+                 unread_count = 0,
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?`,
+            [preview, conversationId]
+        );
+    } else if (senderType === 'human') {
+        await runAsync(
+            `UPDATE crm_conversations
+             SET last_message_at = CURRENT_TIMESTAMP,
+                 last_message_preview = ?,
+                 unread_count = 0,
+                 human_requested_at = NULL,
                  updated_at = CURRENT_TIMESTAMP
              WHERE id = ?`,
             [preview, conversationId]
@@ -2466,6 +2497,16 @@ async function processWebhookPayload(payload, io = null, botFeatureEnabled = tru
 
                 if (saved.duplicated || !extracted.text) continue;
 
+                if (!conv.is_simulated) {
+                    const senderLabel = conv.customer_name || fromPhone || 'Cliente';
+                    sendPushToAllSubscribers({
+                        title: `WhatsApp · ${senderLabel}`,
+                        body: extracted.text.slice(0, 140),
+                        url: '/',
+                        tag: 'digirest-wa-msg',
+                    }).catch(() => {});
+                }
+
                 if (botFeatureEnabled) {
                     const freshConv = saved.conversation || conv;
                     scheduleDebouncedBotReply({
@@ -2866,6 +2907,7 @@ async function getCrmMetricsSummary() {
             `SELECT
                 COUNT(*) AS total_conversations,
                 SUM(CASE WHEN status = 'human' AND COALESCE(opted_out, 0) = 0 THEN 1 ELSE 0 END) AS human_queue,
+                SUM(CASE WHEN human_requested_at IS NOT NULL AND COALESCE(opted_out, 0) = 0 THEN 1 ELSE 0 END) AS human_requested_count,
                 SUM(CASE WHEN COALESCE(opted_out, 0) = 1 THEN 1 ELSE 0 END) AS opted_out_count,
                 SUM(COALESCE(unread_count, 0)) AS unread_total
              FROM crm_conversations`
@@ -2947,6 +2989,7 @@ async function getCrmMetricsSummary() {
         conversationsToday: Number(convToday?.cnt) || 0,
         unreadTotal: Number(convTotals?.unread_total) || 0,
         humanQueueCount: Number(convTotals?.human_queue) || 0,
+        humanRequestedCount: Number(convTotals?.human_requested_count) || 0,
         optedOutCount: Number(convTotals?.opted_out_count) || 0,
         inboundMessagesToday: Number(msgToday?.inbound_today) || 0,
         aiRepliesToday: Number(msgToday?.ai_replies_today) || 0,

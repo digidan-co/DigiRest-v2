@@ -1,11 +1,15 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import { state } from '@/legacy/core/state.js';
+import { ApiClient } from '@/legacy/services/api-client.js';
+import { getSocket } from '@/legacy/services/order-service.js';
 import { changePassword } from '@/legacy/services/auth-service.js';
 import { toast } from '@/legacy/components/ui.js';
 import { useUiStore } from '@/stores/ui.js';
+import { usePushBadge } from '@/composables/usePushBadge.js';
 
 const uiStore = useUiStore();
+const { clearAppBadgeAndNotifications } = usePushBadge();
 const activeTab = ref('dashboard');
 const collapsedSections = ref(new Set());
 
@@ -69,6 +73,52 @@ const pendingOrdersCount = computed(() => {
     const locPending = (state.waiterOrders || []).filter(o => o.status === 'Pendiente').length;
     return genPending + locPending;
 });
+
+const waUnreadCount = ref(0);
+const waHumanRequested = ref(0);
+let waBadgeTimer = null;
+let waBoundSocket = null;
+
+async function refreshWaBadge() {
+    if (isForbidden('ai-crm')) {
+        waUnreadCount.value = 0;
+        waHumanRequested.value = 0;
+        return;
+    }
+    try {
+        const res = await ApiClient.get('/ai-crm/metrics');
+        const data = res?.data || res;
+        if (data) {
+            waUnreadCount.value = Number(data.unreadTotal || 0);
+            waHumanRequested.value = Number(data.humanRequestedCount || 0);
+        }
+    } catch {}
+}
+
+function onWaSocketUpdate() {
+    refreshWaBadge();
+}
+
+function onWaVisibilityChange() {
+    if (!document.hidden) {
+        refreshWaBadge();
+        clearAppBadgeAndNotifications();
+    }
+}
+
+function bindWaSocket() {
+    const sock = getSocket() || window.socket;
+    if (!sock || sock === waBoundSocket) return;
+    if (waBoundSocket) {
+        waBoundSocket.off('crm_conversation_updated', onWaSocketUpdate);
+        waBoundSocket.off('crm_message_created', onWaSocketUpdate);
+        waBoundSocket.off('crm_human_handoff_requested', onWaSocketUpdate);
+    }
+    waBoundSocket = sock;
+    sock.on('crm_conversation_updated', onWaSocketUpdate);
+    sock.on('crm_message_created', onWaSocketUpdate);
+    sock.on('crm_human_handoff_requested', onWaSocketUpdate);
+}
 const businessName = computed(() => state.restaurantData.name || state.config.nombreRestaurante || 'Cargando...');
 const businessSlogan = computed(() => state.restaurantData.slogan || state.config.sloganRestaurante || '...');
 const logoUrl = computed(() => state.config.logo || '/img/icon.png');
@@ -296,13 +346,30 @@ onMounted(async () => {
     if (isForbidden(saved)) saved = 'dashboard';
     switchTab(saved);
 
+    refreshWaBadge();
+    clearAppBadgeAndNotifications();
+    bindWaSocket();
+    waBadgeTimer = setInterval(() => {
+        bindWaSocket();
+        if (!document.hidden) refreshWaBadge();
+    }, 25000);
+
     window.addEventListener('keydown', handleKeydown);
     window.addEventListener('digirest:master-role-changed', handleMasterRoleChanged);
+    document.addEventListener('visibilitychange', onWaVisibilityChange);
 });
 
 onUnmounted(() => {
     window.removeEventListener('keydown', handleKeydown);
     window.removeEventListener('digirest:master-role-changed', handleMasterRoleChanged);
+    document.removeEventListener('visibilitychange', onWaVisibilityChange);
+    if (waBadgeTimer) clearInterval(waBadgeTimer);
+    if (waBoundSocket) {
+        waBoundSocket.off('crm_conversation_updated', onWaSocketUpdate);
+        waBoundSocket.off('crm_message_created', onWaSocketUpdate);
+        waBoundSocket.off('crm_human_handoff_requested', onWaSocketUpdate);
+        waBoundSocket = null;
+    }
 });
 </script>
 
@@ -351,6 +418,17 @@ onUnmounted(() => {
                     <span v-if="t.tab === 'orders' && pendingOrdersCount > 0"
                         class="px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[10px] font-extrabold leading-none shadow-2xs">
                         {{ pendingOrdersCount }}
+                    </span>
+                    <span v-else-if="t.tab === 'ai-crm' && waHumanRequested > 0"
+                        class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold leading-none shadow-sm ring-2 ring-rose-500/25 shrink-0"
+                        title="Cliente solicita atención humana">
+                        <i class="fas fa-user text-[9px] wa-human-badge-loop"></i>
+                        <span>{{ waHumanRequested > 99 ? '99+' : waHumanRequested }}</span>
+                    </span>
+                    <span v-else-if="t.tab === 'ai-crm' && waUnreadCount > 0"
+                        class="px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[10px] font-extrabold leading-none shadow-2xs shrink-0"
+                        title="Mensajes sin leer">
+                        {{ waUnreadCount > 99 ? '99+' : waUnreadCount }}
                     </span>
                 </button>
             </div>
@@ -769,6 +847,24 @@ onUnmounted(() => {
     to {
         opacity: 1;
         transform: scale(1) translateY(0);
+    }
+}
+
+@keyframes waHumanAlertLoop {
+    0%, 100% { transform: translateY(0) scale(1) rotate(0deg); }
+    15% { transform: translateY(-1px) scale(1.12) rotate(-10deg); }
+    30% { transform: translateY(0) scale(1.12) rotate(10deg); }
+    45% { transform: translateY(-1px) scale(1.08) rotate(-6deg); }
+    60% { transform: translateY(0) scale(1) rotate(0deg); }
+}
+
+.wa-human-badge-loop {
+    animation: waHumanAlertLoop 1.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .wa-human-badge-loop {
+        animation: none !important;
     }
 }
 </style>

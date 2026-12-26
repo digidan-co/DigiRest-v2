@@ -5,9 +5,29 @@ import { getSocket } from '@/legacy/services/order-service.js';
 import { state } from '@/legacy/core/state.js';
 import { toast, showConfirmModal } from '@/legacy/components/ui.js';
 import { useUiStore } from '@/stores/ui.js';
+import { usePushBadge } from '@/composables/usePushBadge.js';
 import AiCrmInbox from './AiCrmInbox.vue';
 
 const uiStore = useUiStore();
+const pushBadge = usePushBadge();
+
+async function handleEnablePush() {
+    const res = await pushBadge.subscribePush();
+    if (res.ok) toast('Alertas y badge activados en este dispositivo.', 'success');
+    else toast(res.error || 'No se pudieron activar las alertas.', 'error');
+}
+
+async function handleDisablePush() {
+    const res = await pushBadge.unsubscribePush();
+    if (res.ok) toast('Alertas desactivadas en este dispositivo.', 'success');
+    else toast(res.error || 'No se pudieron desactivar las alertas.', 'error');
+}
+
+async function handleTestPush() {
+    const res = await pushBadge.sendTestPush();
+    if (res.ok) toast('Prueba enviada. Minimiza o sal de la app para ver el badge.', 'success');
+    else toast(res.error || 'No se pudo enviar la prueba.', 'error');
+}
 
 const activeSubTab = ref('inbox');
 const isLoading = ref(false);
@@ -986,6 +1006,7 @@ function onPublicReviewsUpdated() {
 }
 
 onMounted(() => {
+    pushBadge.refreshStatus();
     window.addEventListener('digirest:ai-crm-tab-opened', handleTabOpened);
     const sock = getSocket() || window.socket;
     if (sock) {
@@ -1069,6 +1090,68 @@ onUnmounted(() => {
                     <i :class="['fas', isSaving ? 'fa-spinner fa-spin' : 'fa-save']"></i>
                     {{ isSaving ? 'Guardando...' : 'Guardar Configuración' }}
                 </button>
+            </div>
+        </div>
+
+        <!-- Alertas Push y Badge nativo en pantalla de inicio (iOS / Android PWA) -->
+        <div class="bg-white px-4 py-3 rounded-2xl border border-gray-100 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div class="flex items-start gap-2.5 min-w-0">
+                <span class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0" :class="pushBadge.isSubscribed.value ? 'bg-emerald-50 text-emerald-600' : 'bg-gray-100 text-gray-500'">
+                    <i :class="pushBadge.isSubscribed.value ? 'fas fa-bell' : 'fas fa-bell-slash'" class="text-xs"></i>
+                </span>
+                <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <h3 class="text-xs font-bold text-gray-900">Alertas y badge en el teléfono</h3>
+                        <span
+                            class="text-[10px] font-bold px-1.5 py-0.5 rounded-full"
+                            :class="pushBadge.isSubscribed.value ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-500'"
+                        >
+                            {{ pushBadge.isSubscribed.value ? 'Activo' : 'Inactivo' }}
+                        </span>
+                    </div>
+                    <p class="text-[11px] text-gray-500 mt-0.5">
+                        <span v-if="pushBadge.needsHomeScreenInstall.value" class="text-amber-700 font-medium">
+                            En iPhone instala la app primero: <strong>Compartir → Agregar a pantalla de inicio</strong> y ábrela desde ese ícono.
+                        </span>
+                        <span v-else-if="!pushBadge.isSupported.value">
+                            Este navegador no soporta notificaciones push en esta vista (requiere HTTPS o app instalada).
+                        </span>
+                        <span v-else>
+                            Muestra notificación y el badge rojo nativo (iPhone) o punto (Android) al recibir mensajes de WhatsApp, y se limpia al abrir la app.
+                        </span>
+                    </p>
+                </div>
+            </div>
+            <div v-if="pushBadge.isSupported.value && !pushBadge.needsHomeScreenInstall.value" class="flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                    v-if="!pushBadge.isSubscribed.value"
+                    type="button"
+                    :disabled="pushBadge.loading.value"
+                    @click="handleEnablePush"
+                    class="btn-system-primary px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                    <i class="fas fa-bell text-[10px]"></i>
+                    <span>{{ pushBadge.loading.value ? 'Activando...' : 'Activar alertas y badge' }}</span>
+                </button>
+                <template v-else>
+                    <button
+                        type="button"
+                        :disabled="pushBadge.loading.value"
+                        @click="handleTestPush"
+                        class="btn-system-primary px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                        <i class="fas fa-paper-plane text-[10px]"></i>
+                        <span>Probar</span>
+                    </button>
+                    <button
+                        type="button"
+                        :disabled="pushBadge.loading.value"
+                        @click="handleDisablePush"
+                        class="px-3 py-1.5 rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                        Desactivar
+                    </button>
+                </template>
             </div>
         </div>
 

@@ -1,5 +1,5 @@
 // Service Worker Robusto para DigiRest v2 (POS Offline Resilient)
-const CACHE_VERSION = 'pos-v2-cache-v4';
+const CACHE_VERSION = 'pos-v2-cache-v5';
 const APP_SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 
@@ -222,4 +222,81 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
         caches.match(req).then((cached) => cached || fetch(req))
     );
+});
+
+// =========================================================================
+// Web Push + Badge nativo en pantalla de inicio (iOS 16.4+ / Android PWA)
+// =========================================================================
+self.addEventListener('push', (event) => {
+    let payload = {
+        title: 'DigiRest',
+        body: 'Tienes un nuevo mensaje en WhatsApp.',
+        url: '/',
+        tag: 'digirest-wa-msg',
+        badgeCount: 1,
+        urgent: false,
+    };
+
+    if (event.data) {
+        try {
+            const parsed = event.data.json();
+            if (parsed && typeof parsed === 'object') payload = { ...payload, ...parsed };
+        } catch {
+            try {
+                payload.body = event.data.text() || payload.body;
+            } catch {}
+        }
+    }
+
+    const badgeCount = Math.max(1, Math.floor(Number(payload.badgeCount || 1)));
+    const showPromise = self.registration.showNotification(payload.title, {
+        body: payload.body,
+        icon: '/img/icon.png',
+        badge: '/img/icon.png',
+        tag: payload.tag || 'digirest-wa-msg',
+        renotify: true,
+        requireInteraction: Boolean(payload.urgent),
+        data: { url: payload.url || '/' },
+    });
+    const badgePromise =
+        self.navigator && typeof self.navigator.setAppBadge === 'function'
+            ? self.navigator.setAppBadge(badgeCount).catch(() => {})
+            : Promise.resolve();
+
+    event.waitUntil(Promise.all([showPromise, badgePromise]));
+});
+
+self.addEventListener('notificationclick', (event) => {
+    event.notification.close();
+    const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+    event.waitUntil(
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+            for (const client of clientList) {
+                if ('focus' in client) {
+                    return client.focus().then((focused) => {
+                        if (focused && 'navigate' in focused && targetUrl) {
+                            return focused.navigate(targetUrl).catch(() => focused);
+                        }
+                        return focused;
+                    });
+                }
+            }
+            return self.clients.openWindow ? self.clients.openWindow(targetUrl) : undefined;
+        })
+    );
+});
+
+self.addEventListener('message', (event) => {
+    if (!event.data || event.data.type !== 'DIGIREST_CLEAR_BADGE') return;
+    const clearBadgePromise =
+        self.navigator && typeof self.navigator.clearAppBadge === 'function'
+            ? self.navigator.clearAppBadge().catch(() => {})
+            : Promise.resolve();
+    const closeNotificationsPromise = self.registration
+        .getNotifications()
+        .then((notifications) => notifications.forEach((n) => n.close()))
+        .catch(() => {});
+    if (typeof event.waitUntil === 'function') {
+        event.waitUntil(Promise.all([clearBadgePromise, closeNotificationsPromise]));
+    }
 });
