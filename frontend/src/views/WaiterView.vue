@@ -4,7 +4,6 @@ import { state } from '@/legacy/core/state.js';
 import { listenToWaiterOrders, listenToOrders } from '@/legacy/services/order-service.js';
 import { formatMoney, isSameDayOrder } from '@/legacy/utils/helpers.js';
 import {
-    openWaiterHistory,
     openWaiterModal,
     openWaiterNotesModal,
     openAddItemModal,
@@ -16,17 +15,6 @@ import {
 const rawLocalOrders = ref([]);
 const rawGeneralOrders = ref([]);
 const activeTab = ref('locales'); // 'locales' | 'generales'
-
-const userName = computed(() => {
-    if (state.user?.name) return state.user.name;
-    if (typeof localStorage !== 'undefined') {
-        try {
-            const raw = localStorage.getItem('pos_user');
-            if (raw) return JSON.parse(raw)?.name || 'Mesero';
-        } catch (_) {}
-    }
-    return 'Mesero';
-});
 
 // Helper to test if an order belongs to the currently logged in waiter
 function isMyOrder(o) {
@@ -137,27 +125,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-    <!-- FILA 1 & 2: Encabezado con Nombre y Botón Historial Hoy -->
-    <div class="relative bg-gray-50/95 -mx-4 px-4 py-3 border-b border-gray-200/50 transition-all mb-4">
-        <div class="flex justify-between items-center max-w-5xl mx-auto">
-            <div>
-                <h2 class="text-xl sm:text-2xl font-black text-gray-900 tracking-tight leading-tight">Panel del Mesero</h2>
-                <p class="text-xs sm:text-sm text-emerald-600 font-bold flex items-center gap-1.5 mt-0.5">
-                    <i class="fas fa-circle text-[7px] animate-pulse"></i>
-                    Hola, {{ userName }}
-                </p>
-            </div>
-            <div>
-                <button type="button" @click="openWaiterHistory"
-                    class="flex items-center gap-2 bg-white hover:bg-blue-50 text-blue-700 border border-blue-200/90 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-2xs hover:shadow-xs active:scale-95 transition-all cursor-pointer">
-                    <i class="fas fa-history text-blue-500"></i>
-                    <span>Historial Hoy</span>
-                </button>
-            </div>
-        </div>
-    </div>
-
-    <div class="max-w-5xl mx-auto">
+    <div class="max-w-5xl mx-auto pt-2">
         <!-- Botones de Acción: Nuevo Pedido General y Nuevo Pedido Local en una sola fila -->
         <div class="grid grid-cols-2 gap-2 sm:gap-3" style="margin-bottom: 5px;">
             <!-- 1. Nuevo Pedido General -->

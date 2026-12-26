@@ -6,13 +6,10 @@ import { ApiClient } from '@/legacy/services/api-client.js';
 import { initSlideButtons, formatMoney, isSameDayOrder } from '@/legacy/utils/helpers.js';
 import { toast, showConfirmModal } from '@/legacy/components/ui.js';
 import { usePushBadge } from '@/composables/usePushBadge.js';
-import PushAlertsBar from '@/components/PushAlertsBar.vue';
 
 const pushBadge = usePushBadge();
-const showPushModal = ref(false);
 
 const orders = ref([]);
-const userName = computed(() => state.user?.name || 'Delivery');
 
 const visibleOrders = computed(() =>
     orders.value.filter(o => isSameDayOrder(o.timestamp || o.date || o._createdAt))
@@ -23,9 +20,6 @@ function isLocked(o) {
 }
 function showUnlockButton(o) {
     return o.deliveryDriverId == state.user?.id && (o.status === 'En Reparto' || o.status === 'En ruta');
-}
-function openArchived() {
-    if (typeof window.openArchived === 'function') window.openArchived();
 }
 function filterDelivery(list) {
     return (list || []).filter(o => o.type === 'Domicilio' &&
@@ -63,22 +57,15 @@ function onDeliveryVisibilityChange() {
         pushBadge.refreshStatus();
     }
 }
-function onDeliveryKeydown(e) {
-    if (e.key === 'Escape' && showPushModal.value) {
-        showPushModal.value = false;
-    }
-}
 onMounted(() => {
     unsub = listenToOrders('delivery', (list) => { orders.value = list; });
     pushBadge.clearAppBadgeAndNotifications();
     pushBadge.refreshStatus();
     document.addEventListener('visibilitychange', onDeliveryVisibilityChange);
-    window.addEventListener('keydown', onDeliveryKeydown);
 });
 onUnmounted(() => {
     if (unsub) unsub();
     document.removeEventListener('visibilitychange', onDeliveryVisibilityChange);
-    window.removeEventListener('keydown', onDeliveryKeydown);
 });
 
 watch(
@@ -96,68 +83,7 @@ watch(orders, async () => {
 </script>
 
 <template>
-    <div class="flex justify-between items-center mb-6 sticky z-30 bg-gray-50/95 backdrop-blur-sm -mx-4 px-4 py-3 border-b border-gray-200/50 transition-all"
-        style="top: calc(4.85rem + env(safe-area-inset-top, 0px));">
-        <div>
-            <h2 class="text-2xl font-bold text-gray-800 tracking-tight">Zona de Reparto</h2>
-            <p class="text-xs text-blue-600 font-bold"><i class="fas fa-bolt"></i> Conexión Activa<span>- {{ userName }}</span></p>
-        </div>
-        <div class="flex items-center gap-2">
-            <button
-                type="button"
-                @click="showPushModal = true"
-                class="relative w-10 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer"
-                :class="
-                    pushBadge.isSubscribed.value
-                        ? 'bg-blue-50 hover:bg-blue-100 text-blue-600 border border-blue-200'
-                        : 'bg-gray-100 hover:bg-gray-200 text-gray-600'
-                "
-                title="Notificaciones en el teléfono"
-                aria-label="Notificaciones en el teléfono"
-            >
-                <i :class="pushBadge.isSubscribed.value ? 'fas fa-bell' : 'fas fa-bell-slash'" class="text-sm"></i>
-                <span
-                    v-if="pushBadge.isSubscribed.value"
-                    class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-white"
-                ></span>
-            </button>
-            <button type="button" @click="openArchived"
-                class="bg-gray-100 hover:bg-gray-200 text-gray-600 w-10 h-10 rounded-xl text-sm font-medium transition-colors flex items-center justify-center cursor-pointer"
-                title="Pedidos archivados"
-                aria-label="Pedidos archivados">
-                <i class="fas fa-archive"></i>
-            </button>
-        </div>
-    </div>
-
-    <!-- Modal flotante de notificaciones para domiciliario -->
-    <div
-        v-if="showPushModal"
-        @click.self="showPushModal = false"
-        class="fixed inset-0 z-[9999] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
-    >
-        <div class="bg-white rounded-3xl shadow-2xl w-full max-w-md p-5 border border-gray-100">
-            <div class="flex items-center justify-between pb-3 mb-4 border-b border-gray-100">
-                <div class="flex items-center gap-2.5">
-                    <span class="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
-                        <i class="fas fa-bell text-sm"></i>
-                    </span>
-                    <h3 class="font-extrabold text-sm text-gray-900">Notificaciones de Domicilios</h3>
-                </div>
-                <button
-                    type="button"
-                    @click="showPushModal = false"
-                    class="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 flex items-center justify-center transition-colors cursor-pointer"
-                    aria-label="Cerrar"
-                >
-                    <i class="fas fa-times text-xs"></i>
-                </button>
-            </div>
-            <PushAlertsBar mode="delivery" :embedded="true" />
-        </div>
-    </div>
-
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pb-10">
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-2 pb-10">
         <div v-for="o in visibleOrders" :key="o.id"
             class="bg-white rounded-xl shadow p-2 border"
             :class="isLocked(o) ? 'border-gray-300 opacity-60' : 'border-blue-100'">

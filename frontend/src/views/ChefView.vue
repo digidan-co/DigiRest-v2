@@ -8,8 +8,6 @@ import { toast, showModalAlert } from '@/legacy/components/ui.js';
 const generalOrders = ref([]);
 const waiterOrders = ref([]);
 
-const userName = computed(() => state.user?.name || 'Chef');
-
 const visibleGeneral = computed(() =>
     generalOrders.value
         .filter(o => o.status !== 'Pendiente' && isSameDayOrder(o.timestamp || o.date || o._createdAt))
@@ -48,10 +46,6 @@ function sliderIcon(o) { return isPreparing(o) ? 'fa-check' : 'fa-fire'; }
 function nextStatus(o) { return isPreparing(o) ? 'Terminado' : 'En preparación'; }
 function displayTime(o) {
     return o.displayDate ? (o.displayDate.split(',')[1] || o.displayDate) : new Date(o.timestamp).toLocaleString('es-CO', { timeZone: 'America/Bogota' }).split(',')[1];
-}
-
-function openArchived() {
-    if (typeof window.openArchived === 'function') window.openArchived();
 }
 
 function isItemComplete(i) {
@@ -165,21 +159,8 @@ watch([generalOrders, waiterOrders], async () => {
 </script>
 
 <template>
-    <div class="flex justify-between items-center mb-6 relative bg-gray-50/95 -mx-4 px-4 py-3 border-b border-gray-200/50 transition-all">
-        <div>
-            <h2 class="text-2xl font-bold text-gray-800 tracking-tight">Cocina en Vivo</h2>
-            <p class="text-xs text-green-600 font-bold"><i class="fas fa-bolt"></i> Conexión Activa<span>- {{ userName }}</span></p>
-        </div>
-        <div class="flex gap-2">
-            <button type="button" @click="openArchived"
-                class="bg-gray-100 hover:bg-gray-200 text-gray-600 px-4 py-2 rounded-xl text-sm font-medium transition-colors">
-                <i class="fas fa-archive mr-1"></i> Archivados
-            </button>
-        </div>
-    </div>
-
     <!-- Waiter Orders Section -->
-    <div id="chef-waiter-orders-container" class="mb-8">
+    <div id="chef-waiter-orders-container" class="mb-8 pt-2">
         <h3 class="text-xl font-bold text-gray-800 mb-4 flex items-center">
             <i class="fas fa-user-tie mr-2 text-blue-600"></i> Pedidos Locales
         </h3>
