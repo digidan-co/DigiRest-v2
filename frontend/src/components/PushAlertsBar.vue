@@ -69,7 +69,7 @@ const copy = computed(() => {
     }
     if (props.mode === 'config') {
         return {
-            title: 'Alertas en el teléfono',
+            title: 'Alertas en el dispositivo',
             description: 'Pedidos locales, generales y WhatsApp',
             enableLabel: 'Activar',
             enabledToast: 'Alertas activadas en este dispositivo.',
@@ -150,7 +150,7 @@ watch(
     <!-- Modo compacto en Configuración (al lado de "Estado del Restaurante") -->
     <div
         v-if="isConfigMode && isAllowedConfigRole"
-        class="flex flex-wrap items-center gap-3 bg-gray-50 border border-gray-200/80 px-4 py-2.5 rounded-xl shadow-xs"
+        class="w-full h-full flex items-center justify-between gap-3 bg-gray-50 border border-gray-200/80 px-4 py-2.5 rounded-xl shadow-xs"
     >
         <div class="flex items-center gap-2.5 min-w-0">
             <span

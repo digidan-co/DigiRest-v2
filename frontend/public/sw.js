@@ -1,5 +1,5 @@
 // Service Worker Robusto para DigiRest v2 (POS Offline Resilient)
-const CACHE_VERSION = 'pos-v2-cache-v10';
+const CACHE_VERSION = 'pos-v2-cache-v11';
 const APP_SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 

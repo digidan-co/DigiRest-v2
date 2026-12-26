@@ -1,7 +1,7 @@
 <template>
-  <div v-if="loaded" class="saas-widget">
+  <div v-if="loaded" class="saas-widget w-full h-full">
     <div
-      class="flex items-center gap-3 bg-gray-50 border border-gray-200/80 px-4 py-2.5 rounded-xl shadow-xs hover:border-gray-300 transition-all select-none"
+      class="w-full h-full flex items-center justify-between gap-3 bg-gray-50 border border-gray-200/80 px-4 py-2.5 rounded-xl shadow-xs hover:border-gray-300 transition-all select-none"
       :class="{ 'border-rose-300 bg-rose-50/30': isSuspended || isUrgent }"
     >
       <div class="flex flex-col justify-center">

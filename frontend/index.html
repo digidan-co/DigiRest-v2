@@ -1356,30 +1356,30 @@
                 <!-- CONFIGURATION MANAGEMENT -->
                 <div id="panel-config" class="admin-panel hidden space-y-4 fade-in">
                     <div class="bg-white p-5 sm:p-6 rounded-2xl shadow-sm border border-gray-100 space-y-5">
-                        <!-- Header with Restaurant Open/Close Toggle and SaaS Subscription -->
-                        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-gray-100">
+                        <!-- Header with Restaurant Open/Close Toggle, Push Alerts and SaaS Subscription -->
+                        <div class="flex flex-col gap-3.5 pb-4 border-b border-gray-100">
                             <div>
                                 <h3 class="font-bold text-xl text-gray-800">Configuración del Restaurante</h3>
                                 <p class="text-xs text-gray-400 mt-0.5">Personaliza la identidad visual, datos comerciales, horarios, pagos y mantenimiento del sistema</p>
                             </div>
-                            <div class="flex flex-wrap items-center gap-3 self-start lg:self-auto">
+                            <div class="flex flex-col lg:flex-row items-stretch gap-3 w-full">
                                 <!-- Suscripción Activa (SaaS Central) -->
-                                <div id="panel-saas-config" data-config-admin-only></div>
+                                <div id="panel-saas-config" data-config-admin-only class="flex-1 min-w-0 flex"></div>
 
                                 <!-- Estado del Restaurante -->
-                                <div class="flex items-center gap-3 bg-gray-50 border border-gray-200/80 px-4 py-2.5 rounded-xl shadow-xs self-start sm:self-auto">
-                                    <div>
+                                <div class="flex-1 min-w-0 flex items-center justify-between gap-3 bg-gray-50 border border-gray-200/80 px-4 py-2.5 rounded-xl shadow-xs">
+                                    <div class="min-w-0">
                                         <h4 class="font-bold text-gray-800 text-xs">Estado del Restaurante</h4>
-                                        <p class="text-[10px] text-gray-400">Habilita o deshabilita la recepción de pedidos</p>
+                                        <p class="text-[10px] text-gray-400 truncate">Habilita o deshabilita la recepción de pedidos</p>
                                     </div>
-                                    <label class="relative inline-flex items-center cursor-pointer ml-2">
+                                    <label class="relative inline-flex items-center cursor-pointer shrink-0 ml-2">
                                         <input type="checkbox" id="conf-is-open" class="sr-only peer">
                                         <div class="relative w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all"></div>
                                     </label>
                                 </div>
 
                                 <!-- Alertas Push en el teléfono (Admin / Supervisor / Cajero) -->
-                                <div id="panel-push-config" class="self-start sm:self-auto"></div>
+                                <div id="panel-push-config" class="flex-1 min-w-0 flex"></div>
                             </div>
                         </div>
 
