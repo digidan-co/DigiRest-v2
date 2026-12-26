@@ -6,18 +6,6 @@ import { printOrder } from '@/legacy/services/print-service.js';
 import { removeOfflineOrder, listenToOrders, listenToWaiterOrders, toggleOrderComandaPrinted } from '@/legacy/services/order-service.js';
 import { OfflineDB } from '@/legacy/services/offline-db.js';
 import { toast, showConfirmModal } from '@/legacy/components/ui.js';
-import PushAlertsBar from './PushAlertsBar.vue';
-
-const userRole = computed(() => {
-    if (state.user?.role) return String(state.user.role).toLowerCase();
-    try {
-        const raw = localStorage.getItem('pos_user');
-        return raw ? String(JSON.parse(raw)?.role || '').toLowerCase() : '';
-    } catch {
-        return '';
-    }
-});
-const canManageOrderPush = computed(() => ['admin', 'supervisor', 'cajero'].includes(userRole.value));
 
 const searchTerm = ref('');
 const activeTab = ref('general');
@@ -163,8 +151,6 @@ function cancelOffline(id) {
 </script>
 
 <template>
-    <PushAlertsBar v-if="canManageOrderPush" mode="orders" class="mb-3" />
-
     <div class="flex gap-1 bg-white p-1 wrap w-[100%] rounded-2xl shadow-sm border border-gray-100">
         <button class="tab-order-btn px-5 py-2.5 text-sm font-bold rounded-xl w-[100%] transition-all"
             :class="activeTab === 'general' ? 'active' : ''" data-tab="general" @click="activeTab = 'general'; generalPage = 1">

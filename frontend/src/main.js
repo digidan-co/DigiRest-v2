@@ -28,6 +28,7 @@ import SaasWarningModal from './components/SaasWarningModal.vue';
 import NovedadesModal from './components/NovedadesModal.vue';
 import StaffHeader from './components/StaffHeader.vue';
 import DigiRestBotBubble from './components/DigiRestBotBubble.vue';
+import PushAlertsBar from './components/PushAlertsBar.vue';
 
 
 // Bootstrap the original application logic. This module is loaded as a deferred
@@ -233,6 +234,14 @@ if (reservationsMount) {
         app.mount(el);
     }
 });
+
+// Push Alerts Widget in Configuration panel (admin, supervisor, cajero)
+const pushConfigMount = document.getElementById('panel-push-config');
+if (pushConfigMount) {
+    const pushConfigApp = createApp(PushAlertsBar, { mode: 'config' });
+    pushConfigApp.use(pinia);
+    pushConfigApp.mount(pushConfigMount);
+}
 
 // SaaS Warning Modal: aviso de suscripción por vencer (≤3 días, admin, 1x/día).
 const saasWarnMount = document.getElementById('modal-saas-warning');

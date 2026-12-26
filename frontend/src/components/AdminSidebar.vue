@@ -39,8 +39,8 @@ const sections = [
     ]},
 ];
 
-const forbiddenForCajero = ['products', 'categories', 'users', 'config', 'supplies', 'recipes', 'toppings', 'delivery-zones', 'promotions-combos', 'coupons-discounts'];
-const forbiddenForSupervisor = ['users', 'config'];
+const forbiddenForCajero = ['products', 'categories', 'users', 'supplies', 'recipes', 'toppings', 'delivery-zones', 'promotions-combos', 'coupons-discounts'];
+const forbiddenForSupervisor = ['users'];
 
 const userRole = computed(() => {
     if (state.user?.role) return state.user.role.toLowerCase();

@@ -9,12 +9,46 @@ const props = defineProps({
     mode: {
         type: String,
         default: 'orders',
-        validator: (v) => ['orders', 'delivery', 'whatsapp'].includes(v),
+        validator: (v) => ['orders', 'delivery', 'whatsapp', 'config'].includes(v),
+    },
+    embedded: {
+        type: Boolean,
+        default: false,
     },
 });
 
 const pushBadge = usePushBadge();
 const uiStore = useUiStore();
+
+const userRole = computed(() => {
+    if (state.user?.role) return String(state.user.role).toLowerCase();
+    try {
+        const raw = localStorage.getItem('pos_user');
+        return raw ? String(JSON.parse(raw)?.role || '').toLowerCase() : '';
+    } catch {
+        return '';
+    }
+});
+
+const isConfigMode = computed(() => props.mode === 'config');
+const isAllowedConfigRole = computed(() => ['admin', 'supervisor', 'cajero'].includes(userRole.value));
+
+function syncConfigAdminOnlyVisibility() {
+    if (!isConfigMode.value || typeof document === 'undefined') return;
+    const isAdmin = userRole.value === 'admin';
+    document.querySelectorAll('#panel-config [data-config-admin-only]').forEach((el) => {
+        el.classList.toggle('hidden', !isAdmin);
+    });
+    const subtitleEl = document.querySelector('#panel-config > div > div:first-child p');
+    if (subtitleEl) {
+        if (!subtitleEl.dataset.adminSubtitle) {
+            subtitleEl.dataset.adminSubtitle = subtitleEl.textContent || '';
+        }
+        subtitleEl.textContent = isAdmin
+            ? subtitleEl.dataset.adminSubtitle
+            : 'Controla la apertura del restaurante y tus notificaciones en el teléfono';
+    }
+}
 
 const copy = computed(() => {
     if (props.mode === 'delivery') {
@@ -31,6 +65,21 @@ const copy = computed(() => {
             btnCls: 'bg-blue-600 hover:bg-blue-700 text-white',
             borderCls: 'border-blue-100',
             testIcon: 'fa-motorcycle',
+        };
+    }
+    if (props.mode === 'config') {
+        return {
+            title: 'Alertas en el teléfono',
+            description: 'Pedidos locales, generales y WhatsApp',
+            enableLabel: 'Activar',
+            enabledToast: 'Alertas activadas en este dispositivo.',
+            disabledToast: 'Alertas desactivadas en este dispositivo.',
+            testToast: 'Prueba enviada. Minimiza o sal de la app para ver la alerta.',
+            iconActiveCls: 'bg-emerald-50 text-emerald-600',
+            badgeActiveCls: 'bg-emerald-50 text-emerald-700',
+            btnCls: 'btn-system-primary',
+            borderCls: 'border-gray-200/80',
+            testIcon: 'fa-paper-plane',
         };
     }
     if (props.mode === 'whatsapp') {
@@ -84,25 +133,106 @@ async function handleTestPush() {
 }
 
 onMounted(() => {
+    syncConfigAdminOnlyVisibility();
     if (state.user) pushBadge.refreshStatus();
 });
 
 watch(
     () => [state.user?.id, state.user?.role, uiStore.activeView],
     () => {
+        syncConfigAdminOnlyVisibility();
         if (state.user) pushBadge.refreshStatus();
     }
 );
 </script>
 
 <template>
+    <!-- Modo compacto en Configuración (al lado de "Estado del Restaurante") -->
     <div
-        class="bg-white px-4 py-3 rounded-2xl border shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
-        :class="copy.borderCls"
+        v-if="isConfigMode && isAllowedConfigRole"
+        class="flex flex-wrap items-center gap-3 bg-gray-50 border border-gray-200/80 px-4 py-2.5 rounded-xl shadow-xs"
+    >
+        <div class="flex items-center gap-2.5 min-w-0">
+            <span
+                class="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+                :class="pushBadge.isSubscribed.value ? copy.iconActiveCls : 'bg-gray-200/70 text-gray-500'"
+            >
+                <i :class="pushBadge.isSubscribed.value ? 'fas fa-bell' : 'fas fa-bell-slash'" class="text-[11px]"></i>
+            </span>
+            <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                    <h4 class="font-bold text-gray-800 text-xs leading-tight whitespace-nowrap">{{ copy.title }}</h4>
+                    <span
+                        class="text-[9px] font-bold px-1.5 py-0.5 rounded-full"
+                        :class="pushBadge.isSubscribed.value ? copy.badgeActiveCls : 'bg-gray-200/80 text-gray-600'"
+                    >
+                        {{ pushBadge.isSubscribed.value ? 'Activo' : 'Inactivo' }}
+                    </span>
+                </div>
+                <p class="text-[10px] text-gray-400 leading-tight mt-0.5">
+                    <span v-if="pushBadge.needsHomeScreenInstall.value" class="text-amber-700 font-medium">
+                        iPhone: instala desde <strong>Compartir → Pantalla de inicio</strong>
+                    </span>
+                    <span v-else-if="!pushBadge.isSupported.value">
+                        No soportado en este navegador
+                    </span>
+                    <span v-else>
+                        {{ copy.description }}
+                    </span>
+                </p>
+            </div>
+        </div>
+        <div
+            v-if="pushBadge.isSupported.value && !pushBadge.needsHomeScreenInstall.value"
+            class="flex items-center gap-1.5 shrink-0 ml-auto"
+        >
+            <button
+                v-if="!pushBadge.isSubscribed.value"
+                type="button"
+                :disabled="pushBadge.loading.value"
+                @click="handleEnablePush"
+                class="px-3 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+                :class="copy.btnCls"
+            >
+                <i class="fas fa-bell text-[10px]"></i>
+                <span>{{ pushBadge.loading.value ? 'Activando...' : copy.enableLabel }}</span>
+            </button>
+            <template v-else>
+                <button
+                    type="button"
+                    :disabled="pushBadge.loading.value"
+                    @click="handleTestPush"
+                    class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50 transition-colors"
+                    :class="copy.btnCls"
+                    title="Enviar notificación de prueba"
+                >
+                    <i :class="`fas ${copy.testIcon} text-[10px]`"></i>
+                    <span>Probar</span>
+                </button>
+                <button
+                    type="button"
+                    :disabled="pushBadge.loading.value"
+                    @click="handleDisablePush"
+                    class="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-100 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                >
+                    Desactivar
+                </button>
+            </template>
+        </div>
+    </div>
+
+    <!-- Modo estándar / embebido en modal (DeliveryView, etc.) -->
+    <div
+        v-else-if="!isConfigMode"
+        :class="
+            embedded
+                ? 'flex flex-col gap-3'
+                : ['bg-white px-4 py-3 rounded-2xl border shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5', copy.borderCls]
+        "
     >
         <div class="flex items-start gap-2.5 min-w-0">
             <span
-                class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
                 :class="pushBadge.isSubscribed.value ? copy.iconActiveCls : 'bg-gray-100 text-gray-500'"
             >
                 <i :class="pushBadge.isSubscribed.value ? 'fas fa-bell' : 'fas fa-bell-slash'" class="text-xs"></i>
@@ -117,7 +247,7 @@ watch(
                         {{ pushBadge.isSubscribed.value ? 'Activo' : 'Inactivo' }}
                     </span>
                 </div>
-                <p class="text-[11px] text-gray-500 mt-0.5">
+                <p class="text-[11px] text-gray-500 mt-0.5 leading-relaxed">
                     <span v-if="pushBadge.needsHomeScreenInstall.value" class="text-amber-700 font-medium">
                         En iPhone instala la app primero: <strong>Compartir → Agregar a pantalla de inicio</strong> y ábrela desde ese ícono.
                     </span>
@@ -132,15 +262,16 @@ watch(
         </div>
         <div
             v-if="pushBadge.isSupported.value && !pushBadge.needsHomeScreenInstall.value"
-            class="flex flex-wrap items-center gap-1.5 shrink-0"
+            class="flex flex-wrap items-center gap-2 shrink-0"
+            :class="embedded ? 'pt-1' : ''"
         >
             <button
                 v-if="!pushBadge.isSubscribed.value"
                 type="button"
                 :disabled="pushBadge.loading.value"
                 @click="handleEnablePush"
-                class="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
-                :class="copy.btnCls"
+                class="px-3.5 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+                :class="[copy.btnCls, embedded ? 'w-full' : '']"
             >
                 <i class="fas fa-bell text-[10px]"></i>
                 <span>{{ pushBadge.loading.value ? 'Activando...' : copy.enableLabel }}</span>
@@ -150,8 +281,8 @@ watch(
                     type="button"
                     :disabled="pushBadge.loading.value"
                     @click="handleTestPush"
-                    class="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
-                    :class="copy.btnCls"
+                    class="px-3.5 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+                    :class="[copy.btnCls, embedded ? 'flex-1' : '']"
                 >
                     <i :class="`fas ${copy.testIcon} text-[10px]`"></i>
                     <span>Probar</span>
@@ -160,7 +291,8 @@ watch(
                     type="button"
                     :disabled="pushBadge.loading.value"
                     @click="handleDisablePush"
-                    class="px-3 py-1.5 rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 text-xs font-bold cursor-pointer disabled:opacity-50"
+                    class="px-3.5 py-2 rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 text-xs font-bold cursor-pointer disabled:opacity-50"
+                    :class="embedded ? 'flex-1' : ''"
                 >
                     Desactivar
                 </button>

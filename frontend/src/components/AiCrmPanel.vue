@@ -6,7 +6,6 @@ import { state } from '@/legacy/core/state.js';
 import { toast, showConfirmModal } from '@/legacy/components/ui.js';
 import { useUiStore } from '@/stores/ui.js';
 import AiCrmInbox from './AiCrmInbox.vue';
-import PushAlertsBar from './PushAlertsBar.vue';
 
 const uiStore = useUiStore();
 
@@ -1072,9 +1071,6 @@ onUnmounted(() => {
                 </button>
             </div>
         </div>
-
-        <!-- Alertas Push y Badge nativo en pantalla de inicio (iOS / Android PWA) -->
-        <PushAlertsBar mode="whatsapp" />
 
         <!-- Mini-métricas Operativas del CRM (Hoy) -->
         <div v-if="crmMetrics && uiStore.hasFeature('aiCrmInbox')" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
