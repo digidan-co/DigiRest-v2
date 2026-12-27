@@ -64,6 +64,9 @@ const selectedMessageIds = ref([]);
 const isDeletingMessages = ref(false);
 
 const draftMessage = ref('');
+const editingName = ref(false);
+const draftContactName = ref('');
+const savingName = ref(false);
 const simComposerRole = ref('customer');
 const useTemplateComposer = ref(false);
 const selectedTemplateKey = ref('');
@@ -253,6 +256,8 @@ async function loadConversations(append = false) {
 
 async function selectConversation(conv) {
     if (!conv?.id) return;
+    editingName.value = false;
+    draftContactName.value = '';
     selectedId.value = conv.id;
     useTemplateComposer.value = false;
     simComposerRole.value = 'customer';
@@ -278,6 +283,44 @@ async function selectConversation(conv) {
     }
 }
 
+function startRename() {
+    if (!selectedConv.value) return;
+    draftContactName.value = String(selectedConv.value.customer_name || selectedConv.value.wa_phone || '').trim();
+    editingName.value = true;
+}
+
+function cancelRename() {
+    editingName.value = false;
+    draftContactName.value = '';
+}
+
+async function saveContactName() {
+    if (!selectedConv.value?.id || savingName.value) return;
+    const name = draftContactName.value.trim();
+    if (name.length < 2) {
+        toast('Ingresa un nombre válido (mínimo 2 caracteres).', 'warning');
+        return;
+    }
+    savingName.value = true;
+    try {
+        const res = await ApiClient.patch(`/ai-crm/conversations/${encodeURIComponent(selectedConv.value.id)}/name`, { name });
+        const updatedName = String(res?.customerName || name);
+        if (res?.conversation) {
+            selectedConv.value = res.conversation;
+            upsertConversationInList(res.conversation);
+        } else {
+            selectedConv.value.customer_name = updatedName;
+            upsertConversationInList(selectedConv.value);
+        }
+        editingName.value = false;
+        toast('Nombre del contacto actualizado.', 'success');
+    } catch (err) {
+        toast(extractError(err, 'No se pudo actualizar el nombre.'), 'error');
+    } finally {
+        savingName.value = false;
+    }
+}
+
 function closeConversationPanel() {
     selectedId.value = null;
     selectedConv.value = null;
@@ -288,6 +331,8 @@ function closeConversationPanel() {
     oldestMessageRowId.value = 0;
     selectionMode.value = false;
     selectedMessageIds.value = [];
+    editingName.value = false;
+    draftContactName.value = '';
 }
 
 function capsuleStateIcon(conv) {
@@ -1045,17 +1090,55 @@ onUnmounted(() => {
                                 >
                                     <i class="fas fa-arrow-left text-[10px]"></i>
                                 </button>
-                                <h4 class="text-xs font-bold text-gray-800 truncate min-w-0">{{ selectedConv.customer_name || selectedConv.wa_phone }}</h4>
-                                <span :class="['px-1.5 py-0 rounded-full text-[9px] font-bold border inline-flex items-center gap-1 shrink-0 whitespace-nowrap', convBadge(selectedConv).classes]">
-                                    <i v-if="selectedConv.humanRequested || selectedConv.human_requested_at" class="fas fa-headset text-[8.5px]"></i>
-                                    {{ convBadge(selectedConv).text }}
-                                </span>
-                                <span
-                                    v-if="selectedConv.isSimulated || selectedConv.is_simulated"
-                                    class="px-1.5 py-0 rounded-full text-[9px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0 whitespace-nowrap"
-                                >
-                                    Sim
-                                </span>
+                                <template v-if="editingName">
+                                    <input
+                                        v-model="draftContactName"
+                                        type="text"
+                                        maxlength="80"
+                                        class="min-w-0 flex-1 px-2 py-0.5 text-xs font-semibold text-gray-900 bg-white border border-indigo-500 rounded-md outline-none"
+                                        placeholder="Nombre del contacto"
+                                        @keyup.enter="saveContactName"
+                                        @keyup.esc="cancelRename"
+                                    />
+                                    <button
+                                        type="button"
+                                        :disabled="savingName"
+                                        @click="saveContactName"
+                                        class="w-5 h-5 inline-flex items-center justify-center rounded border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer shrink-0 disabled:opacity-50"
+                                        title="Guardar nombre"
+                                    >
+                                        <i class="fas fa-check text-[9.5px]"></i>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        @click="cancelRename"
+                                        class="w-5 h-5 inline-flex items-center justify-center rounded border border-gray-200 bg-white text-gray-500 hover:bg-gray-100 cursor-pointer shrink-0"
+                                        title="Cancelar"
+                                    >
+                                        <i class="fas fa-times text-[9.5px]"></i>
+                                    </button>
+                                </template>
+                                <template v-else>
+                                    <h4 class="text-xs font-bold text-gray-800 truncate min-w-0">{{ selectedConv.customer_name || selectedConv.wa_phone }}</h4>
+                                    <button
+                                        type="button"
+                                        @click="startRename"
+                                        class="w-5 h-5 inline-flex items-center justify-center rounded text-gray-400 hover:text-gray-700 hover:bg-gray-200/70 cursor-pointer shrink-0"
+                                        title="Editar nombre del contacto"
+                                    >
+                                        <i class="fas fa-pen text-[9px]"></i>
+                                    </button>
+                                    <span :class="['px-1.5 py-0 rounded-full text-[9px] font-bold border inline-flex items-center gap-1 shrink-0 whitespace-nowrap', convBadge(selectedConv).classes]">
+                                        <i v-if="selectedConv.humanRequested || selectedConv.human_requested_at" class="fas fa-headset text-[8.5px]"></i>
+                                        {{ convBadge(selectedConv).text }}
+                                    </span>
+                                    <span
+                                        v-if="selectedConv.isSimulated || selectedConv.is_simulated"
+                                        class="px-1.5 py-0 rounded-full text-[9px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0 whitespace-nowrap"
+                                    >
+                                        Sim
+                                    </span>
+                                </template>
                             </div>
 
                             <div class="crm-thread-actions">

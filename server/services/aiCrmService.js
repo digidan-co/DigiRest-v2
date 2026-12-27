@@ -1420,33 +1420,119 @@ async function isSimulatedConversation(conv) {
     return Boolean(simMsg);
 }
 
+function sanitizeContactDisplayName(raw) {
+    return String(raw || '')
+        .replace(/[\x00-\x1F\x7F]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 100);
+}
+
+function getContactLookupKey(waId) {
+    if (isBsuid(waId)) return String(waId).trim();
+    const digits = normalizePhone(waId);
+    return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+
+async function upsertSyncedContactName(waId, rawName, source = 'meta_sync', io = null) {
+    const cleanId = normalizeWaIdentifier(waId);
+    const fullName = sanitizeContactDisplayName(rawName);
+    if (!cleanId || !fullName) return null;
+    const key = getContactLookupKey(cleanId);
+    if (!key) return null;
+
+    try {
+        if (source === 'meta_sync') {
+            const prev = await getAsync('SELECT source FROM crm_contact_names WHERE wa_key = ?', [key]);
+            if (prev?.source === 'manual') return null;
+        }
+        await runAsync(
+            `INSERT INTO crm_contact_names (wa_key, full_name, source, updated_at)
+             VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+             ON CONFLICT(wa_key) DO UPDATE SET full_name = excluded.full_name, source = excluded.source, updated_at = CURRENT_TIMESTAMP`,
+            [key, fullName, source]
+        );
+
+        let updatedConvs = [];
+        if (isBsuid(cleanId)) {
+            await runAsync(`UPDATE crm_conversations SET customer_name = ?, updated_at = CURRENT_TIMESTAMP WHERE wa_phone = ?`, [fullName, cleanId]);
+            updatedConvs = await allAsync(`SELECT * FROM crm_conversations WHERE wa_phone = ?`, [cleanId]);
+        } else if (key.length === 10) {
+            await runAsync(
+                `UPDATE crm_conversations SET customer_name = ?, updated_at = CURRENT_TIMESTAMP
+                 WHERE COALESCE(is_simulated, 0) = 0
+                   AND REPLACE(REPLACE(REPLACE(REPLACE(wa_phone, '+', ''), ' ', ''), '-', ''), '(', '') LIKE ?`,
+                [fullName, `%${key}`]
+            );
+            updatedConvs = await allAsync(
+                `SELECT * FROM crm_conversations
+                 WHERE COALESCE(is_simulated, 0) = 0
+                   AND REPLACE(REPLACE(REPLACE(REPLACE(wa_phone, '+', ''), ' ', ''), '-', ''), '(', '') LIKE ?`,
+                [`%${key}`]
+            );
+        }
+        if (io && updatedConvs.length > 0) {
+            for (const cRow of updatedConvs) {
+                io.to(CRM_INBOX_ROOMS).emit('crm_conversation_updated', {
+                    ...cRow,
+                    optedOut: Boolean(cRow.opted_out),
+                    aiMuted: Boolean(cRow.ai_muted),
+                    isSimulated: Boolean(cRow.is_simulated),
+                    within24h: isWithin24Hours(cRow.last_customer_msg_at),
+                    humanRequested: Boolean(cRow.human_requested_at),
+                });
+            }
+        }
+    } catch {}
+    return fullName;
+}
+
 async function getOrCreateConversation(waPhone, profileName = '', isSimulated = false) {
     const phone = normalizeWaIdentifier(waPhone);
     if (!phone) throw new Error('Número o identificador WhatsApp inválido');
 
     let conv = await getAsync('SELECT * FROM crm_conversations WHERE wa_phone = ?', [phone]);
     const matchedCustomer = isBsuid(phone) ? null : await matchCustomerByPhone(phone);
+    const key = getContactLookupKey(phone);
+    let savedName = '';
+    if (!isSimulated && key) {
+        try {
+            const s = await getAsync('SELECT full_name FROM crm_contact_names WHERE wa_key = ?', [key]);
+            savedName = sanitizeContactDisplayName(s?.full_name);
+        } catch {}
+    }
+    const cleanProfile = sanitizeContactDisplayName(profileName);
+    const customerName = sanitizeContactDisplayName(matchedCustomer?.name);
+    const preferredName = savedName || customerName || cleanProfile || phone;
+    const hasAuthoritative = Boolean(savedName || customerName);
 
     if (!conv) {
         const id = crypto.randomUUID();
-        const displayName = profileName || matchedCustomer?.name || phone;
         await runAsync(
             `INSERT INTO crm_conversations (id, customer_id, wa_phone, customer_name, status, is_simulated)
              VALUES (?, ?, ?, ?, 'bot', ?)`,
-            [id, matchedCustomer?.phone || null, phone, displayName, isSimulated ? 1 : 0]
+            [id, matchedCustomer?.phone || null, phone, preferredName, isSimulated ? 1 : 0]
         );
         conv = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [id]);
-    } else if ((profileName && (!conv.customer_name || conv.customer_name === conv.wa_phone)) || (!conv.customer_id && matchedCustomer) || (isSimulated && !conv.is_simulated)) {
-        await runAsync(
-            `UPDATE crm_conversations
-             SET customer_name = COALESCE(NULLIF(?, ''), customer_name),
-                 customer_id = COALESCE(?, customer_id),
-                 is_simulated = CASE WHEN ? = 1 THEN 1 ELSE is_simulated END,
-                 updated_at = CURRENT_TIMESTAMP
-             WHERE id = ?`,
-            [profileName || matchedCustomer?.name || '', matchedCustomer?.phone || null, isSimulated ? 1 : 0, conv.id]
-        );
-        conv = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [conv.id]);
+    } else {
+        const curName = sanitizeContactDisplayName(conv.customer_name);
+        const shouldUpdateName =
+            !isSimulated &&
+            preferredName &&
+            preferredName !== phone &&
+            (!curName || curName === conv.wa_phone || (hasAuthoritative && curName !== preferredName));
+        if (shouldUpdateName || (!conv.customer_id && matchedCustomer) || (isSimulated && !conv.is_simulated)) {
+            await runAsync(
+                `UPDATE crm_conversations
+                 SET customer_name = CASE WHEN ? = 1 THEN ? ELSE customer_name END,
+                     customer_id = COALESCE(?, customer_id),
+                     is_simulated = CASE WHEN ? = 1 THEN 1 ELSE is_simulated END,
+                     updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ?`,
+                [shouldUpdateName ? 1 : 0, preferredName, matchedCustomer?.phone || null, isSimulated ? 1 : 0, conv.id]
+            );
+            conv = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [conv.id]);
+        }
     }
     return conv;
 }
@@ -2392,8 +2478,26 @@ async function processWebhookPayload(payload, io = null, botFeatureEnabled = tru
                 continue;
             }
 
-            if (field === 'history' || field === 'smb_app_state_sync') {
-                console.log(`ℹ️ [AI-CRM Coexistence] Evento ${field} recibido correctamente.`);
+            if (field === 'history') {
+                console.log(`ℹ️ [AI-CRM Coexistence] Evento history recibido correctamente.`);
+                continue;
+            }
+
+            if (field === 'smb_app_state_sync') {
+                const items = Array.isArray(value?.state_sync) ? value.state_sync : [];
+                let syncedCount = 0;
+                for (const item of items) {
+                    if (item?.type !== 'contact' || !item?.contact) continue;
+                    if (String(item?.action || '').toLowerCase() === 'remove') continue;
+                    const ct = item.contact;
+                    const ctId = String(ct.phone_number || ct.user_id || '').trim();
+                    const fullName = String(ct.full_name || ct.first_name || '').trim();
+                    if (ctId && fullName) {
+                        const saved = await upsertSyncedContactName(ctId, fullName, 'meta_sync', io);
+                        if (saved) syncedCount++;
+                    }
+                }
+                console.log(`ℹ️ [AI-CRM Coexistence] smb_app_state_sync: ${syncedCount} contacto(s) sincronizado(s).`);
                 continue;
             }
 
@@ -3026,6 +3130,8 @@ module.exports = {
     inferAiProvider,
     resolveAiApiKeyMeta,
     normalizePhone,
+    sanitizeContactDisplayName,
+    upsertSyncedContactName,
     parseSqliteDate,
     isWithin24Hours,
     isWithinBusinessHours,

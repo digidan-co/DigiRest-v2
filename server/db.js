@@ -526,6 +526,13 @@ function initSchema() {
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS crm_contact_names (
+        wa_key TEXT PRIMARY KEY,
+        full_name TEXT NOT NULL,
+        source TEXT DEFAULT 'meta_sync',
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE TABLE IF NOT EXISTS crm_conversations (
         id TEXT PRIMARY KEY,
         customer_id TEXT,

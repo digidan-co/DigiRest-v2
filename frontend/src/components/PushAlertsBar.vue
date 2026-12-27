@@ -150,26 +150,26 @@ watch(
     <!-- Modo compacto en Configuración (al lado de "Estado del Restaurante") -->
     <div
         v-if="isConfigMode && isAllowedConfigRole"
-        class="w-full h-full flex items-center justify-between gap-3 bg-gray-50 border border-gray-200/80 px-4 py-2.5 rounded-xl shadow-xs"
+        class="w-full h-full flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-gray-50 border border-gray-200/80 px-4 py-3 sm:py-2.5 rounded-xl shadow-xs"
     >
-        <div class="flex items-center gap-2.5 min-w-0">
+        <div class="flex items-start sm:items-center gap-2.5 min-w-0 flex-1">
             <span
-                class="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+                class="w-8 h-8 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 sm:mt-0"
                 :class="pushBadge.isSubscribed.value ? copy.iconActiveCls : 'bg-gray-200/70 text-gray-500'"
             >
-                <i :class="pushBadge.isSubscribed.value ? 'fas fa-bell' : 'fas fa-bell-slash'" class="text-[11px]"></i>
+                <i :class="pushBadge.isSubscribed.value ? 'fas fa-bell' : 'fas fa-bell-slash'" class="text-xs sm:text-[11px]"></i>
             </span>
-            <div class="min-w-0">
-                <div class="flex items-center gap-1.5">
-                    <h4 class="font-bold text-gray-800 text-xs leading-tight whitespace-nowrap">{{ copy.title }}</h4>
+            <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-1.5">
+                    <h4 class="font-bold text-gray-800 text-xs leading-tight">{{ copy.title }}</h4>
                     <span
-                        class="text-[9px] font-bold px-1.5 py-0.5 rounded-full"
+                        class="text-[9px] font-bold px-1.5 py-0.5 rounded-full shrink-0"
                         :class="pushBadge.isSubscribed.value ? copy.badgeActiveCls : 'bg-gray-200/80 text-gray-600'"
                     >
                         {{ pushBadge.isSubscribed.value ? 'Activo' : 'Inactivo' }}
                     </span>
                 </div>
-                <p class="text-[10px] text-gray-400 leading-tight mt-0.5">
+                <p class="text-[11px] sm:text-[10px] text-gray-400 leading-snug mt-0.5">
                     <span v-if="pushBadge.needsHomeScreenInstall.value" class="text-amber-700 font-medium">
                         iPhone: instala desde <strong>Compartir → Pantalla de inicio</strong>
                     </span>
@@ -184,14 +184,14 @@ watch(
         </div>
         <div
             v-if="pushBadge.isSupported.value && !pushBadge.needsHomeScreenInstall.value"
-            class="flex items-center gap-1.5 shrink-0 ml-auto"
+            class="flex items-center gap-2 sm:gap-1.5 shrink-0 w-full sm:w-auto sm:ml-auto"
         >
             <button
                 v-if="!pushBadge.isSubscribed.value"
                 type="button"
                 :disabled="pushBadge.loading.value"
                 @click="handleEnablePush"
-                class="px-3 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+                class="w-full sm:w-auto justify-center px-3 py-2 sm:py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
                 :class="copy.btnCls"
             >
                 <i class="fas fa-bell text-[10px]"></i>
@@ -202,7 +202,7 @@ watch(
                     type="button"
                     :disabled="pushBadge.loading.value"
                     @click="handleTestPush"
-                    class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50 transition-colors"
+                    class="flex-1 sm:flex-none justify-center px-3 sm:px-2.5 py-2 sm:py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 sm:gap-1 cursor-pointer disabled:opacity-50 transition-colors whitespace-nowrap"
                     :class="copy.btnCls"
                     title="Enviar notificación de prueba"
                 >
@@ -213,7 +213,7 @@ watch(
                     type="button"
                     :disabled="pushBadge.loading.value"
                     @click="handleDisablePush"
-                    class="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-100 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                    class="flex-1 sm:flex-none justify-center px-3 sm:px-2.5 py-2 sm:py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-100 text-[11px] font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
                 >
                     Desactivar
                 </button>

@@ -25,6 +25,8 @@ const {
     inferAiProvider,
     resolveAiApiKeyMeta,
     normalizePhone,
+    sanitizeContactDisplayName,
+    upsertSyncedContactName,
     isWithin24Hours,
     validateAiEndpoint,
     parseOrderNotifyStatuses,
@@ -1633,6 +1635,40 @@ module.exports = function (io) {
             return res.json({ success: true, conversation: enriched });
         } catch (err) {
             return res.status(500).json({ error: 'Error actualizando silencio de IA en la conversación' });
+        }
+    });
+
+    router.patch('/conversations/:id/name', verifyToken, requireRole(['admin', 'cajero']), checkFeature('aiCrmInbox'), async (req, res) => {
+        try {
+            const { id } = req.params;
+            const conv = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [id]);
+            if (!conv) return res.status(404).json({ error: 'Conversación no encontrada' });
+            const cleanName = sanitizeContactDisplayName(req.body?.name);
+            if (cleanName.length < 2) return res.status(400).json({ error: 'Ingresa un nombre válido (mínimo 2 caracteres).' });
+
+            const isSim = await isSimulatedConversation(conv);
+            if (!isSim) {
+                await upsertSyncedContactName(conv.wa_phone, cleanName, 'manual', io);
+                if (conv.customer_id) {
+                    await runAsync('UPDATE customers SET name = ? WHERE phone = ?', [cleanName, conv.customer_id]).catch(() => {});
+                }
+            } else {
+                await runAsync('UPDATE crm_conversations SET customer_name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [cleanName, id]);
+            }
+
+            const updated = await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [id]);
+            const enriched = {
+                ...updated,
+                optedOut: Boolean(updated.opted_out),
+                aiMuted: Boolean(updated.ai_muted),
+                isSimulated: isSim,
+                within24h: isWithin24Hours(updated.last_customer_msg_at),
+                humanRequested: Boolean(updated.human_requested_at),
+            };
+            if (io) io.to(CRM_INBOX_ROOMS).emit('crm_conversation_updated', enriched);
+            return res.json({ success: true, conversation: enriched, customerName: cleanName });
+        } catch (err) {
+            return res.status(500).json({ error: 'Error actualizando nombre del contacto' });
         }
     });
 
