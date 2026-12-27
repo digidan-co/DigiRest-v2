@@ -1283,9 +1283,9 @@ async function triggerHumanHandoff({ configRow, conversation, reason = '', io = 
             title: 'DigiRest · Atención humana',
             body: `${updatedConv.customer_name || updatedConv.wa_phone || 'Un cliente'} solicita asesor: ${String(reason || 'Revisar chat').slice(0, 100)}`,
             url: '/',
-            tag: 'digirest-wa-handoff',
+            tag: `digirest-wa-handoff-${updatedConv.id}-${Date.now()}`,
             urgent: true,
-        }).catch(() => {});
+        }).catch((err) => console.warn('[DigiRest Push Handoff]', err?.message || err));
     }
     return updatedConv;
 }
@@ -2607,8 +2607,9 @@ async function processWebhookPayload(payload, io = null, botFeatureEnabled = tru
                         title: `WhatsApp · ${senderLabel}`,
                         body: extracted.text.slice(0, 140),
                         url: '/',
-                        tag: 'digirest-wa-msg',
-                    }).catch(() => {});
+                        tag: `digirest-wa-${conv.id}-${saved?.message?.id ? String(saved.message.id).slice(-6) : Date.now()}`,
+                        urgent: true,
+                    }).catch((err) => console.warn('[DigiRest Push WA]', err?.message || err));
                 }
 
                 if (botFeatureEnabled) {

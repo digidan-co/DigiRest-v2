@@ -210,7 +210,7 @@ async function deliverToSubscriptions(subs, payloadBuilder) {
                 await webpush.sendNotification(
                     { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
                     JSON.stringify(payloadObj),
-                    { TTL: 60 * 60 * 24, urgency: payloadObj.urgent ? 'high' : 'normal' }
+                    { TTL: 60 * 60 * 24, urgency: payloadObj.urgent === false ? 'normal' : 'high' }
                 );
                 sent += 1;
             } catch (err) {
@@ -229,7 +229,7 @@ async function deliverToSubscriptions(subs, payloadBuilder) {
     return { sent, failed, removed };
 }
 
-async function sendPushToRoles({ roles, title, body, url = '/', tag = 'digirest-alert', urgent = false }) {
+async function sendPushToRoles({ roles, title, body, url = '/', tag = '', urgent = true }) {
     const roleList = expandRoleList(roles);
     if (!roleList.length) return { sent: 0, failed: 0, removed: 0 };
 
@@ -254,13 +254,13 @@ async function sendPushToRoles({ roles, title, body, url = '/', tag = 'digirest-
         title: String(title || 'DigiRest').slice(0, 80),
         body: String(body || 'Tienes una nueva notificación.').slice(0, 180),
         url,
-        tag,
+        tag: tag || `digirest-alert-${Date.now()}`,
         badgeCount: Math.max(1, Number(sub.pending_badge_count || 1)),
-        urgent: Boolean(urgent),
+        urgent: urgent !== false,
     }));
 }
 
-async function sendPushToAllSubscribers({ title, body, url = '/', tag = 'digirest-wa-msg', urgent = false }) {
+async function sendPushToAllSubscribers({ title, body, url = '/', tag = '', urgent = true }) {
     return sendPushToRoles({
         roles: MANAGEMENT_PUSH_ROLES,
         title,

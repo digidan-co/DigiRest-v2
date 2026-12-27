@@ -1,5 +1,5 @@
 // Service Worker Robusto para DigiRest v2 (POS Offline Resilient)
-const CACHE_VERSION = 'pos-v2-cache-v11';
+const CACHE_VERSION = 'pos-v2-cache-v12';
 const APP_SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 
@@ -255,8 +255,10 @@ self.addEventListener('push', (event) => {
         body: payload.body,
         icon: '/img/push-icon-round.png',
         badge: '/img/push-badge.png',
-        tag: payload.tag || 'digirest-wa-msg',
+        tag: payload.tag || `digirest-${Date.now()}`,
         renotify: true,
+        vibrate: [150, 80, 150],
+        timestamp: Date.now(),
         requireInteraction: Boolean(payload.urgent),
         data: { url: payload.url || '/' },
     });
