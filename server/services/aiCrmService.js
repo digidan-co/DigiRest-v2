@@ -2490,8 +2490,8 @@ async function processWebhookPayload(payload, io = null, botFeatureEnabled = tru
                     if (item?.type !== 'contact' || !item?.contact) continue;
                     if (String(item?.action || '').toLowerCase() === 'remove') continue;
                     const ct = item.contact;
-                    const ctId = String(ct.phone_number || ct.user_id || '').trim();
-                    const fullName = String(ct.full_name || ct.first_name || '').trim();
+                    const ctId = String(ct.phone_number || ct.wa_id || ct.user_id || '').trim();
+                    const fullName = String(ct.full_name || [ct.first_name, ct.last_name].filter(Boolean).join(' ') || '').trim();
                     if (ctId && fullName) {
                         const saved = await upsertSyncedContactName(ctId, fullName, 'meta_sync', io);
                         if (saved) syncedCount++;

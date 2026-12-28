@@ -862,6 +862,171 @@ module.exports = function (io) {
         },
     ];
 
+    function buildAndValidateMetaTemplate(input, isEdit = false) {
+        const name = String(input?.name || '').trim();
+        const category = String(input?.category || 'UTILITY').trim().toUpperCase();
+        const language = String(input?.language || 'es_CO').trim();
+        const headerText = String(input?.headerText || '').trim();
+        const bodyText = String(input?.bodyText || '').trim();
+        const footerText = String(input?.footerText || '').trim();
+        const headerExample = String(input?.headerExample || '').trim();
+        const rawExamples = Array.isArray(input?.bodyExamples)
+            ? input.bodyExamples
+            : Array.isArray(input?.examples)
+                ? input.examples
+                : [];
+
+        if (!isEdit) {
+            if (!/^[a-z0-9_]{1,512}$/.test(name)) {
+                return { ok: false, error: 'El nombre debe contener solo minúsculas, números y guión bajo (_), sin espacios ni tildes.' };
+            }
+            if (!['UTILITY', 'MARKETING', 'AUTHENTICATION'].includes(category)) {
+                return { ok: false, error: 'Categoría inválida (usa UTILITY, MARKETING o AUTHENTICATION).' };
+            }
+            if (!/^[a-z]{2}(_[A-Z]{2})?$/.test(language)) {
+                return { ok: false, error: 'Idioma inválido (ej: es, es_CO, es_MX, en_US).' };
+            }
+        }
+        if (headerText.length > 60) return { ok: false, error: 'El encabezado no puede superar 60 caracteres.' };
+        if (/[\r\n]/.test(headerText)) return { ok: false, error: 'El encabezado debe estar en una sola línea.' };
+        const headerVars = [...headerText.matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map((m) => Number(m[1]));
+        if (headerVars.length > 1 || (headerVars.length === 1 && headerVars[0] !== 1)) {
+            return { ok: false, error: 'El encabezado admite máximo una variable: {{1}}.' };
+        }
+        if (headerVars.length === 1 && !headerExample) {
+            return { ok: false, error: 'Indica un valor de ejemplo para la variable {{1}} del encabezado.' };
+        }
+        if (bodyText.length < 1 || bodyText.length > 1024) {
+            return { ok: false, error: 'El cuerpo del mensaje es obligatorio y debe tener máximo 1024 caracteres.' };
+        }
+        if (/^\{\{\s*\d+\s*\}\}/.test(bodyText) || /\{\{\s*\d+\s*\}\}\s*[.!?]?$/.test(bodyText)) {
+            return { ok: false, error: 'Meta rechaza plantillas cuyo cuerpo inicia o termina directamente con una variable {{n}}.' };
+        }
+        if (/\}\}\s*\{\{/.test(bodyText)) {
+            return { ok: false, error: 'No puedes colocar dos variables pegadas (ej: {{1}} {{2}}); añade texto entre ellas.' };
+        }
+        const bodyVarNums = [...bodyText.matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map((m) => Number(m[1]));
+        const uniqueSorted = [...new Set(bodyVarNums)].sort((a, b) => a - b);
+        for (let i = 0; i < uniqueSorted.length; i++) {
+            if (uniqueSorted[i] !== i + 1) {
+                return { ok: false, error: `Las variables del cuerpo deben ser secuenciales empezando en {{1}} (falta {{${i + 1}}}).` };
+            }
+        }
+        const bodyExamples = [];
+        for (let i = 0; i < uniqueSorted.length; i++) {
+            const ex = String(rawExamples[i] ?? '').trim();
+            if (!ex) return { ok: false, error: `Debes escribir un ejemplo real para la variable {{${i + 1}}}.` };
+            bodyExamples.push(ex.slice(0, 120));
+        }
+        if (footerText.length > 60) return { ok: false, error: 'El pie de página no puede superar 60 caracteres.' };
+        if (/\{\{/.test(footerText)) return { ok: false, error: 'Meta no permite variables {{n}} en el pie de página.' };
+
+        const components = [];
+        if (headerText) {
+            const hComp = { type: 'HEADER', format: 'TEXT', text: headerText };
+            if (headerVars.length === 1) hComp.example = { header_text: [headerExample.slice(0, 60)] };
+            components.push(hComp);
+        }
+        const bComp = { type: 'BODY', text: bodyText };
+        if (bodyExamples.length > 0) bComp.example = { body_text: [bodyExamples] };
+        components.push(bComp);
+        if (footerText) components.push({ type: 'FOOTER', text: footerText });
+        return { ok: true, name, category, language, headerText, bodyText, footerText, components };
+    }
+
+    router.post('/templates', verifyToken, requireRole(['admin']), checkFeature('aiCrmTemplates'), async (req, res) => {
+        try {
+            const current = await ensureConfigRow();
+            const wabaId = String(current.waba_id || '').trim();
+            const rawToken = decryptSecret(current.access_token_enc);
+            if (!wabaId || !rawToken) return res.status(400).json({ error: 'Conecta primero tu línea de WhatsApp (WABA ID y Token activos).' });
+            if (!/^[0-9]{5,30}$/.test(wabaId)) return res.status(400).json({ error: 'WABA ID inválido' });
+            const parsed = buildAndValidateMetaTemplate(req.body, false);
+            if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+
+            const metaRes = await axios.post(
+                `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(wabaId)}/message_templates`,
+                { name: parsed.name, category: parsed.category, language: parsed.language, components: parsed.components },
+                { headers: { Authorization: `Bearer ${rawToken}`, 'Content-Type': 'application/json' }, timeout: 15000, maxRedirects: 0, validateStatus: () => true }
+            );
+            if (metaRes.status < 200 || metaRes.status >= 300) {
+                const metaErr = metaRes.data?.error?.error_user_msg || metaRes.data?.error?.message || `Estado ${metaRes.status}`;
+                return res.status(400).json({ error: metaErr });
+            }
+            const id = crypto.randomUUID();
+            const metaId = metaRes.data?.id ? String(metaRes.data.id) : null;
+            const status = String(metaRes.data?.status || 'PENDING');
+            await runAsync(
+                `INSERT INTO crm_templates (id, meta_template_id, name, category, language, status, body_text, components_json, synced_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+                [id, metaId, parsed.name, parsed.category, parsed.language, status, parsed.bodyText, JSON.stringify(parsed.components)]
+            );
+            const saved = await getAsync('SELECT * FROM crm_templates WHERE id = ?', [id]);
+            return res.status(201).json({ success: true, data: saved });
+        } catch (err) {
+            return res.status(502).json({ error: err.message || 'Error creando plantilla en Meta' });
+        }
+    });
+
+    router.patch('/templates/:metaId', verifyToken, requireRole(['admin']), checkFeature('aiCrmTemplates'), async (req, res) => {
+        try {
+            const metaId = String(req.params.metaId || '').trim();
+            if (!/^[0-9]{5,30}$/.test(metaId)) return res.status(400).json({ error: 'ID de plantilla Meta inválido' });
+            const current = await ensureConfigRow();
+            const rawToken = decryptSecret(current.access_token_enc);
+            if (!rawToken) return res.status(400).json({ error: 'Conecta primero tu línea de WhatsApp.' });
+            const parsed = buildAndValidateMetaTemplate(req.body, true);
+            if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+
+            const metaRes = await axios.post(
+                `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(metaId)}`,
+                { components: parsed.components },
+                { headers: { Authorization: `Bearer ${rawToken}`, 'Content-Type': 'application/json' }, timeout: 15000, maxRedirects: 0, validateStatus: () => true }
+            );
+            if (metaRes.status < 200 || metaRes.status >= 300) {
+                const metaErr = metaRes.data?.error?.error_user_msg || metaRes.data?.error?.message || `Estado ${metaRes.status}`;
+                return res.status(400).json({ error: metaErr });
+            }
+            await runAsync(
+                `UPDATE crm_templates SET body_text = ?, components_json = ?, status = 'PENDING', synced_at = CURRENT_TIMESTAMP WHERE meta_template_id = ? OR id = ?`,
+                [parsed.bodyText, JSON.stringify(parsed.components), metaId, metaId]
+            );
+            const updated = await getAsync('SELECT * FROM crm_templates WHERE meta_template_id = ? OR id = ? LIMIT 1', [metaId, metaId]);
+            return res.json({ success: true, data: updated });
+        } catch (err) {
+            return res.status(502).json({ error: err.message || 'Error editando plantilla en Meta' });
+        }
+    });
+
+    router.post('/sync-contacts', verifyToken, requireRole(['admin']), checkFeature('aiCrmInbox'), async (_req, res) => {
+        try {
+            const current = await ensureConfigRow();
+            const phoneNumberId = String(current.phone_number_id || '').trim();
+            const rawToken = decryptSecret(current.access_token_enc);
+            if (!phoneNumberId || !rawToken) return res.status(400).json({ error: 'Conecta primero tu número de WhatsApp en Conexión Meta.' });
+            if (!/^[0-9]{5,30}$/.test(phoneNumberId)) return res.status(400).json({ error: 'Phone Number ID inválido' });
+
+            const metaRes = await axios.post(
+                `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(phoneNumberId)}/smb_app_data`,
+                { messaging_product: 'whatsapp', sync_type: 'smb_app_state_sync' },
+                { headers: { Authorization: `Bearer ${rawToken}`, 'Content-Type': 'application/json' }, timeout: 15000, maxRedirects: 0, validateStatus: () => true }
+            );
+            if (metaRes.status < 200 || metaRes.status >= 300) {
+                const metaErr = metaRes.data?.error?.error_user_msg || metaRes.data?.error?.message || `Estado ${metaRes.status}`;
+                return res.status(400).json({
+                    error: `${metaErr} — Nota: Meta solo permite solicitar smb_app_state_sync en números en modo Coexistence (dentro de las primeras 24h tras la vinculación) y con el campo de webhook smb_app_state_sync suscrito.`,
+                });
+            }
+            return res.json({
+                success: true,
+                requestId: metaRes.data?.request_id || null,
+                message: 'Solicitud enviada a Meta. Los nombres de contactos llegarán vía webhook (smb_app_state_sync) si Coexistence está activo.',
+            });
+        } catch (err) {
+            return res.status(502).json({ error: err.message || 'Error solicitando sincronización de contactos a Meta' });
+        }
+    });
+
     router.post('/templates/install-recommended', verifyToken, requireRole(['admin']), checkFeature('aiCrmTemplates'), async (req, res) => {
         try {
             const current = await ensureConfigRow();

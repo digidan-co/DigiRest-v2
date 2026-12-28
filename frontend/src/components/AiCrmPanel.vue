@@ -6,6 +6,7 @@ import { state } from '@/legacy/core/state.js';
 import { toast, showConfirmModal } from '@/legacy/components/ui.js';
 import { useUiStore } from '@/stores/ui.js';
 import AiCrmInbox from './AiCrmInbox.vue';
+import HsmTemplateModal from './HsmTemplateModal.vue';
 
 const uiStore = useUiStore();
 
@@ -686,6 +687,24 @@ function installRecommendedTemplates() {
         null,
         'Instalar'
     );
+}
+
+const tplModalOpen = ref(false);
+const editingTpl = ref(null);
+
+function openCreateTemplate() {
+    editingTpl.value = null;
+    tplModalOpen.value = true;
+}
+
+function openEditTemplate(tpl) {
+    editingTpl.value = tpl;
+    tplModalOpen.value = true;
+}
+
+async function onTemplateSaved(_tpl, mode) {
+    toast(mode === 'edit' ? 'Cambios enviados a revisión en Meta (PENDING).' : 'Plantilla enviada a revisión en Meta.', 'success');
+    await loadTemplates();
 }
 
 async function copyText(value, label) {
@@ -2506,22 +2525,30 @@ onUnmounted(() => {
                 <div class="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                         type="button"
+                        @click="openCreateTemplate"
+                        class="btn-system-primary px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shrink-0"
+                    >
+                        <i class="fas fa-plus"></i>
+                        Nueva plantilla
+                    </button>
+                    <button
+                        type="button"
                         @click="installRecommendedTemplates"
                         :disabled="isInstallingTemplates || isSyncingTemplates"
                         class="px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50 shrink-0"
                         title="Crea automáticamente en Meta las 3 plantillas de utilidad recomendadas (sin marketing)"
                     >
                         <i :class="['fas', isInstallingTemplates ? 'fa-spinner fa-spin' : 'fa-magic']"></i>
-                        {{ isInstallingTemplates ? 'Instalando...' : 'Instalar Plantillas recomendadas' }}
+                        {{ isInstallingTemplates ? 'Instalando...' : 'Instalar Recomendadas' }}
                     </button>
                     <button
                         type="button"
                         @click="syncTemplates"
                         :disabled="isSyncingTemplates || isInstallingTemplates"
-                        class="btn-system-primary px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50 shrink-0"
+                        class="px-3.5 py-2.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-xs font-bold flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50 shrink-0"
                     >
-                        <i :class="['fas fa-rotate', isSyncingTemplates ? 'fa-spin' : '']"></i>
-                        {{ isSyncingTemplates ? 'Sincronizando...' : (isMasterAdmin ? 'Sincronizar Plantillas de Meta' : 'Sincronizar Plantillas') }}
+                        <i :class="['fas', isSyncingTemplates ? 'fa-spinner fa-spin' : 'fa-rotate']"></i>
+                        {{ isSyncingTemplates ? 'Sincronizando...' : 'Sincronizar' }}
                     </button>
                 </div>
             </div>
@@ -2545,6 +2572,7 @@ onUnmounted(() => {
                             <th class="p-3.5">Idioma</th>
                             <th class="p-3.5">Estado</th>
                             <th class="p-3.5">Vista Previa</th>
+                            <th class="p-3.5 text-right">Acción</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-gray-100">
@@ -2558,10 +2586,23 @@ onUnmounted(() => {
                                 </span>
                             </td>
                             <td class="p-3.5 text-gray-600 max-w-md truncate" :title="tpl.body_text">{{ tpl.body_text || '—' }}</td>
+                            <td class="p-3.5 text-right">
+                                <button
+                                    v-if="tpl.meta_template_id"
+                                    type="button"
+                                    class="px-2.5 py-1 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-[11px] font-bold cursor-pointer"
+                                    title="Editar plantilla en Meta"
+                                    @click="openEditTemplate(tpl)"
+                                >
+                                    <i class="fas fa-pen mr-1"></i>Editar
+                                </button>
+                                <span v-else class="text-[10px] text-gray-400">—</span>
+                            </td>
                         </tr>
                     </tbody>
                 </table>
             </div>
+            <HsmTemplateModal :open="tplModalOpen" :template="editingTpl" @close="tplModalOpen = false" @saved="onTemplateSaved" />
         </div>
 
         <!-- SUB-TAB: BANDEJA EN VIVO (FASE 1 / 1.5) -->

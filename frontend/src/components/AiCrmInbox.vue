@@ -67,6 +67,21 @@ const draftMessage = ref('');
 const editingName = ref(false);
 const draftContactName = ref('');
 const savingName = ref(false);
+const syncingContacts = ref(false);
+
+async function triggerSyncContacts() {
+    if (syncingContacts.value) return;
+    syncingContacts.value = true;
+    try {
+        const res = await ApiClient.post('/ai-crm/sync-contacts', {});
+        toast(res?.message || 'Solicitud enviada a Meta para sincronizar nombres de contactos.', 'success');
+        setTimeout(() => { loadConversations(); }, 3500);
+    } catch (err) {
+        toast(err?.message || 'No se pudo solicitar la sincronización de contactos.', 'error');
+    } finally {
+        syncingContacts.value = false;
+    }
+}
 const simComposerRole = ref('customer');
 const useTemplateComposer = ref(false);
 const selectedTemplateKey = ref('');
@@ -841,6 +856,17 @@ onUnmounted(() => {
                 >
                     <i class="fas fa-flask"></i>
                     {{ showSimulator ? 'Ocultar Simulador' : 'Simulador IA' }}
+                </button>
+                <button
+                    v-if="isAdmin"
+                    type="button"
+                    @click="triggerSyncContacts"
+                    :disabled="syncingContacts"
+                    class="px-2.5 py-1.5 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    title="Solicita a Meta Coexistence los nombres de tu agenda de WhatsApp Business (smb_app_state_sync)"
+                >
+                    <i :class="['fas fa-address-book', syncingContacts ? 'fa-spin' : '']"></i>
+                    {{ syncingContacts ? 'Sincronizando...' : 'Sincronizar contactos' }}
                 </button>
                 <button
                     type="button"
