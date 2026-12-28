@@ -711,6 +711,7 @@ function selectProvider(provider) {
     }
 }
 
+const instructionsModalOpen = ref(false);
 function restoreDefaultInstructions() {
     form.systemInstructions = defaultInstructionsRef.value;
     toast('Instrucciones óptimas restauradas. Recuerda guardar los cambios.', 'success');
@@ -2333,13 +2334,23 @@ onUnmounted(() => {
                             <label class="text-xs font-bold text-gray-700">
                                 {{ isMasterAdmin ? 'Instrucciones del Restaurante (Prompt / Guardrails)' : 'Instrucciones de Atención del Restaurante' }}
                             </label>
-                            <button
-                                type="button"
-                                @click="restoreDefaultInstructions"
-                                class="text-[11px] font-bold text-indigo-600 hover:text-indigo-700 cursor-pointer"
-                            >
-                                <i class="fas fa-wand-magic-sparkles mr-1"></i>Restaurar sugeridas
-                            </button>
+                            <div class="flex items-center gap-2">
+                                <button
+                                    type="button"
+                                    @click="instructionsModalOpen = true"
+                                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-gray-200 bg-white text-[11px] font-bold text-gray-600 hover:bg-gray-50 hover:text-indigo-600 cursor-pointer"
+                                    title="Abrir editor ampliado"
+                                >
+                                    <i class="fas fa-expand text-[10px]"></i>Ampliar
+                                </button>
+                                <button
+                                    type="button"
+                                    @click="restoreDefaultInstructions"
+                                    class="text-[11px] font-bold text-indigo-600 hover:text-indigo-700 cursor-pointer"
+                                >
+                                    <i class="fas fa-wand-magic-sparkles mr-1"></i>Restaurar sugeridas
+                                </button>
+                            </div>
                         </div>
                         <textarea
                             v-model="form.systemInstructions"
@@ -2736,6 +2747,51 @@ onUnmounted(() => {
                         <i :class="['fas', isAcceptingDpa ? 'fa-spinner fa-spin' : 'fa-check']"></i>
                         {{ isAcceptingDpa ? 'Registrando...' : 'Aceptar Acuerdo y Continuar' }}
                     </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Modal Ampliado de Instrucciones IA -->
+        <div
+            v-if="instructionsModalOpen"
+            class="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
+            @click.self="instructionsModalOpen = false"
+        >
+            <div class="bg-white rounded-2xl border border-gray-200 max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden shadow-2xl">
+                <div class="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between gap-3">
+                    <h4 class="text-sm font-bold text-gray-900">
+                        {{ isMasterAdmin ? 'Instrucciones del Restaurante (Prompt / Guardrails)' : 'Instrucciones de Atención del Restaurante' }}
+                    </h4>
+                    <button type="button" @click="instructionsModalOpen = false" class="text-gray-400 hover:text-gray-800 cursor-pointer">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+                <div class="p-5 flex-1 flex flex-col gap-2.5 overflow-hidden">
+                    <p class="text-xs text-gray-500">Edita cómodamente las reglas, tono y políticas del restaurante. Luego recuerda pulsar Guardar Configuración.</p>
+                    <textarea
+                        v-model="form.systemInstructions"
+                        rows="16"
+                        class="w-full flex-1 px-4 py-3 rounded-xl border border-gray-200 text-xs font-mono leading-relaxed focus:outline-none focus:ring-2 focus:ring-gray-900/10 focus:border-gray-400"
+                    ></textarea>
+                    <div class="flex items-center justify-between pt-1">
+                        <span class="text-[11px] text-gray-500 tabular-nums">{{ String(form.systemInstructions || '').length }} caracteres</span>
+                        <div class="flex items-center gap-2">
+                            <button
+                                type="button"
+                                @click="restoreDefaultInstructions"
+                                class="px-3 py-1.5 rounded-xl border border-gray-200 text-xs font-bold text-indigo-600 hover:bg-indigo-50 cursor-pointer"
+                            >
+                                Restaurar sugeridas
+                            </button>
+                            <button
+                                type="button"
+                                @click="instructionsModalOpen = false"
+                                class="px-4 py-1.5 rounded-xl bg-gray-900 hover:bg-gray-800 text-white text-xs font-bold cursor-pointer"
+                            >
+                                Listo
+                            </button>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
