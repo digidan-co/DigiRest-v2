@@ -7,6 +7,7 @@ import { toast, showConfirmModal } from '@/legacy/components/ui.js';
 import { useUiStore } from '@/stores/ui.js';
 import AiCrmInbox from './AiCrmInbox.vue';
 import HsmTemplateModal from './HsmTemplateModal.vue';
+import EmailSettingsPanel from './EmailSettingsPanel.vue';
 
 const uiStore = useUiStore();
 
@@ -1288,6 +1289,19 @@ onUnmounted(() => {
             >
                 <i class="fas fa-star text-xs"></i>
                 Reseñas Web
+            </button>
+            <button
+                type="button"
+                @click="activeSubTab = 'email'"
+                :class="[
+                    'px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer',
+                    activeSubTab === 'email'
+                        ? 'btn-system-primary shadow-xs'
+                        : 'text-gray-600 hover:bg-gray-100'
+                ]"
+            >
+                <i class="fas fa-envelope text-xs"></i>
+                Correo y Pagos IMAP
             </button>
         </div>
 
@@ -2608,6 +2622,11 @@ onUnmounted(() => {
         <!-- SUB-TAB: BANDEJA EN VIVO (FASE 1 / 1.5) -->
         <div v-if="uiStore.hasFeature('aiCrmInbox')" v-show="!isAdmin || activeSubTab === 'inbox'">
             <AiCrmInbox :templates="templates" :is-admin="isAdmin" @open-templates="activeSubTab = 'templates'" />
+        </div>
+
+        <!-- SUB-TAB: CORREO Y PAGOS IMAP -->
+        <div v-if="isAdmin" v-show="activeSubTab === 'email'">
+            <EmailSettingsPanel />
         </div>
 
         <!-- SUB-TAB: RESEÑAS WEB -->

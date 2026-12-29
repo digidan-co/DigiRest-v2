@@ -340,6 +340,7 @@ const promotionsCombosRouter = require('./routes/promotions-combos')(io);
 const couponsCampaignsRouter = require('./routes/coupons-campaigns')(io);
 const aiCrmRouter = require('./routes/ai-crm')(io);
 const pushRouter = require('./routes/push')(verifyToken);
+const emailRouter = require('./routes/email')(db, verifyToken, requireRole);
 const botRemindersRouter = require('./routes/bot-reminders')(io);
 const checkFeature = require('./middleware/checkFeature');
 const { getFeatures } = require('./config/features');
@@ -373,6 +374,7 @@ app.use('/api', authorizationsRouter);
 app.use('/api/bot-reminders', botRemindersRouter);
 app.use('/api/ai-crm', checkFeature('aiCrm'), aiCrmRouter);
 app.use('/api/push', pushRouter);
+app.use('/api/email', emailRouter);
 
 // SaaS Manager — estado de suscripción, webhook firmado y anuncios desde panel.digidan.co
 const saasService = require('./saasService');
