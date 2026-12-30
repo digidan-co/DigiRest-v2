@@ -13,7 +13,7 @@ const { getColombiaDayRangeUTC, getColombiaDateString } = require('../utils/date
 const saasService = require('../saasService');
 const { sendPushToAllSubscribers, sendPushToRoles } = require('./pushService');
 
-const GRAPH_VERSION = 'v21.0';
+const GRAPH_VERSION = (process.env.META_GRAPH_VERSION || 'v27.0').trim();
 const CRM_INBOX_ROOMS = ['admin', 'cajero', 'supervisor'];
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const BOT_DEBOUNCE_MS = 4000; // Ventana deslizante (3-5 s) para agrupar ráfagas de mensajes
