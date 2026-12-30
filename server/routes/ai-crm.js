@@ -1187,6 +1187,50 @@ module.exports = function (io) {
     // ============================================================
     // 5. PHASE 1: OMNICHANNEL INBOX, REPLY, TEMPLATES & SIMULATOR
     // ============================================================
+    let fxCache = null;
+    router.get('/fx-rate', verifyToken, requireRole(['admin', 'cajero']), checkFeature('aiCrmInbox'), async (_req, res) => {
+        const now = Date.now();
+        if (fxCache && now - fxCache.fetchedAt < 3600000) {
+            return res.json({ success: true, data: fxCache });
+        }
+        try {
+            const trmRes = await fetch(
+                'https://www.datos.gov.co/resource/32sa-8pi3.json?$limit=1&$order=vigenciadesde%20DESC',
+                { signal: AbortSignal.timeout(5000) }
+            );
+            if (trmRes.ok) {
+                const arr = await trmRes.json();
+                const rate = Number(arr?.[0]?.valor);
+                if (Number.isFinite(rate) && rate > 500) {
+                    fxCache = {
+                        rate,
+                        source: 'TRM oficial (Superfinanciera)',
+                        updatedAt: String(arr?.[0]?.vigenciadesde || '').slice(0, 10) || new Date().toISOString().slice(0, 10),
+                        fetchedAt: now,
+                    };
+                    return res.json({ success: true, data: fxCache });
+                }
+            }
+        } catch (_) {}
+        try {
+            const erRes = await fetch('https://open.er-api.com/v6/latest/USD', { signal: AbortSignal.timeout(5000) });
+            if (erRes.ok) {
+                const json = await erRes.json();
+                const rate = Number(json?.rates?.COP);
+                if (Number.isFinite(rate) && rate > 500) {
+                    fxCache = {
+                        rate,
+                        source: 'ExchangeRate-API',
+                        updatedAt: String(json?.time_last_update_utc || new Date().toISOString()).slice(0, 16),
+                        fetchedAt: now,
+                    };
+                    return res.json({ success: true, data: fxCache });
+                }
+            }
+        } catch (_) {}
+        return res.status(502).json({ error: 'No se pudo consultar la tasa USD/COP en línea.' });
+    });
+
     router.get('/metrics', verifyToken, requireRole(['admin', 'cajero']), checkFeature('aiCrmInbox'), async (_req, res) => {
         try {
             const metrics = await getCrmMetricsSummary();

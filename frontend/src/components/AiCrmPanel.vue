@@ -419,6 +419,32 @@ async function loadMetrics() {
     }
 }
 
+const fxState = ref(null);
+const fxLoading = ref(false);
+const fxError = ref('');
+
+async function loadLiveFxRate() {
+    fxLoading.value = true;
+    fxError.value = '';
+    try {
+        const res = await ApiClient.get('/ai-crm/fx-rate');
+        if (res?.data && Number(res.data.rate) > 0) {
+            fxState.value = res.data;
+        } else {
+            fxError.value = res?.error || 'Sin conexión';
+        }
+    } catch (_) {
+        fxError.value = 'Error TRM';
+    } finally {
+        fxLoading.value = false;
+    }
+}
+
+function formatCopFromUsd(usd) {
+    if (!fxState.value) return '';
+    return Math.round(Number(usd || 0) * fxState.value.rate).toLocaleString('es-CO');
+}
+
 async function loadReviews() {
     if (!isEnabledAndAdmin.value) return;
     isLoadingReviews.value = true;
@@ -1171,8 +1197,9 @@ onUnmounted(() => {
         <div
             v-if="isAdmin && crmMetrics?.metaMonthly && uiStore.hasFeature('aiCrmInbox')"
             :class="[
-                'grid grid-cols-1 md:grid-cols-3 gap-2.5 px-3.5 py-2.5 rounded-xl border shadow-xs text-[11px] transition-colors',
-                form.saasAiPolicy?.quota_exceeded
+                'grid grid-cols-1 gap-2.5 px-3.5 py-2.5 rounded-xl border shadow-xs text-[11px] transition-colors',
+                uiStore.hasFeature('aiCrmBot') ? 'md:grid-cols-3' : 'md:grid-cols-2',
+                (uiStore.hasFeature('aiCrmBot') && form.saasAiPolicy?.quota_exceeded)
                     ? 'bg-rose-50/70 border-rose-200'
                     : (crmMetrics.metaMonthly.extraMessages > 0 ? 'bg-orange-50/50 border-orange-200' : 'bg-white border-gray-100')
             ]"
@@ -1180,13 +1207,13 @@ onUnmounted(() => {
             <!-- Plan IA actual -->
             <div class="flex items-center justify-between gap-2 md:border-r md:border-gray-100 md:pr-3">
                 <div class="min-w-0">
-                    <p class="text-[9.5px] font-bold uppercase text-gray-400">Plan IA actual</p>
+                    <p class="text-[9.5px] font-bold uppercase text-gray-400">{{ uiStore.hasFeature('aiCrmBot') ? 'Plan IA actual' : 'Plan WhatsApp' }}</p>
                     <p class="text-xs font-extrabold text-gray-800 truncate">
                         {{ form.saasAiPolicy?.managed && form.saasAiPolicy?.plan_nombre ? form.saasAiPolicy.plan_nombre : 'Sin plan asignado (Piloto)' }}
                     </p>
                 </div>
                 <span
-                    v-if="form.saasAiPolicy?.extra_ai_credits > 0"
+                    v-if="uiStore.hasFeature('aiCrmBot') && form.saasAiPolicy?.extra_ai_credits > 0"
                     class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap shrink-0"
                     :title="form.saasAiPolicy.next_bag_expiry ? `Próximo vencimiento: ${form.saasAiPolicy.next_bag_expiry}` : 'Créditos prepago extra'"
                 >
@@ -1195,7 +1222,7 @@ onUnmounted(() => {
             </div>
 
             <!-- Consumo IA mes -->
-            <div class="space-y-1 md:border-r md:border-gray-100 md:px-3">
+            <div v-if="uiStore.hasFeature('aiCrmBot')" class="space-y-1 md:border-r md:border-gray-100 md:px-3">
                 <div class="flex items-center justify-between gap-2">
                     <span class="font-bold text-gray-600">Consumo IA (mes)</span>
                     <span class="font-extrabold font-mono whitespace-nowrap" :class="form.saasAiPolicy?.quota_exceeded ? 'text-rose-700' : 'text-gray-800'">
@@ -1259,7 +1286,7 @@ onUnmounted(() => {
                         v-if="crmMetrics.metaMonthly.extraMessages > 0"
                         class="font-bold text-orange-700 whitespace-nowrap"
                     >
-                        +{{ Number(crmMetrics.metaMonthly.extraMessages).toLocaleString('es-CO') }} (~${{ Number(crmMetrics.metaMonthly.estimatedExtraCop || 0).toLocaleString('es-CO') }})
+                        +{{ Number(crmMetrics.metaMonthly.extraMessages).toLocaleString('es-CO') }} (~${{ Number(crmMetrics.metaMonthly.estimatedExtraUsd || 0).toFixed(2) }} USD<template v-if="fxState"> ≈ ${{ formatCopFromUsd(crmMetrics.metaMonthly.estimatedExtraUsd) }} COP</template>)
                     </span>
                     <span
                         v-else
@@ -1267,6 +1294,21 @@ onUnmounted(() => {
                     >
                         {{ Number(crmMetrics.metaMonthly.remainingFree || 0).toLocaleString('es-CO') }} gratis
                     </span>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px]">
+                    <button
+                        type="button"
+                        :disabled="fxLoading"
+                        @click="loadLiveFxRate"
+                        class="rounded border border-gray-200 bg-gray-50 px-1.5 py-0.5 font-semibold text-gray-600 hover:bg-gray-100 disabled:opacity-50 cursor-pointer"
+                        :title="fxState ? `${fxState.source} (${fxState.updatedAt}): 1 USD = $${fxState.rate.toLocaleString('es-CO')} COP · clic para actualizar` : 'Consultar tasa oficial USD → COP en línea'"
+                    >
+                        {{ fxLoading ? 'Consultando...' : (fxState ? 'Actualizar COP' : 'Ver en COP') }}
+                    </button>
+                    <span v-if="fxState" class="font-mono text-gray-500" :title="`${fxState.source} (${fxState.updatedAt})`">
+                        ≈ ${{ Math.round(Number(crmMetrics.metaMonthly.rateUsd || 0.002) * fxState.rate).toLocaleString('es-CO') }} COP/msg (TRM ${{ Math.round(fxState.rate).toLocaleString('es-CO') }})
+                    </span>
+                    <span v-else-if="fxError" class="text-rose-600">{{ fxError }}</span>
                 </div>
             </div>
         </div>
@@ -1285,26 +1327,37 @@ onUnmounted(() => {
                     <strong>{{ crmMetrics.metaMonthly.extraMessages > 0 ? 'Cupo gratis de Meta superado' : 'Te acercas al límite gratis de Meta' }}</strong>
                     ({{ Number(crmMetrics.metaMonthly.serviceSent || 0).toLocaleString('es-CO') }}/{{ Number(crmMetrics.metaMonthly.freeLimit || 1000).toLocaleString('es-CO') }}).
                     Recuerda que <strong>debiste registrar tu tarjeta en Meta</strong> para seguir usando el servicio.
-                    Desde el mensaje 1.001 se cobra <strong>${{ Number(crmMetrics.metaMonthly.rateUsd || 0.002).toFixed(4) }} USD (~${{ Math.round(Number(crmMetrics.metaMonthly.rateCop || 7)).toLocaleString('es-CO') }} COP)</strong> c/u (tarifa Meta CO 2027).
+                    Desde el mensaje 1.001 se cobra <strong>${{ Number(crmMetrics.metaMonthly.rateUsd || 0.002).toFixed(4) }} USD</strong> c/u (tarifa Meta CO 2027).
                 </div>
             </div>
-            <span
-                :class="[
-                    'shrink-0 rounded-full border px-2.5 py-1 font-mono text-[10.5px] font-bold',
-                    crmMetrics.metaMonthly.extraMessages > 0 ? 'border-orange-300 bg-white text-orange-800' : 'border-amber-300 bg-white text-amber-800'
-                ]"
-            >
-                <template v-if="crmMetrics.metaMonthly.extraMessages > 0">
-                    +{{ Number(crmMetrics.metaMonthly.extraMessages).toLocaleString('es-CO') }} extra · ~${{ Number(crmMetrics.metaMonthly.estimatedExtraUsd || 0).toFixed(2) }} USD (~${{ Number(crmMetrics.metaMonthly.estimatedExtraCop || 0).toLocaleString('es-CO') }} COP)
-                </template>
-                <template v-else>
-                    Tarifa 2027: $2,00 USD (~${{ Math.round(1000 * Number(crmMetrics.metaMonthly.rateCop || 6.9)).toLocaleString('es-CO') }} COP) / 1.000 extra
-                </template>
-            </span>
+            <div class="flex shrink-0 flex-wrap items-center gap-1.5">
+                <span
+                    :class="[
+                        'rounded-full border px-2.5 py-1 font-mono text-[10.5px] font-bold',
+                        crmMetrics.metaMonthly.extraMessages > 0 ? 'border-orange-300 bg-white text-orange-800' : 'border-amber-300 bg-white text-amber-800'
+                    ]"
+                >
+                    <template v-if="crmMetrics.metaMonthly.extraMessages > 0">
+                        +{{ Number(crmMetrics.metaMonthly.extraMessages).toLocaleString('es-CO') }} extra · ~${{ Number(crmMetrics.metaMonthly.estimatedExtraUsd || 0).toFixed(2) }} USD<template v-if="fxState"> ≈ ${{ formatCopFromUsd(crmMetrics.metaMonthly.estimatedExtraUsd) }} COP</template>
+                    </template>
+                    <template v-else>
+                        Tarifa 2027: $2.00 USD<template v-if="fxState"> ≈ ${{ formatCopFromUsd(2) }} COP</template> / 1.000 extra
+                    </template>
+                </span>
+                <button
+                    type="button"
+                    :disabled="fxLoading"
+                    @click="loadLiveFxRate"
+                    class="rounded-full border border-current/25 bg-white px-2.5 py-1 text-[10.5px] font-semibold hover:bg-gray-50 disabled:opacity-50 cursor-pointer"
+                    :title="fxState ? `${fxState.source} (${fxState.updatedAt}): 1 USD = $${fxState.rate.toLocaleString('es-CO')} COP` : 'Consultar TRM USD → COP en línea'"
+                >
+                    {{ fxLoading ? '...' : (fxState ? '↻ COP' : 'Ver en COP') }}
+                </button>
+            </div>
         </div>
 
         <div
-            v-if="isAdmin && form.saasAiPolicy?.managed && form.saasAiPolicy?.limite_mensajes_mes > 0 && uiStore.hasFeature('aiCrmInbox') && (form.saasAiPolicy.quota_exceeded || ((Number(form.saasAiPolicy.usage?.mensajes_count || 0) / Math.max(form.saasAiPolicy.limite_mensajes_mes, Number(form.saasAiPolicy.usage?.mensajes_count || 0) + Number(form.saasAiPolicy.extra_ai_credits || 0))) >= 0.8))"
+            v-if="isAdmin && uiStore.hasFeature('aiCrmBot') && form.saasAiPolicy?.managed && form.saasAiPolicy?.limite_mensajes_mes > 0 && uiStore.hasFeature('aiCrmInbox') && (form.saasAiPolicy.quota_exceeded || ((Number(form.saasAiPolicy.usage?.mensajes_count || 0) / Math.max(form.saasAiPolicy.limite_mensajes_mes, Number(form.saasAiPolicy.usage?.mensajes_count || 0) + Number(form.saasAiPolicy.extra_ai_credits || 0))) >= 0.8))"
             :class="[
                 'flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-[11px]',
                 form.saasAiPolicy.quota_exceeded ? 'border-rose-300 bg-rose-50 text-rose-900' : 'border-amber-200 bg-amber-50 text-amber-900'

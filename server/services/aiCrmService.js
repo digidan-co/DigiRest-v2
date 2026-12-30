@@ -3233,20 +3233,19 @@ async function checkAndSendQuotaAlerts(policy = null, metaSnapshot = null) {
     try {
         const meta = metaSnapshot || (await getCrmMetricsSummary().then((m) => m?.metaMonthly).catch(() => null));
         if (!meta) return;
-        const rateCopLabel = `~$${Math.round(Number(meta.rateCop || meta.rateUsd * meta.usdToCop)).toLocaleString('es-CO')} COP`;
         const metaPct = meta.freeLimit > 0 ? Math.round((meta.serviceSent / meta.freeLimit) * 100) : 0;
 
         for (const level of [100, 95, 80]) {
             if (metaPct >= level && (await tryClaimQuotaAlert(`meta:${meta.month}:${level}`))) {
                 const isOver = level >= 100;
                 const extraTxt = meta.extraMessages > 0
-                    ? ` Llevas +${Number(meta.extraMessages).toLocaleString('es-CO')} extra (~$${Number(meta.estimatedExtraUsd).toFixed(2)} USD / ~$${Number(meta.estimatedExtraCop).toLocaleString('es-CO')} COP).`
+                    ? ` Llevas +${Number(meta.extraMessages).toLocaleString('es-CO')} extra (~$${Number(meta.estimatedExtraUsd).toFixed(2)} USD).`
                     : '';
                 // Solo administradores (no meseros, cocina ni cajeros)
                 sendPushToRoles({
                     roles: ['admin'],
                     title: isOver ? 'Meta WhatsApp · Límite gratis alcanzado' : `Meta WhatsApp · ${meta.serviceSent}/${meta.freeLimit} resp. gratis`,
-                    body: `${isOver ? 'Superaste' : 'Te acercas a'} las ${Number(meta.freeLimit).toLocaleString('es-CO')} resp. gratis/mes. Recuerda tener tarjeta registrada en Meta; cada extra cuesta $${Number(meta.rateUsd).toFixed(4)} USD (${rateCopLabel}) tarifa 2027.${extraTxt}`,
+                    body: `${isOver ? 'Superaste' : 'Te acercas a'} las ${Number(meta.freeLimit).toLocaleString('es-CO')} resp. gratis/mes. Recuerda tener tarjeta registrada en Meta; cada extra cuesta $${Number(meta.rateUsd).toFixed(4)} USD (tarifa 2027).${extraTxt}`,
                     url: '/',
                     tag: `digirest-meta-quota-${meta.month}-${level}`,
                     urgent: level >= 95,
@@ -3261,7 +3260,7 @@ async function checkAndSendQuotaAlerts(policy = null, metaSnapshot = null) {
                 sendPushToRoles({
                     roles: ['admin'],
                     title: `Meta WhatsApp · +${milestone.toLocaleString('es-CO')} msgs extra`,
-                    body: `Acumulas ${Number(meta.extraMessages).toLocaleString('es-CO')} msgs sobre el cupo gratis (~$${Number(meta.estimatedExtraUsd).toFixed(2)} USD / ~$${Number(meta.estimatedExtraCop).toLocaleString('es-CO')} COP, tarifa Meta CO 2027).`,
+                    body: `Acumulas ${Number(meta.extraMessages).toLocaleString('es-CO')} msgs sobre el cupo gratis (~$${Number(meta.estimatedExtraUsd).toFixed(2)} USD, tarifa Meta CO 2027).`,
                     url: '/',
                     tag: `digirest-meta-extra-${meta.month}-${milestone}`,
                     urgent: false,
