@@ -191,6 +191,23 @@ function scrollToBottom() {
     });
 }
 
+function convLastMsgTs(c) {
+    const d1 = parseDateSafe(c?.last_message_at)?.getTime() || 0;
+    const d2 = parseDateSafe(c?.last_customer_msg_at)?.getTime() || 0;
+    return Math.max(d1, d2) || parseDateSafe(c?.created_at)?.getTime() || 0;
+}
+
+const sortedConversations = computed(() =>
+    [...conversations.value].sort((a, b) => {
+        const diff = convLastMsgTs(b) - convLastMsgTs(a);
+        if (diff !== 0) return diff;
+        const aUnread = Number(a?.unread_count || 0);
+        const bUnread = Number(b?.unread_count || 0);
+        if ((bUnread > 0 ? 1 : 0) !== (aUnread > 0 ? 1 : 0)) return bUnread > 0 ? 1 : -1;
+        return bUnread - aUnread;
+    })
+);
+
 function parseDateSafe(val) {
     if (!val) return null;
     const str = String(val).trim();
@@ -1019,7 +1036,7 @@ onUnmounted(() => {
                         ]"
                     >
                         <div
-                            v-for="conv in conversations"
+                            v-for="conv in sortedConversations"
                             :key="conv.id"
                             @click="selectConversation(conv)"
                             :class="[

@@ -1280,7 +1280,7 @@ module.exports = function (io) {
                  FROM crm_conversations c
                  LEFT JOIN customers cu ON cu.phone = c.customer_id
                  ${whereClause}
-                 ORDER BY COALESCE(c.last_message_at, c.created_at) DESC
+                 ORDER BY datetime(COALESCE(c.last_message_at, c.last_customer_msg_at, c.created_at)) DESC, COALESCE(c.unread_count, 0) DESC
                  LIMIT ? OFFSET ?`,
                 [...params, limit + 1, offset]
             );
