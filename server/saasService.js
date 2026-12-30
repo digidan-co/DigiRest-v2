@@ -308,7 +308,7 @@ async function getAiPolicy(forceRefresh = false) {
     return { managed: false };
 }
 
-async function reportAiUsage({ conversationId = '', model = '', inputTokens = 0, outputTokens = 0, cachedInputTokens = 0, messagesCount = 1 } = {}) {
+async function reportAiUsage({ conversationId = '', model = '', inputTokens = 0, outputTokens = 0, cachedInputTokens = 0, messagesCount = 1, metaUsage = null } = {}) {
     const { url, key } = getSaasConfig();
     if (!url || !key) return null;
     try {
@@ -321,6 +321,7 @@ async function reportAiUsage({ conversationId = '', model = '', inputTokens = 0,
                 outputTokens: Math.max(0, Math.round(Number(outputTokens) || 0)),
                 cachedInputTokens: Math.max(0, Math.round(Number(cachedInputTokens) || 0)),
                 messagesCount: Math.max(1, Math.round(Number(messagesCount) || 1)),
+                metaUsage: metaUsage || null,
             },
             {
                 headers: {

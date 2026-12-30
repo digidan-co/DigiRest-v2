@@ -1167,36 +1167,82 @@ onUnmounted(() => {
             </div>
         </div>
 
-        <!-- Contador Mensual Compacto de Mensajes de Servicio (Meta 1.000/mes) -->
+        <!-- Resumen Plan IA + Consumo IA + Consumo Mensual Meta (1.000/mes) -->
         <div
             v-if="isAdmin && crmMetrics?.metaMonthly && uiStore.hasFeature('aiCrmInbox')"
-            :title="`Estimado referencial Meta Cloud API (IA: ${crmMetrics.metaMonthly.serviceBot} · Manual: ${crmMetrics.metaMonthly.serviceHuman} · Plantillas mes: ${crmMetrics.metaMonthly.templatesSent}). Extras a ~$${crmMetrics.metaMonthly.rateUsd} USD/msg en Colombia; plantillas fuera de 24h o marketing se facturan aparte.`"
             :class="[
-                'px-3 py-1.5 rounded-xl border shadow-xs flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-[11px] transition-colors',
-                crmMetrics.metaMonthly.extraMessages > 0
-                    ? 'bg-orange-50/70 border-orange-200'
-                    : (crmMetrics.metaMonthly.usagePercent >= 80 ? 'bg-amber-50/70 border-amber-200' : 'bg-white border-gray-100')
+                'grid grid-cols-1 md:grid-cols-3 gap-2.5 px-3.5 py-2.5 rounded-xl border shadow-xs text-[11px] transition-colors',
+                form.saasAiPolicy?.quota_exceeded
+                    ? 'bg-rose-50/70 border-rose-200'
+                    : (crmMetrics.metaMonthly.extraMessages > 0 ? 'bg-orange-50/50 border-orange-200' : 'bg-white border-gray-100')
             ]"
         >
-            <div class="flex items-center gap-2 min-w-0">
-                <i
-                    :class="[
-                        'fab fa-whatsapp text-xs shrink-0',
-                        crmMetrics.metaMonthly.extraMessages > 0
-                            ? 'text-orange-600'
-                            : (crmMetrics.metaMonthly.usagePercent >= 80 ? 'text-amber-600' : 'text-emerald-600')
-                    ]"
-                ></i>
-                <span class="font-bold text-gray-700 whitespace-nowrap">
-                    Meta {{ formatMetaMonth(crmMetrics.metaMonthly.month) }}
-                </span>
-                <span class="text-[10px] text-gray-400 whitespace-nowrap hidden sm:inline">
-                    (IA: {{ crmMetrics.metaMonthly.serviceBot }} · Manual: {{ crmMetrics.metaMonthly.serviceHuman }}<template v-if="crmMetrics.metaMonthly.templatesSent > 0"> · Plant.: {{ crmMetrics.metaMonthly.templatesSent }}</template>)
+            <!-- Plan IA actual -->
+            <div class="flex items-center justify-between gap-2 md:border-r md:border-gray-100 md:pr-3">
+                <div class="min-w-0">
+                    <p class="text-[9.5px] font-bold uppercase text-gray-400">Plan IA actual</p>
+                    <p class="text-xs font-extrabold text-gray-800 truncate">
+                        {{ form.saasAiPolicy?.managed && form.saasAiPolicy?.plan_nombre ? form.saasAiPolicy.plan_nombre : 'Sin plan asignado (Piloto)' }}
+                    </p>
+                </div>
+                <span
+                    v-if="form.saasAiPolicy?.extra_ai_credits > 0"
+                    class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap shrink-0"
+                    :title="form.saasAiPolicy.next_bag_expiry ? `Próximo vencimiento: ${form.saasAiPolicy.next_bag_expiry}` : 'Créditos prepago extra'"
+                >
+                    +{{ Number(form.saasAiPolicy.extra_ai_credits).toLocaleString('es-CO') }} extra
                 </span>
             </div>
 
-            <div class="flex items-center gap-2.5 ml-auto">
-                <div class="w-20 sm:w-32 h-1.5 rounded-full bg-gray-100 overflow-hidden shrink-0">
+            <!-- Consumo IA mes -->
+            <div class="space-y-1 md:border-r md:border-gray-100 md:px-3">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="font-bold text-gray-600">Consumo IA (mes)</span>
+                    <span class="font-extrabold font-mono whitespace-nowrap" :class="form.saasAiPolicy?.quota_exceeded ? 'text-rose-700' : 'text-gray-800'">
+                        {{ Number(form.saasAiPolicy?.usage?.mensajes_count ?? crmMetrics.metaMonthly.serviceBot ?? 0).toLocaleString('es-CO') }}<template v-if="form.saasAiPolicy?.limite_mensajes_mes > 0"> / {{ Number(form.saasAiPolicy.limite_mensajes_mes).toLocaleString('es-CO') }}</template>
+                    </span>
+                </div>
+                <div v-if="form.saasAiPolicy?.limite_mensajes_mes > 0" class="w-full h-1.5 rounded-full bg-gray-100 overflow-hidden">
+                    <div
+                        class="h-full rounded-full transition-all duration-300"
+                        :class="form.saasAiPolicy.quota_exceeded ? 'bg-rose-500' : ((Number(form.saasAiPolicy.usage?.mensajes_count || 0) / form.saasAiPolicy.limite_mensajes_mes) >= 0.8 ? 'bg-amber-500' : 'bg-indigo-500')"
+                        :style="{ width: `${Math.min(100, Math.round((Number(form.saasAiPolicy.usage?.mensajes_count || 0) / Math.max(1, form.saasAiPolicy.limite_mensajes_mes)) * 100))}%` }"
+                    ></div>
+                </div>
+                <div class="flex items-center justify-between text-[10px] text-gray-400">
+                    <span v-if="form.saasAiPolicy?.quota_exceeded" class="font-bold text-rose-700">Cuota agotada · adquiere bolsa extra</span>
+                    <span v-else-if="form.saasAiPolicy?.limite_mensajes_mes > 0">
+                        {{ Math.max(0, form.saasAiPolicy.limite_mensajes_mes - Number(form.saasAiPolicy.usage?.mensajes_count || 0)).toLocaleString('es-CO') }} resp. del plan disp.
+                    </span>
+                    <span v-else-if="form.saasAiPolicy?.usage">
+                        {{ Number(form.saasAiPolicy.usage.conversaciones_count || 0).toLocaleString('es-CO') }}<template v-if="form.saasAiPolicy.limite_conversaciones_mes > 0"> / {{ Number(form.saasAiPolicy.limite_conversaciones_mes).toLocaleString('es-CO') }}</template> chats
+                    </span>
+                    <span v-else>Respuestas enviadas por IA</span>
+                </div>
+            </div>
+
+            <!-- Consumo Meta mes -->
+            <div
+                class="space-y-1 md:pl-3"
+                :title="`Estimado referencial Meta Cloud API (IA: ${crmMetrics.metaMonthly.serviceBot} · Manual: ${crmMetrics.metaMonthly.serviceHuman} · Plantillas mes: ${crmMetrics.metaMonthly.templatesSent}). Extras a ~$${crmMetrics.metaMonthly.rateUsd} USD/msg en Colombia; plantillas fuera de 24h o marketing se facturan aparte.`"
+            >
+                <div class="flex items-center justify-between gap-2">
+                    <span class="font-bold text-gray-600 flex items-center gap-1.5 whitespace-nowrap">
+                        <i
+                            :class="[
+                                'fab fa-whatsapp text-xs shrink-0',
+                                crmMetrics.metaMonthly.extraMessages > 0
+                                    ? 'text-orange-600'
+                                    : (crmMetrics.metaMonthly.usagePercent >= 80 ? 'text-amber-600' : 'text-emerald-600')
+                            ]"
+                        ></i>
+                        Meta {{ formatMetaMonth(crmMetrics.metaMonthly.month) }}
+                    </span>
+                    <span class="font-extrabold text-gray-800 font-mono whitespace-nowrap">
+                        {{ Number(crmMetrics.metaMonthly.serviceSent || 0).toLocaleString('es-CO') }} / {{ Number(crmMetrics.metaMonthly.freeLimit || 1000).toLocaleString('es-CO') }}
+                    </span>
+                </div>
+                <div class="w-full h-1.5 rounded-full bg-gray-100 overflow-hidden">
                     <div
                         :class="[
                             'h-full rounded-full transition-all duration-300',
@@ -1207,22 +1253,75 @@ onUnmounted(() => {
                         :style="{ width: `${crmMetrics.metaMonthly.usagePercent || 0}%` }"
                     ></div>
                 </div>
-                <span class="font-extrabold text-gray-800 font-mono whitespace-nowrap">
-                    {{ Number(crmMetrics.metaMonthly.serviceSent || 0).toLocaleString('es-CO') }}/{{ Number(crmMetrics.metaMonthly.freeLimit || 1000).toLocaleString('es-CO') }}
-                </span>
-                <span
-                    v-if="crmMetrics.metaMonthly.extraMessages > 0"
-                    class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-orange-100 text-orange-800 border border-orange-200 whitespace-nowrap"
-                >
-                    +{{ Number(crmMetrics.metaMonthly.extraMessages).toLocaleString('es-CO') }} · ~${{ Number(crmMetrics.metaMonthly.estimatedExtraCop || 0).toLocaleString('es-CO') }}
-                </span>
-                <span
-                    v-else
-                    class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap"
-                >
-                    {{ Number(crmMetrics.metaMonthly.remainingFree || 0).toLocaleString('es-CO') }} gratis
-                </span>
+                <div class="flex flex-wrap items-center justify-between gap-x-2 text-[10px] text-gray-400">
+                    <span>IA: {{ crmMetrics.metaMonthly.serviceBot }} · Manual: {{ crmMetrics.metaMonthly.serviceHuman }}<template v-if="crmMetrics.metaMonthly.templatesSent > 0"> · Plant.: {{ crmMetrics.metaMonthly.templatesSent }}</template></span>
+                    <span
+                        v-if="crmMetrics.metaMonthly.extraMessages > 0"
+                        class="font-bold text-orange-700 whitespace-nowrap"
+                    >
+                        +{{ Number(crmMetrics.metaMonthly.extraMessages).toLocaleString('es-CO') }} (~${{ Number(crmMetrics.metaMonthly.estimatedExtraCop || 0).toLocaleString('es-CO') }})
+                    </span>
+                    <span
+                        v-else
+                        class="font-bold text-emerald-700 whitespace-nowrap"
+                    >
+                        {{ Number(crmMetrics.metaMonthly.remainingFree || 0).toLocaleString('es-CO') }} gratis
+                    </span>
+                </div>
             </div>
+        </div>
+
+        <!-- Alertas automáticas por límite de Meta (tarifa 2027) o IA (plan + bolsa) -->
+        <div
+            v-if="isAdmin && crmMetrics?.metaMonthly && uiStore.hasFeature('aiCrmInbox') && (crmMetrics.metaMonthly.extraMessages > 0 || crmMetrics.metaMonthly.usagePercent >= 80)"
+            :class="[
+                'flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-[11px]',
+                crmMetrics.metaMonthly.extraMessages > 0 ? 'border-orange-300 bg-orange-50 text-orange-900' : 'border-amber-200 bg-amber-50 text-amber-900'
+            ]"
+        >
+            <div class="flex items-start gap-2 min-w-0">
+                <i :class="['fas fa-exclamation-triangle mt-0.5 shrink-0', crmMetrics.metaMonthly.extraMessages > 0 ? 'text-orange-600' : 'text-amber-600']"></i>
+                <div>
+                    <strong>{{ crmMetrics.metaMonthly.extraMessages > 0 ? 'Cupo gratis de Meta superado' : 'Te acercas al límite gratis de Meta' }}</strong>
+                    ({{ Number(crmMetrics.metaMonthly.serviceSent || 0).toLocaleString('es-CO') }}/{{ Number(crmMetrics.metaMonthly.freeLimit || 1000).toLocaleString('es-CO') }}).
+                    Recuerda que <strong>debiste registrar tu tarjeta en Meta</strong> para seguir usando el servicio.
+                    Desde el mensaje 1.001 se cobra <strong>${{ Number(crmMetrics.metaMonthly.rateUsd || 0.002).toFixed(4) }} USD (~${{ Math.round(Number(crmMetrics.metaMonthly.rateCop || 7)).toLocaleString('es-CO') }} COP)</strong> c/u (tarifa Meta CO 2027).
+                </div>
+            </div>
+            <span
+                :class="[
+                    'shrink-0 rounded-full border px-2.5 py-1 font-mono text-[10.5px] font-bold',
+                    crmMetrics.metaMonthly.extraMessages > 0 ? 'border-orange-300 bg-white text-orange-800' : 'border-amber-300 bg-white text-amber-800'
+                ]"
+            >
+                <template v-if="crmMetrics.metaMonthly.extraMessages > 0">
+                    +{{ Number(crmMetrics.metaMonthly.extraMessages).toLocaleString('es-CO') }} extra · ~${{ Number(crmMetrics.metaMonthly.estimatedExtraUsd || 0).toFixed(2) }} USD (~${{ Number(crmMetrics.metaMonthly.estimatedExtraCop || 0).toLocaleString('es-CO') }} COP)
+                </template>
+                <template v-else>
+                    Tarifa 2027: $2,00 USD (~${{ Math.round(1000 * Number(crmMetrics.metaMonthly.rateCop || 6.9)).toLocaleString('es-CO') }} COP) / 1.000 extra
+                </template>
+            </span>
+        </div>
+
+        <div
+            v-if="isAdmin && form.saasAiPolicy?.managed && form.saasAiPolicy?.limite_mensajes_mes > 0 && uiStore.hasFeature('aiCrmInbox') && (form.saasAiPolicy.quota_exceeded || ((Number(form.saasAiPolicy.usage?.mensajes_count || 0) / Math.max(form.saasAiPolicy.limite_mensajes_mes, Number(form.saasAiPolicy.usage?.mensajes_count || 0) + Number(form.saasAiPolicy.extra_ai_credits || 0))) >= 0.8))"
+            :class="[
+                'flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-[11px]',
+                form.saasAiPolicy.quota_exceeded ? 'border-rose-300 bg-rose-50 text-rose-900' : 'border-amber-200 bg-amber-50 text-amber-900'
+            ]"
+        >
+            <div class="flex items-start gap-2 min-w-0">
+                <i :class="['fas fa-exclamation-triangle mt-0.5 shrink-0', form.saasAiPolicy.quota_exceeded ? 'text-rose-600' : 'text-amber-600']"></i>
+                <div>
+                    <strong>{{ form.saasAiPolicy.quota_exceeded ? 'Cuota de IA agotada' : 'Consumo IA cerca del límite' }}:</strong>
+                    <span v-if="form.saasAiPolicy.quota_exceeded"> El bot automático se pausó al llegar al límite del plan{{ form.saasAiPolicy.extra_ai_credits > 0 ? ' y bolsas' : '' }}.</span>
+                    <span v-else> Te quedan aprox. <strong>{{ (Math.max(0, Number(form.saasAiPolicy.limite_mensajes_mes) - Number(form.saasAiPolicy.usage?.mensajes_count || 0)) + Number(form.saasAiPolicy.extra_ai_credits || 0)).toLocaleString('es-CO') }}</strong> respuestas IA entre tu plan{{ form.saasAiPolicy.extra_ai_credits > 0 ? ' y bolsa prepago' : '' }}.</span>
+                    Puedes recargar una bolsa prepago (+1.000 resp. / $18.000 COP) o subir de plan.
+                </div>
+            </div>
+            <span class="shrink-0 rounded-full border border-current/20 bg-white px-2.5 py-1 font-mono text-[10.5px] font-bold">
+                {{ Number(form.saasAiPolicy.usage?.mensajes_count || 0).toLocaleString('es-CO') }} / {{ Number(form.saasAiPolicy.limite_mensajes_mes).toLocaleString('es-CO') }}<template v-if="form.saasAiPolicy.extra_ai_credits > 0"> (+{{ Number(form.saasAiPolicy.extra_ai_credits).toLocaleString('es-CO') }})</template>
+            </span>
         </div>
 
         <!-- Sub-navigation Tabs (Bandeja En Vivo primero; Admin sees all, Cajero/Supervisor sees only Inbox) -->
@@ -2069,10 +2168,23 @@ onUnmounted(() => {
                         </div>
                         <div
                             v-if="form.saasAiPolicy.ia_incluida && form.saasAiPolicy.usage"
-                            class="px-3 py-1.5 rounded-lg bg-white/80 border border-indigo-200/80 font-mono text-[11px] shrink-0"
+                            class="flex flex-wrap items-center gap-2 shrink-0"
                         >
-                            <span>Chats mes: <strong>{{ form.saasAiPolicy.usage.conversaciones_count || 0 }}</strong></span>
-                            <span v-if="form.saasAiPolicy.limite_conversaciones_mes > 0"> / {{ form.saasAiPolicy.limite_conversaciones_mes }}</span>
+                            <div class="px-3 py-1.5 rounded-lg bg-white/80 border border-indigo-200/80 font-mono text-[11px]">
+                                <template v-if="form.saasAiPolicy.limite_mensajes_mes > 0">
+                                    <span>Resp. IA: <strong>{{ form.saasAiPolicy.usage.mensajes_count || 0 }}</strong> / {{ form.saasAiPolicy.limite_mensajes_mes }}</span>
+                                </template>
+                                <template v-else>
+                                    <span>Chats mes: <strong>{{ form.saasAiPolicy.usage.conversaciones_count || 0 }}</strong></span>
+                                    <span v-if="form.saasAiPolicy.limite_conversaciones_mes > 0"> / {{ form.saasAiPolicy.limite_conversaciones_mes }}</span>
+                                </template>
+                            </div>
+                            <span
+                                v-if="form.saasAiPolicy.extra_ai_credits > 0"
+                                class="px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 font-mono text-[10px] font-bold text-emerald-700"
+                            >
+                                +{{ Number(form.saasAiPolicy.extra_ai_credits).toLocaleString('es-CO') }} extra
+                            </span>
                         </div>
                     </div>
 

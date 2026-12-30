@@ -11,7 +11,7 @@ const { createOrderFromCrm, normalizeDeliveryModel } = require('../utils/order-h
 const { getFeatures } = require('../config/features');
 const { getColombiaDayRangeUTC, getColombiaDateString } = require('../utils/date-helper');
 const saasService = require('../saasService');
-const { sendPushToAllSubscribers } = require('./pushService');
+const { sendPushToAllSubscribers, sendPushToRoles } = require('./pushService');
 
 const GRAPH_VERSION = 'v21.0';
 const CRM_INBOX_ROOMS = ['admin', 'cajero', 'supervisor'];
@@ -2317,6 +2317,7 @@ async function handleSavingModeTurn({
     }
 
     if (aiRes?.usage && (aiRes.usage.inputTokens > 0 || aiRes.usage.outputTokens > 0)) {
+        const metaSnapshot = await getCrmMetricsSummary().then((m) => m?.metaMonthly || null).catch(() => null);
         saasService.reportAiUsage({
             conversationId: conversation.id,
             model: aiRes.modelUsed || effectiveConfigRow.ai_model,
@@ -2324,7 +2325,10 @@ async function handleSavingModeTurn({
             cachedInputTokens: aiRes.usage.cachedInputTokens || 0,
             outputTokens: aiRes.usage.outputTokens,
             messagesCount: aiRes.usage.messagesCount || 1,
-        }).catch(() => {});
+            metaUsage: metaSnapshot,
+        })
+            .then((updatedPolicy) => checkAndSendQuotaAlerts(updatedPolicy, metaSnapshot))
+            .catch(() => {});
     }
 
     if (!reply) {
@@ -3075,8 +3079,10 @@ async function getCrmMetricsSummary() {
     const { dateStr, startIso, endIso } = getColombiaDayRangeUTC();
     const { monthKey, startIso: monthStartIso, endIso: monthEndIso } = getColombiaMonthRangeUTC(dateStr);
     const metaFreeLimit = Math.max(1, Number(process.env.META_FREE_SERVICE_LIMIT) || 1000);
-    const serviceRateUsd = Number(process.env.META_CO_SERVICE_MSG_USD) || 0.002;
-    const usdToCop = Number(process.env.META_USD_TO_COP) || 4200;
+    // Tarifa oficial Meta Cloud API Colombia (+57) vigente desde 1 enero 2027: $0.0020 USD/msg servicio/utilidad/auth
+    const serviceRateUsd = Number(process.env.META_CO_SERVICE_MSG_USD) || 0.0020;
+    const usdToCop = Number(process.env.META_USD_TO_COP) || 3450;
+    const marketingRateUsd = 0.0125;
 
     const [
         convTotals,
@@ -3166,6 +3172,28 @@ async function getCrmMetricsSummary() {
     const estimatedExtraUsd = Number((extraServiceMessages * serviceRateUsd).toFixed(4));
     const estimatedExtraCop = Math.round(estimatedExtraUsd * usdToCop);
 
+    const metaMonthly = {
+            month: monthKey,
+            freeLimit: metaFreeLimit,
+            serviceSent: serviceSentMonth,
+            serviceBot: Number(msgMonthMeta?.service_bot_month) || 0,
+            serviceHuman: Number(msgMonthMeta?.service_human_month) || 0,
+            templatesSent: Number(msgMonthMeta?.templates_sent_month) || 0,
+            remainingFree: remainingFreeMessages,
+            extraMessages: extraServiceMessages,
+            usagePercent,
+            rateUsd: serviceRateUsd,
+            rateCop: Number((serviceRateUsd * usdToCop).toFixed(2)),
+            rateYear: 2027,
+            marketingRateUsd,
+            usdToCop,
+            estimatedExtraUsd,
+            estimatedExtraCop,
+    };
+    if (serviceSentMonth >= Math.round(metaFreeLimit * 0.8)) {
+        checkAndSendQuotaAlerts(null, metaMonthly).catch(() => {});
+    }
+
     return {
         date: dateStr,
         totalConversations: Number(convTotals?.total_conversations) || 0,
@@ -3180,22 +3208,94 @@ async function getCrmMetricsSummary() {
         ordersViaWaToday: Number(ordersToday?.orders_wa_today) || 0,
         ordersViaWaRevenueToday: Number(ordersToday?.revenue_wa_today) || 0,
         reservationsViaWaToday: Number(reservationsToday?.reservations_wa_today) || 0,
-        metaMonthly: {
-            month: monthKey,
-            freeLimit: metaFreeLimit,
-            serviceSent: serviceSentMonth,
-            serviceBot: Number(msgMonthMeta?.service_bot_month) || 0,
-            serviceHuman: Number(msgMonthMeta?.service_human_month) || 0,
-            templatesSent: Number(msgMonthMeta?.templates_sent_month) || 0,
-            remainingFree: remainingFreeMessages,
-            extraMessages: extraServiceMessages,
-            usagePercent,
-            rateUsd: serviceRateUsd,
-            usdToCop,
-            estimatedExtraUsd,
-            estimatedExtraCop,
-        },
+        metaMonthly,
     };
+}
+
+let quotaAlertsTableReady = false;
+async function tryClaimQuotaAlert(alertKey) {
+    try {
+        if (!quotaAlertsTableReady) {
+            await runAsync(`CREATE TABLE IF NOT EXISTS crm_quota_alerts (alert_key TEXT PRIMARY KEY, sent_at INTEGER NOT NULL)`);
+            quotaAlertsTableReady = true;
+        }
+        const res = await runAsync(
+            `INSERT OR IGNORE INTO crm_quota_alerts (alert_key, sent_at) VALUES (?, ?)`,
+            [alertKey, Date.now()]
+        );
+        return Number(res?.changes || 0) > 0;
+    } catch (_) {
+        return false;
+    }
+}
+
+async function checkAndSendQuotaAlerts(policy = null, metaSnapshot = null) {
+    try {
+        const meta = metaSnapshot || (await getCrmMetricsSummary().then((m) => m?.metaMonthly).catch(() => null));
+        if (!meta) return;
+        const rateCopLabel = `~$${Math.round(Number(meta.rateCop || meta.rateUsd * meta.usdToCop)).toLocaleString('es-CO')} COP`;
+        const metaPct = meta.freeLimit > 0 ? Math.round((meta.serviceSent / meta.freeLimit) * 100) : 0;
+
+        for (const level of [100, 95, 80]) {
+            if (metaPct >= level && (await tryClaimQuotaAlert(`meta:${meta.month}:${level}`))) {
+                const isOver = level >= 100;
+                const extraTxt = meta.extraMessages > 0
+                    ? ` Llevas +${Number(meta.extraMessages).toLocaleString('es-CO')} extra (~$${Number(meta.estimatedExtraUsd).toFixed(2)} USD / ~$${Number(meta.estimatedExtraCop).toLocaleString('es-CO')} COP).`
+                    : '';
+                // Solo administradores (no meseros, cocina ni cajeros)
+                sendPushToRoles({
+                    roles: ['admin'],
+                    title: isOver ? 'Meta WhatsApp · Límite gratis alcanzado' : `Meta WhatsApp · ${meta.serviceSent}/${meta.freeLimit} resp. gratis`,
+                    body: `${isOver ? 'Superaste' : 'Te acercas a'} las ${Number(meta.freeLimit).toLocaleString('es-CO')} resp. gratis/mes. Recuerda tener tarjeta registrada en Meta; cada extra cuesta $${Number(meta.rateUsd).toFixed(4)} USD (${rateCopLabel}) tarifa 2027.${extraTxt}`,
+                    url: '/',
+                    tag: `digirest-meta-quota-${meta.month}-${level}`,
+                    urgent: level >= 95,
+                }).catch(() => {});
+                break;
+            }
+        }
+
+        if (meta.extraMessages >= 500) {
+            const milestone = Math.floor(meta.extraMessages / 500) * 500;
+            if (await tryClaimQuotaAlert(`meta:${meta.month}:extra:${milestone}`)) {
+                sendPushToRoles({
+                    roles: ['admin'],
+                    title: `Meta WhatsApp · +${milestone.toLocaleString('es-CO')} msgs extra`,
+                    body: `Acumulas ${Number(meta.extraMessages).toLocaleString('es-CO')} msgs sobre el cupo gratis (~$${Number(meta.estimatedExtraUsd).toFixed(2)} USD / ~$${Number(meta.estimatedExtraCop).toLocaleString('es-CO')} COP, tarifa Meta CO 2027).`,
+                    url: '/',
+                    tag: `digirest-meta-extra-${meta.month}-${milestone}`,
+                    urgent: false,
+                }).catch(() => {});
+            }
+        }
+
+        if (policy?.managed && Number(policy.limite_mensajes_mes || 0) > 0) {
+            const planLimit = Number(policy.limite_mensajes_mes || 0);
+            const extraCredits = Math.max(0, Number(policy.extra_ai_credits || 0));
+            const used = Number(policy.usage?.mensajes_count || 0);
+            const totalCap = Math.max(planLimit, used + extraCredits);
+            const effectivePct = extraCredits > 0 ? Math.round((used / totalCap) * 100) : Math.round((used / planLimit) * 100);
+            const remaining = Math.max(0, planLimit - used) + extraCredits;
+
+            for (const level of [100, 95, 80]) {
+                const hit = level === 100 ? Boolean(policy.quota_exceeded) || (effectivePct >= 100 && extraCredits <= 0) : effectivePct >= level;
+                if (hit && (await tryClaimQuotaAlert(`ai:${meta.month}:${level}:${totalCap}`))) {
+                    const isExhausted = level === 100;
+                    sendPushToRoles({
+                        roles: ['admin'],
+                        title: isExhausted ? 'DigiRest IA · Cuota agotada' : `DigiRest IA · ${effectivePct}% de tu cuota`,
+                        body: isExhausted
+                            ? `Alcanzaste el límite de respuestas IA (${used.toLocaleString('es-CO')} msgs). Adquiere una bolsa prepago (+1.000 resp. / $18.000) o mejora tu plan.`
+                            : `Te quedan ~${remaining.toLocaleString('es-CO')} respuestas IA (plan${extraCredits > 0 ? ' + bolsa' : ''}). Considera recargar una bolsa extra.`,
+                        url: '/',
+                        tag: `digirest-ai-quota-${meta.month}-${level}`,
+                        urgent: level >= 95,
+                    }).catch(() => {});
+                    break;
+                }
+            }
+        }
+    } catch (_) {}
 }
 
 module.exports = {

@@ -89,10 +89,13 @@ function sanitizeConfigForClient(row, req, saasAiPolicy = null, isMaster = false
             : {
                 managed: true,
                 plan_nombre: saasAiPolicy.plan_nombre || '',
+                categoria_plan: saasAiPolicy.categoria_plan || '',
                 ia_incluida: Boolean(saasAiPolicy.ia_incluida),
                 ai_model_locked: Boolean(saasAiPolicy.ai_model_locked),
                 limite_conversaciones_mes: Number(saasAiPolicy.limite_conversaciones_mes || 0),
                 limite_mensajes_mes: Number(saasAiPolicy.limite_mensajes_mes || 0),
+                extra_ai_credits: Number(saasAiPolicy.extra_ai_credits || 0),
+                next_bag_expiry: saasAiPolicy.next_bag_expiry || null,
                 quota_exceeded: Boolean(saasAiPolicy.quota_exceeded),
                 usage: saasAiPolicy.usage
                     ? {
