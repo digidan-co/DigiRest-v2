@@ -1205,20 +1205,37 @@ onUnmounted(() => {
             ]"
         >
             <!-- Plan IA actual -->
-            <div class="flex items-center justify-between gap-2 md:border-r md:border-gray-100 md:pr-3">
-                <div class="min-w-0">
-                    <p class="text-[9.5px] font-bold uppercase text-gray-400">{{ uiStore.hasFeature('aiCrmBot') ? 'Plan IA actual' : 'Plan WhatsApp' }}</p>
-                    <p class="text-xs font-extrabold text-gray-800 truncate">
-                        {{ form.saasAiPolicy?.managed && form.saasAiPolicy?.plan_nombre ? form.saasAiPolicy.plan_nombre : 'Sin plan asignado (Piloto)' }}
+            <div class="space-y-1.5 md:border-r md:border-gray-100 md:pr-3">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                        <p class="text-[9.5px] font-bold uppercase text-gray-400">{{ uiStore.hasFeature('aiCrmBot') ? 'Plan IA actual' : 'Plan WhatsApp' }}</p>
+                        <p class="text-xs font-extrabold text-gray-800 truncate">
+                            {{ form.saasAiPolicy?.managed && form.saasAiPolicy?.plan_nombre ? form.saasAiPolicy.plan_nombre : 'Sin plan asignado (Piloto)' }}
+                        </p>
+                        <p v-if="form.saasAiPolicy?.plan_updated_at" class="text-[9.5px] text-gray-400">
+                            Actualizado: {{ String(form.saasAiPolicy.plan_updated_at).slice(0, 10) }}
+                        </p>
+                    </div>
+                    <span
+                        v-if="uiStore.hasFeature('aiCrmBot') && form.saasAiPolicy?.extra_ai_credits > 0"
+                        class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap shrink-0"
+                        :title="form.saasAiPolicy.next_bag_expiry ? `Próximo vencimiento: ${form.saasAiPolicy.next_bag_expiry}` : 'Créditos prepago extra'"
+                    >
+                        +{{ Number(form.saasAiPolicy.extra_ai_credits).toLocaleString('es-CO') }} extra
+                    </span>
+                </div>
+                <div
+                    v-if="uiStore.hasFeature('aiCrmBot') && form.saasAiPolicy?.extra_ai_credits > 0"
+                    class="rounded-lg border border-emerald-200/80 bg-emerald-50/70 px-2 py-1 text-[9.5px] leading-snug text-emerald-800"
+                >
+                    <p class="font-bold">
+                        Bolsa extra activa<template v-if="Number(form.saasAiPolicy.active_bags_count || 0) > 1"> ({{ form.saasAiPolicy.active_bags_count }})</template>:
+                        {{ Number(form.saasAiPolicy.extra_ai_credits).toLocaleString('es-CO') }}<template v-if="Number(form.saasAiPolicy.active_bags_initial || 0) > 0"> / {{ Number(form.saasAiPolicy.active_bags_initial).toLocaleString('es-CO') }}</template> resp.
+                    </p>
+                    <p class="text-emerald-700/90">
+                        <template v-if="form.saasAiPolicy.next_bag_expiry">Vence: {{ form.saasAiPolicy.next_bag_expiry }} · </template>Se usa solo al agotar tu cupo mensual
                     </p>
                 </div>
-                <span
-                    v-if="uiStore.hasFeature('aiCrmBot') && form.saasAiPolicy?.extra_ai_credits > 0"
-                    class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap shrink-0"
-                    :title="form.saasAiPolicy.next_bag_expiry ? `Próximo vencimiento: ${form.saasAiPolicy.next_bag_expiry}` : 'Créditos prepago extra'"
-                >
-                    +{{ Number(form.saasAiPolicy.extra_ai_credits).toLocaleString('es-CO') }} extra
-                </span>
             </div>
 
             <!-- Consumo IA mes -->

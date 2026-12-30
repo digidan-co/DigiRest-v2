@@ -18,6 +18,18 @@ const CRM_INBOX_ROOMS = ['admin', 'cajero', 'supervisor'];
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const BOT_DEBOUNCE_MS = 4000; // Ventana deslizante (3-5 s) para agrupar ráfagas de mensajes
 const BOT_DEBOUNCE_MAX_WAIT_MS = 12000;
+const STALE_MSG_AI_MS = 5 * 60 * 1000;
+const IGNORED_META_MSG_TYPES = new Set([
+    'reaction',
+    'system',
+    'unsupported',
+    'ephemeral',
+    'revoke',
+    'edit',
+    'request_welcome',
+    'errors',
+]);
+const inFlightWaMsgIds = new Set();
 const AI_MAX_CONCURRENCY = 4;
 const AI_TRANSIENT_RETRY_DELAY_MS = 1800;
 const MAX_WA_AUDIO_BYTES = Math.floor(1.5 * 1024 * 1024); // ~60-90s de audio Opus/OGG
@@ -1625,11 +1637,19 @@ async function saveAndEmitMessage({
         if (existing) return { duplicated: true, message: existing };
     }
 
-    await runAsync(
-        `INSERT INTO crm_messages (id, conversation_id, wa_message_id, direction, sender_type, message_type, content, media_url, template_name, status, error_message)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [msgId, conversationId, waMessageId || null, direction, senderType, messageType, content, mediaUrl || null, templateName, status, errorMessage]
-    );
+    try {
+        await runAsync(
+            `INSERT INTO crm_messages (id, conversation_id, wa_message_id, direction, sender_type, message_type, content, media_url, template_name, status, error_message)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [msgId, conversationId, waMessageId || null, direction, senderType, messageType, content, mediaUrl || null, templateName, status, errorMessage]
+        );
+    } catch (err) {
+        if (waMessageId && /UNIQUE|CONSTRAINT/i.test(String(err?.message || err?.code || ''))) {
+            const existing = await getAsync('SELECT * FROM crm_messages WHERE wa_message_id = ?', [waMessageId]);
+            if (existing) return { duplicated: true, message: existing };
+        }
+        throw err;
+    }
 
     if (isCustomerMessage) {
         await runAsync(
@@ -1828,8 +1848,13 @@ function extractInboundContent(msg) {
             return { type: 'document', text: String(msg.document?.caption || `[Documento: ${msg.document?.filename || 'archivo'}]`).trim(), mediaId: null };
         case 'location':
             return { type: 'location', text: `[Ubicación compartida: ${msg.location?.latitude}, ${msg.location?.longitude}]`, mediaId: null };
+        case 'sticker':
+        case 'video':
+        case 'contacts':
+        case 'order':
+            return { type: msg.type, text: `[Mensaje de tipo ${msg.type}]`, mediaId: null };
         default:
-            return { type: msg.type || 'unknown', text: `[Mensaje de tipo ${msg.type || 'desconocido'}]`, mediaId: null };
+            return { type: msg.type || 'unknown', text: '', mediaId: null };
     }
 }
 
@@ -2421,6 +2446,16 @@ async function flushBotBurst(conversationId) {
 
     await runWithConversationLock(conversationId, async () => {
         try {
+            const latestTurnMsg = await getAsync(
+                `SELECT sender_type, direction FROM crm_messages
+                 WHERE conversation_id = ? AND sender_type IN ('customer', 'bot', 'human')
+                 ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+                [conversationId]
+            );
+            if (latestTurnMsg && (latestTurnMsg.direction !== 'inbound' || latestTurnMsg.sender_type !== 'customer')) {
+                console.log(`ℹ️ [AI-CRM] Burst omitido para conv=${conversationId}: último mensaje ya fue ${latestTurnMsg.sender_type}.`);
+                return;
+            }
             const latestConv = (await getAsync('SELECT * FROM crm_conversations WHERE id = ?', [conversationId])) || entry.conversation;
             const latestConfig = await ensureConfigRow().catch(() => entry.configRow);
             await evaluateAndGenerateBotReply({
@@ -2603,7 +2638,16 @@ async function processWebhookPayload(payload, io = null, botFeatureEnabled = tru
                 }
             }
 
+            const ownPhoneDigits = String(configRow.display_phone || '').replace(/\D/g, '');
+            const ownPhoneLast10 = ownPhoneDigits.length >= 10 ? ownPhoneDigits.slice(-10) : '';
+
             for (const msg of messages) {
+                const waMsgId = String(msg?.id || '').trim();
+                const msgType = String(msg?.type || 'text').trim().toLowerCase();
+                if (IGNORED_META_MSG_TYPES.has(msgType)) {
+                    console.log(`ℹ️ [AI-CRM] Ignorando evento no conversacional de Meta type=${msgType} id=${waMsgId || 'n/a'}`);
+                    continue;
+                }
                 const rawFromPhone = normalizePhone(msg.from);
                 const rawFromBsuid = isBsuid(msg.from_user_id) ? String(msg.from_user_id).trim() : (isBsuid(msg.from) ? String(msg.from).trim() : '');
                 const contact = contacts.find((c) =>
@@ -2623,92 +2667,110 @@ async function processWebhookPayload(payload, io = null, botFeatureEnabled = tru
                     }));
                     continue;
                 }
-                const profileName = String(contact?.profile?.name || contact?.profile?.username || '').trim();
+                if (ownPhoneLast10 && !isBsuid(fromPhone) && fromPhone.replace(/\D/g, '').slice(-10) === ownPhoneLast10) continue;
+                if (waMsgId) {
+                    if (inFlightWaMsgIds.has(waMsgId)) continue;
+                    inFlightWaMsgIds.add(waMsgId);
+                }
 
-                let conv = await getOrCreateConversation(fromPhone, profileName);
-                const extracted = extractInboundContent(msg);
+                try {
+                    const msgTsSec = Number(msg?.timestamp);
+                    const msgAgeMs = Number.isFinite(msgTsSec) && msgTsSec > 0 ? Date.now() - msgTsSec * 1000 : 0;
+                    const isStaleRetry = msgAgeMs > STALE_MSG_AI_MS;
 
-                let mediaUrl = null;
-                let attachedProofOrderId = null;
-                let audioMediaPart = null;
-                let imageMediaPart = null;
-                let audioTooLarge = false;
-                if (extracted.mediaId) {
-                    try {
-                        if (extracted.type === 'audio') {
-                            const audioRes = await downloadMetaMediaAudio(configRow, extracted.mediaId);
-                            if (audioRes?.rejectedReason === 'too_large') {
-                                audioTooLarge = true;
-                            } else if (audioRes?.mediaUrl) {
-                                mediaUrl = audioRes.mediaUrl;
-                                audioMediaPart = { mimeType: audioRes.mimeType, data: audioRes.base64 };
-                            }
-                        } else if (extracted.type === 'image') {
-                            const proofRes = await downloadMetaMediaProof(configRow, extracted.mediaId);
-                            mediaUrl = proofRes?.mediaUrl || null;
-                            if (proofRes?.mediaPart) imageMediaPart = proofRes.mediaPart;
-                            if (mediaUrl) {
-                                const attached = await attachProofToLatestPendingOrder(fromPhone, mediaUrl, io);
-                                if (attached?.orderId) {
-                                    attachedProofOrderId = attached.orderId;
-                                    if (conv.pending_proof_path) {
-                                        await runAsync('UPDATE crm_conversations SET pending_proof_path = NULL WHERE id = ?', [conv.id]);
-                                        conv.pending_proof_path = null;
+                    const profileName = String(contact?.profile?.name || contact?.profile?.username || '').trim();
+                    let conv = await getOrCreateConversation(fromPhone, profileName);
+                    const extracted = extractInboundContent(msg);
+                    if (!extracted.text) continue;
+
+                    let mediaUrl = null;
+                    let attachedProofOrderId = null;
+                    let audioMediaPart = null;
+                    let imageMediaPart = null;
+                    let audioTooLarge = false;
+                    if (extracted.mediaId) {
+                        try {
+                            if (extracted.type === 'audio') {
+                                const audioRes = await downloadMetaMediaAudio(configRow, extracted.mediaId);
+                                if (audioRes?.rejectedReason === 'too_large') {
+                                    audioTooLarge = true;
+                                } else if (audioRes?.mediaUrl) {
+                                    mediaUrl = audioRes.mediaUrl;
+                                    audioMediaPart = { mimeType: audioRes.mimeType, data: audioRes.base64 };
+                                }
+                            } else if (extracted.type === 'image') {
+                                const proofRes = await downloadMetaMediaProof(configRow, extracted.mediaId);
+                                mediaUrl = proofRes?.mediaUrl || null;
+                                if (proofRes?.mediaPart) imageMediaPart = proofRes.mediaPart;
+                                if (mediaUrl) {
+                                    const attached = await attachProofToLatestPendingOrder(fromPhone, mediaUrl, io);
+                                    if (attached?.orderId) {
+                                        attachedProofOrderId = attached.orderId;
+                                        if (conv.pending_proof_path) {
+                                            await runAsync('UPDATE crm_conversations SET pending_proof_path = NULL WHERE id = ?', [conv.id]);
+                                            conv.pending_proof_path = null;
+                                        }
+                                    } else {
+                                        await runAsync('UPDATE crm_conversations SET pending_proof_path = ? WHERE id = ?', [mediaUrl, conv.id]);
+                                        conv.pending_proof_path = mediaUrl;
                                     }
-                                } else {
-                                    await runAsync('UPDATE crm_conversations SET pending_proof_path = ? WHERE id = ?', [mediaUrl, conv.id]);
-                                    conv.pending_proof_path = mediaUrl;
                                 }
                             }
+                        } catch (mediaErr) {
+                            console.warn('⚠️ [AI-CRM Media Download]:', mediaErr.message);
                         }
-                    } catch (mediaErr) {
-                        console.warn('⚠️ [AI-CRM Media Download]:', mediaErr.message);
                     }
-                }
 
-                const saved = await saveAndEmitMessage({
-                    conversationId: conv.id,
-                    waMessageId: msg.id ? String(msg.id) : null,
-                    direction: 'inbound',
-                    senderType: 'customer',
-                    messageType: extracted.type,
-                    content: extracted.text,
-                    mediaUrl,
-                    status: 'received',
-                    isCustomerMessage: true,
-                    io,
-                });
-
-                console.log(`📨 [AI-CRM Inbound] from=${fromPhone}${isBsuid(fromPhone) ? ' (BSUID)' : ''} type=${extracted.type} duplicated=${saved.duplicated} textLen=${(extracted.text || '').length}`);
-
-                if (saved.duplicated || !extracted.text) continue;
-
-                if (!conv.is_simulated) {
-                    const senderLabel = conv.customer_name || fromPhone || 'Cliente';
-                    sendPushToAllSubscribers({
-                        title: `WhatsApp · ${senderLabel}`,
-                        body: extracted.text.slice(0, 140),
-                        url: '/',
-                        tag: `digirest-wa-${conv.id}-${saved?.message?.id ? String(saved.message.id).slice(-6) : Date.now()}`,
-                        urgent: true,
-                    }).catch((err) => console.warn('[DigiRest Push WA]', err?.message || err));
-                }
-
-                if (botFeatureEnabled) {
-                    const freshConv = saved.conversation || conv;
-                    scheduleDebouncedBotReply({
-                        configRow,
-                        conversation: freshConv,
-                        item: {
-                            messageId: saved.message?.id || null,
-                            type: extracted.type,
-                            text: extracted.text,
-                            mediaPart: imageMediaPart || audioMediaPart,
-                            attachedProofOrderId,
-                            audioTooLarge,
-                        },
+                    const saved = await saveAndEmitMessage({
+                        conversationId: conv.id,
+                        waMessageId: waMsgId || null,
+                        direction: 'inbound',
+                        senderType: 'customer',
+                        messageType: extracted.type,
+                        content: extracted.text,
+                        mediaUrl,
+                        status: 'received',
+                        isCustomerMessage: true,
                         io,
                     });
+
+                    console.log(`📨 [AI-CRM Inbound] from=${fromPhone}${isBsuid(fromPhone) ? ' (BSUID)' : ''} type=${extracted.type} duplicated=${saved.duplicated} stale=${isStaleRetry} textLen=${(extracted.text || '').length}`);
+
+                    if (saved.duplicated || !extracted.text) continue;
+                    if (isStaleRetry) {
+                        console.warn(`⚠️ [AI-CRM] Mensaje antiguo (${Math.round(msgAgeMs / 60000)} min) guardado sin disparar IA id=${waMsgId || 'n/a'}`);
+                        continue;
+                    }
+
+                    if (!conv.is_simulated) {
+                        const senderLabel = conv.customer_name || fromPhone || 'Cliente';
+                        sendPushToAllSubscribers({
+                            title: `WhatsApp · ${senderLabel}`,
+                            body: extracted.text.slice(0, 140),
+                            url: '/',
+                            tag: `digirest-wa-${conv.id}-${saved?.message?.id ? String(saved.message.id).slice(-6) : Date.now()}`,
+                            urgent: true,
+                        }).catch((err) => console.warn('[DigiRest Push WA]', err?.message || err));
+                    }
+
+                    if (botFeatureEnabled) {
+                        const freshConv = saved.conversation || conv;
+                        scheduleDebouncedBotReply({
+                            configRow,
+                            conversation: freshConv,
+                            item: {
+                                messageId: saved.message?.id || null,
+                                type: extracted.type,
+                                text: extracted.text,
+                                mediaPart: imageMediaPart || audioMediaPart,
+                                attachedProofOrderId,
+                                audioTooLarge,
+                            },
+                            io,
+                        });
+                    }
+                } finally {
+                    if (waMsgId) inFlightWaMsgIds.delete(waMsgId);
                 }
             }
         }
