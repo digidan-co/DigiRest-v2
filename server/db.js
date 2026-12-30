@@ -516,6 +516,7 @@ function initSchema() {
         active_hours_only INTEGER DEFAULT 0,
         opt_out_keywords TEXT DEFAULT 'STOP,NO MAS,NO MÁS,CANCELAR,BAJA',
         ai_allow_order_creation INTEGER DEFAULT 0,
+        ai_response_length TEXT DEFAULT 'balanced',
         order_notify_enabled INTEGER DEFAULT 0,
         order_notify_statuses_json TEXT,
         max_ai_replies_per_hour INTEGER DEFAULT 25,
@@ -737,6 +738,7 @@ function initSchema() {
             db.run("ALTER TABLE crm_conversations ADD COLUMN ai_muted INTEGER DEFAULT 0", (err) => { });
             db.run("ALTER TABLE categories ADD COLUMN icon TEXT", (err) => { });
             db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN ai_allow_order_creation INTEGER DEFAULT 0", (err) => { });
+            db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN ai_response_length TEXT DEFAULT 'balanced'", (err) => { });
             db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN order_notify_enabled INTEGER DEFAULT 0", (err) => { });
             db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN order_notify_statuses_json TEXT", (err) => { });
             db.run("ALTER TABLE crm_whatsapp_config ADD COLUMN max_ai_replies_per_hour INTEGER DEFAULT 25", (err) => { });

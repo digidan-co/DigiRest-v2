@@ -135,6 +135,9 @@ function sanitizeConfigForClient(row, req, saasAiPolicy = null, isMaster = false
         activeHoursOnly: Boolean(row.active_hours_only),
         optOutKeywords: row.opt_out_keywords || 'STOP,NO MAS,NO MÁS,CANCELAR,BAJA',
         aiAllowOrderCreation: Boolean(row.ai_allow_order_creation),
+        aiResponseLength: ['short', 'balanced', 'detailed'].includes(String(row.ai_response_length || ''))
+            ? String(row.ai_response_length)
+            : 'balanced',
         orderNotifyEnabled: Boolean(row.order_notify_enabled),
         orderNotifyStatuses: parseOrderNotifyStatuses(row.order_notify_statuses_json),
         maxAiRepliesPerHour: Number(row.max_ai_replies_per_hour) || 25,
@@ -364,6 +367,8 @@ module.exports = function (io) {
                 ? JSON.stringify(parseOrderNotifyStatuses(body.orderNotifyStatuses))
                 : (current.order_notify_statuses_json || JSON.stringify(parseOrderNotifyStatuses(null)));
             const maxAiRepliesPerHour = Math.max(5, Math.min(200, parseInt(body.maxAiRepliesPerHour, 10) || current.max_ai_replies_per_hour || 25));
+            const rawLen = String(body.aiResponseLength ?? current.ai_response_length ?? 'balanced').trim().toLowerCase();
+            const aiResponseLength = ['short', 'balanced', 'detailed'].includes(rawLen) ? rawLen : 'balanced';
             const rawOpMode = String(body.operationMode ?? current.operation_mode ?? 'full').trim().toLowerCase();
             const operationMode = ['full', 'standard', 'saving'].includes(rawOpMode) ? rawOpMode : 'full';
             let publicMenuUrl = String(body.publicMenuUrl ?? current.public_menu_url ?? '').trim().slice(0, 250);
@@ -408,7 +413,7 @@ module.exports = function (io) {
                     ai_api_key_enc = ?, ai_custom_endpoint = ?,
                     bot_name = ?, system_instructions = ?, welcome_disclaimer = ?,
                     human_handoff_minutes = ?, active_hours_only = ?, opt_out_keywords = ?,
-                    ai_allow_order_creation = ?, order_notify_enabled = ?,
+                    ai_allow_order_creation = ?, ai_response_length = ?, order_notify_enabled = ?,
                     order_notify_statuses_json = ?, max_ai_replies_per_hour = ?,
                     operation_mode = ?, public_menu_url = ?,
                     review_followup_enabled = ?, review_followup_minutes = ?,
@@ -423,7 +428,7 @@ module.exports = function (io) {
                     aiApiKeyEnc, aiCustomEndpoint || null,
                     botName, systemInstructions || null, welcomeDisclaimer || null,
                     humanHandoffMinutes, activeHoursOnly, optOutKeywords,
-                    aiAllowOrderCreation, orderNotifyEnabled,
+                    aiAllowOrderCreation, aiResponseLength, orderNotifyEnabled,
                     orderNotifyStatusesJson, maxAiRepliesPerHour,
                     operationMode, publicMenuUrl || null,
                     reviewFollowupEnabled, reviewFollowupMinutes,

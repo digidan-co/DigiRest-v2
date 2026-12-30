@@ -889,7 +889,12 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
     const provider = ALLOWED_AI_PROVIDERS.has(configRow.ai_provider)
         ? configRow.ai_provider
         : inferAiProvider(configRow.ai_model, 'gemini');
-    const model = String(configRow.ai_model || (provider === 'deepseek' ? 'deepseek-flash' : DEFAULT_GEMINI_MODEL)).trim();
+    const lenProfile = RESPONSE_LENGTH_PROFILES[normalizeResponseLength(configRow.ai_response_length)];
+    const hasImages = mediaParts.some((p) => p?.mimeType?.startsWith('image/') && p?.data);
+    const rawModel = String(configRow.ai_model || (provider === 'deepseek' ? 'deepseek-flash' : DEFAULT_GEMINI_MODEL)).trim();
+    const model = provider === 'deepseek' && hasImages && rawModel.toLowerCase() === 'deepseek-chat'
+        ? 'deepseek-flash'
+        : rawModel;
     const apiKey = resolveAiApiKeyForProvider(provider, configRow.ai_api_key_enc);
     const customEndpoint = provider === 'custom' ? validateAiEndpoint(configRow.ai_custom_endpoint || '') : '';
 
@@ -959,10 +964,11 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
         const requestTimeoutMs = mediaParts.length > 0 ? 25000 : 18000;
 
         for (let step = 0; step < 3; step++) {
+            const stepMaxTokens = step > 0 ? Math.max(lenProfile.maxOutputTokens, 450) : lenProfile.maxOutputTokens;
             const payload = {
                 systemInstruction: { parts: [{ text: systemPrompt }] },
                 contents,
-                generationConfig: { maxOutputTokens: 480, temperature: 0.3 },
+                generationConfig: { maxOutputTokens: stepMaxTokens, temperature: 0.3 },
             };
             if (tools) payload.tools = tools;
 
@@ -1052,14 +1058,27 @@ async function callAiModel(configRow, systemPrompt, historyMessages, userMessage
             content: String(m.content).slice(0, 1500),
         });
     }
-    messages.push({ role: 'user', content: String(userMessage).slice(0, 1500) });
+    const imageParts = mediaParts.filter((mp) => mp?.mimeType?.startsWith('image/') && mp?.data);
+    if (imageParts.length > 0) {
+        const contentArr = [{ type: 'text', text: String(userMessage || '[Imagen enviada]').slice(0, 1500) }];
+        for (const mp of imageParts) {
+            contentArr.push({
+                type: 'image_url',
+                image_url: { url: `data:${mp.mimeType};base64,${mp.data}`, detail: lenProfile.imageDetail },
+            });
+        }
+        messages.push({ role: 'user', content: contentArr });
+    } else {
+        messages.push({ role: 'user', content: String(userMessage).slice(0, 1500) });
+    }
 
     const tools = activeSchemas.length > 0
         ? activeSchemas.map((s) => ({ type: 'function', function: s }))
         : undefined;
 
     for (let step = 0; step < 3; step++) {
-        const body = { model, messages, max_tokens: 480, temperature: 0.3 };
+        const stepMaxTokens = step > 0 ? Math.max(lenProfile.maxOutputTokens, 450) : lenProfile.maxOutputTokens;
+        const body = { model, messages, max_tokens: stepMaxTokens, temperature: 0.3 };
         if (tools) body.tools = tools;
 
         const r = await postAiWithRetry(
@@ -1195,9 +1214,56 @@ function buildSystemPrompt(configRow, restaurantContextText, includeDisclaimer =
         '',
         'CONTEXTO EN TIEMPO REAL DEL RESTAURANTE:',
         restaurantContextText,
+        '',
+        'REGLA PRIORITARIA DE EXTENSIÓN DE RESPUESTA:',
+        getResponseLengthRule(configRow.ai_response_length),
     ]
         .filter(Boolean)
         .join('\n');
+}
+
+const RESPONSE_LENGTH_PROFILES = {
+    short: {
+        maxOutputTokens: 220,
+        maxChars: 340,
+        imageDetail: 'low',
+        promptRule: 'EXTENSIÓN OBLIGATORIA (MODO ULTRA BREVE): Responde en MÁXIMO 1 a 2 líneas (aprox. 35 palabras o menos). Ve directo al punto, cordial y sin relleno. Solo puedes extenderte al mostrar resumen/total de pedido, cuentas bancarias o lista de platos solicitada.',
+    },
+    balanced: {
+        maxOutputTokens: 340,
+        maxChars: 560,
+        imageDetail: 'auto',
+        promptRule: 'EXTENSIÓN OBLIGATORIA (MODO EQUILIBRADO): Responde en MÁXIMO 2 a 3 líneas (aprox. 65 palabras o menos). Sé cercano, claro y conciso. Solo puedes extenderte al mostrar resumen/total de pedido, cuentas bancarias o menú solicitado.',
+    },
+    detailed: {
+        maxOutputTokens: 560,
+        maxChars: 980,
+        imageDetail: 'high',
+        promptRule: 'EXTENSIÓN (MODO DETALLADO): Puedes responder hasta 4 a 6 líneas claras (aprox. 130 palabras) cuando aporte valor real, manteniendo trato cercano y ordenado.',
+    },
+};
+
+function normalizeResponseLength(raw) {
+    return raw === 'short' || raw === 'balanced' || raw === 'detailed' ? raw : 'balanced';
+}
+
+function getResponseLengthRule(raw) {
+    return RESPONSE_LENGTH_PROFILES[normalizeResponseLength(raw)].promptRule;
+}
+
+function enforceReplyLength(text, rawMode) {
+    const clean = String(text || '').trim();
+    if (!clean) return '';
+    const profile = RESPONSE_LENGTH_PROFILES[normalizeResponseLength(rawMode)];
+    // Nunca recortar pedidos/tickets, precios ($), cuentas bancarias ni listas
+    if (/\b(PG|ORD|RESV|#)[A-Z0-9-]{2,16}\b/i.test(clean) || /\$[\d.]+/.test(clean) || /^\s*[-•*\d]+[.)]?\s+/m.test(clean)) {
+        return clean;
+    }
+    if (clean.length <= profile.maxChars) return clean;
+    const slice = clean.slice(0, profile.maxChars);
+    const lastEnd = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf('! '), slice.lastIndexOf('? '), slice.lastIndexOf('.\n'), slice.lastIndexOf('!'), slice.lastIndexOf('?'));
+    if (lastEnd >= Math.floor(profile.maxChars * 0.45)) return slice.slice(0, lastEnd + 1).trim();
+    return clean;
 }
 
 function parseKeywords(csv, fallback = []) {
@@ -1699,7 +1765,11 @@ async function downloadMetaMediaProof(configRow, mediaId) {
     const rawPath = path.join(uploadsDir, `wa_proof_${crypto.randomUUID()}${ext}`);
     await fsp.writeFile(rawPath, fetched.buffer);
     const optimizedPath = await processProof(rawPath);
-    return `/uploads/${path.basename(optimizedPath)}`;
+    const optimizedBuf = await fsp.readFile(optimizedPath).catch(() => null);
+    return {
+        mediaUrl: `/uploads/${path.basename(optimizedPath)}`,
+        mediaPart: optimizedBuf ? { mimeType: 'image/webp', data: optimizedBuf.toString('base64') } : null,
+    };
 }
 
 /**
@@ -2202,15 +2272,18 @@ async function handleSavingModeTurn({
         },
     };
 
+    const audioMediaParts = validMediaParts.filter((p) => p.mimeType.startsWith('audio/'));
+    const imageMediaParts = validMediaParts.filter((p) => p.mimeType.startsWith('image/'));
     const systemPrompt = buildSystemPrompt(configRow, context.contextText, isFirstBotReply, {
         pendingProofPath: conversation.pending_proof_path || null,
         attachedProofOrderId,
         deliveryModel: context.deliveryModel,
-        hasAudio: validMediaParts.length > 0,
+        hasAudio: audioMediaParts.length > 0,
+        hasImage: imageMediaParts.length > 0,
         publicMenuUrl: resolvePublicMenuUrl(configRow, context.restaurant),
     });
 
-    if (validMediaParts.length > 0 && effectiveProvider === 'deepseek') {
+    if (audioMediaParts.length > 0 && imageMediaParts.length === 0 && effectiveProvider === 'deepseek') {
         const cleanTextOnly = String(incomingText || '')
             .replace(/\[(?:audio|nota de voz)[^\]]*\]/gi, '')
             .trim();
@@ -2223,12 +2296,14 @@ async function handleSavingModeTurn({
         }
     }
 
+    // Gemini acepta audio + imágenes; DeepSeek/OpenAI aceptan imágenes vía image_url
+    const mediaForProvider = effectiveProvider === 'gemini' ? validMediaParts : imageMediaParts;
     const aiRes = await runWithAiConcurrency(() =>
         callAiModel(effectiveConfigRow, systemPrompt, historyForModel, incomingText, toolHandlers, {
-            mediaParts: effectiveProvider === 'gemini' ? validMediaParts : [],
+            mediaParts: mediaForProvider,
         })
     );
-    const reply = aiRes?.text || '';
+    const reply = enforceReplyLength(aiRes?.text || '', effectiveConfigRow.ai_response_length);
 
     // Respaldo: si el modelo anunció en texto la transferencia sin invocar `request_human_agent`, disparar alerta igual
     if (!handoffTriggered && reply && botTextAnnouncesHandoff(reply)) {
@@ -2552,6 +2627,7 @@ async function processWebhookPayload(payload, io = null, botFeatureEnabled = tru
                 let mediaUrl = null;
                 let attachedProofOrderId = null;
                 let audioMediaPart = null;
+                let imageMediaPart = null;
                 let audioTooLarge = false;
                 if (extracted.mediaId) {
                     try {
@@ -2564,7 +2640,9 @@ async function processWebhookPayload(payload, io = null, botFeatureEnabled = tru
                                 audioMediaPart = { mimeType: audioRes.mimeType, data: audioRes.base64 };
                             }
                         } else if (extracted.type === 'image') {
-                            mediaUrl = await downloadMetaMediaProof(configRow, extracted.mediaId);
+                            const proofRes = await downloadMetaMediaProof(configRow, extracted.mediaId);
+                            mediaUrl = proofRes?.mediaUrl || null;
+                            if (proofRes?.mediaPart) imageMediaPart = proofRes.mediaPart;
                             if (mediaUrl) {
                                 const attached = await attachProofToLatestPendingOrder(fromPhone, mediaUrl, io);
                                 if (attached?.orderId) {
@@ -2621,7 +2699,7 @@ async function processWebhookPayload(payload, io = null, botFeatureEnabled = tru
                             messageId: saved.message?.id || null,
                             type: extracted.type,
                             text: extracted.text,
-                            mediaPart: audioMediaPart,
+                            mediaPart: imageMediaPart || audioMediaPart,
                             attachedProofOrderId,
                             audioTooLarge,
                         },

@@ -135,6 +135,7 @@ const form = reactive({
     activeHoursOnly: true,
     optOutKeywords: 'STOP,BAJA,NO MAS,DETENER',
     aiAllowOrderCreation: false,
+    aiResponseLength: 'balanced',
     orderNotifyEnabled: false,
     orderNotifyStatuses: {
         Recibido: { enabled: true, templateName: '' },
@@ -351,6 +352,9 @@ function applyConfigData(data) {
         }
     }
     form.maxAiRepliesPerHour = Number(data.maxAiRepliesPerHour) || 25;
+    form.aiResponseLength = ['short', 'balanced', 'detailed'].includes(String(data.aiResponseLength || ''))
+        ? String(data.aiResponseLength)
+        : 'balanced';
     form.operationMode = ['full', 'standard', 'saving'].includes(String(data.operationMode || '').toLowerCase())
         ? String(data.operationMode).toLowerCase()
         : 'full';
@@ -510,6 +514,7 @@ async function saveConfig() {
             activeHoursOnly: form.activeHoursOnly,
             optOutKeywords: form.optOutKeywords.trim(),
             aiAllowOrderCreation: form.aiAllowOrderCreation,
+            aiResponseLength: form.aiResponseLength,
             orderNotifyEnabled: form.orderNotifyEnabled,
             orderNotifyStatuses: form.orderNotifyStatuses,
             maxAiRepliesPerHour: Math.max(5, Number(form.maxAiRepliesPerHour) || 25),
@@ -2393,7 +2398,7 @@ onUnmounted(() => {
                         ></textarea>
                     </div>
 
-                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-center">
                         <div>
                             <label class="block text-xs font-bold text-gray-700 mb-1">
                                 {{ isMasterAdmin ? 'Palabras clave Opt-Out' : 'Palabras para cancelar mensajes' }}
@@ -2404,6 +2409,17 @@ onUnmounted(() => {
                                 placeholder="STOP,BAJA,NO MAS,DETENER"
                                 class="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-gray-900/10 focus:border-gray-400"
                             />
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 mb-1">Extensión de respuestas (tokens)</label>
+                            <select
+                                v-model="form.aiResponseLength"
+                                class="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-gray-900/10 focus:border-gray-400"
+                            >
+                                <option value="short">Ultra breve (1–2 líneas · ~35 palabras)</option>
+                                <option value="balanced">Equilibrado (2–3 líneas · ~65 palabras)</option>
+                                <option value="detailed">Detallado (4–6 líneas · ~130 palabras)</option>
+                            </select>
                         </div>
                         <div>
                             <label class="block text-xs font-bold text-gray-700 mb-1">Tope IA / hora / chat</label>

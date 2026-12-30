@@ -272,13 +272,14 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
     event.notification.close();
-    const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+    const rawUrl = (event.notification.data && event.notification.data.url) || '/';
+    const targetUrl = new URL(rawUrl, self.location.origin).href;
     event.waitUntil(
         self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
             for (const client of clientList) {
-                if ('focus' in client) {
+                if ('focus' in client && client.url.startsWith(self.location.origin)) {
                     return client.focus().then((focused) => {
-                        if (focused && 'navigate' in focused && targetUrl) {
+                        if (focused && 'navigate' in focused && focused.url !== targetUrl) {
                             return focused.navigate(targetUrl).catch(() => focused);
                         }
                         return focused;
