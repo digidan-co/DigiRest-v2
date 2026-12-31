@@ -99,13 +99,13 @@ onUnmounted(() => { if (unsub) unsub(); });
     </div>
     
     <div v-for="o in filtered" :key="o.id"
-        class="p-2.5 sm:p-3 rounded-2xl border shadow-2xs hover:shadow-md transition-all duration-200 flex items-center gap-2.5 sm:gap-3 relative group select-none hover:-translate-y-0.5"
+        class="min-w-0 overflow-hidden p-3 rounded-2xl border shadow-2xs hover:shadow-md transition-all duration-200 flex items-center gap-3 relative group select-none hover:-translate-y-0.5"
         :class="getStatusTheme(o.status).cardBg">
         
         <!-- Fila 1 y 2: Icono de estado -->
-        <div class="relative w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center shrink-0"
+        <div class="relative w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
             :class="getStatusTheme(o.status).iconBg">
-            <i class="text-lg sm:text-xl relative z-10 transition-transform group-hover:scale-110"
+            <i class="text-lg relative z-10 transition-transform group-hover:scale-110"
                 :class="getStatusTheme(o.status).icon"></i>
         </div>
 
@@ -113,13 +113,13 @@ onUnmounted(() => { if (unsub) unsub(); });
         <div class="flex-1 min-w-0 flex flex-col justify-center">
             <!-- Fila 1: ID Pedido (y mesa si aplica) -->
             <div class="flex items-center justify-between gap-1 leading-tight">
-                <span class="text-sm sm:text-base font-extrabold text-gray-900 tracking-tight">#{{ o.id }}</span>
-                <span v-if="o.table" class="text-[10px] font-semibold text-gray-500 truncate">Mesa {{ o.table }}</span>
+                <span class="text-sm sm:text-base font-extrabold text-gray-900 tracking-tight truncate">#{{ o.id }}</span>
+                <span v-if="o.table" class="text-[10px] font-semibold text-gray-500 shrink-0">Mesa {{ o.table }}</span>
             </div>
 
             <!-- Fila 2: Estado Pedido -->
-            <div class="mt-1">
-                <span class="inline-block px-2 py-0.5 rounded-md text-[9px] sm:text-[10px] font-bold uppercase tracking-wider truncate shadow-2xs"
+            <div class="mt-1 min-w-0">
+                <span class="inline-flex max-w-full items-center whitespace-nowrap px-2 py-0.5 rounded-md text-[9.5px] sm:text-[10px] font-bold uppercase tracking-wide truncate shadow-2xs"
                     :class="getStatusTheme(o.status).badge">
                     {{ o.status }}
                 </span>

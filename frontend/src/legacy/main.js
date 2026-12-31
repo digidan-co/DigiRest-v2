@@ -2164,12 +2164,14 @@ $('login-form').addEventListener('submit', async (e) => {
 
             // ── SaaS: Guardar aviso de vencimiento (1 vez al día, solo admin) ──
             if (response.warningSaaS && userData.role === 'admin') {
-                const today = new Date().toISOString().split('T')[0];
+                const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(new Date());
                 const lastDate = localStorage.getItem('_lastWarningSaaSDate_digirest');
                 if (lastDate !== today) {
                     sessionStorage.setItem('_warningSaaS_digirest', JSON.stringify(response.warningSaaS));
                     localStorage.setItem('_lastWarningSaaSDate_digirest', today);
                 }
+            } else {
+                sessionStorage.removeItem('_warningSaaS_digirest');
             }
 
             // ── SaaS: Guardar anuncios activos (1 vez al día, solo admin) ──

@@ -32,11 +32,27 @@ function getBogotaTodayYMD() {
     }
 }
 
+function extractDateYMD(vencimiento) {
+    if (!vencimiento || typeof vencimiento !== 'string') return null;
+    const raw = vencimiento.trim();
+    const datePart = raw.includes('T') ? raw.split('T')[0] : raw.split(' ')[0];
+    return /^\d{4}-\d{2}-\d{2}$/.test(datePart) ? datePart : null;
+}
+
 function checkIsExpired(vencimiento) {
-    if (!vencimiento || typeof vencimiento !== 'string') return false;
-    const rawDate = vencimiento.includes('T') ? vencimiento.split('T')[0] : vencimiento.trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) return false;
+    const rawDate = extractDateYMD(vencimiento);
+    if (!rawDate) return false;
     return getBogotaTodayYMD() > rawDate;
+}
+
+function getDaysUntilBogota(vencimiento) {
+    const rawDate = extractDateYMD(vencimiento);
+    if (!rawDate) return null;
+    const todayStr = getBogotaTodayYMD();
+    const [py, pm, pd] = rawDate.split('-').map(Number);
+    const [ty, tm, td] = todayStr.split('-').map(Number);
+    if (!py || !pm || !pd || !ty || !tm || !td) return null;
+    return Math.round((Date.UTC(py, pm - 1, pd) - Date.UTC(ty, tm - 1, td)) / (1000 * 60 * 60 * 24));
 }
 
 /**
@@ -91,8 +107,11 @@ async function getSaaSStatus(forceRefresh = false) {
             });
 
             const raw = response.data || {};
-            const vencimiento = raw.vencimiento_suscripcion || raw.vencimiento_documentos || null;
+            // Separar estrictamente vencimiento de suscripción vs vencimiento de documentos electrónicos
+            const vencimiento = raw.vencimiento_suscripcion || null;
+            const vencimientoDocumentos = raw.vencimiento_documentos || null;
             const isExpired = checkIsExpired(vencimiento);
+            const docsExpired = checkIsExpired(vencimientoDocumentos);
             const isSuspended = (raw.estado_suscripcion === 'Suspendido' || raw.estado_suscripcion === 'Suspendida' || isExpired);
 
             const statusData = {
@@ -101,6 +120,9 @@ async function getSaaSStatus(forceRefresh = false) {
                 isExpired,
                 saldo_documentos: typeof raw.saldo_documentos === 'number' ? raw.saldo_documentos : 0,
                 vencimiento,
+                vencimiento_suscripcion: vencimiento,
+                vencimiento_documentos: vencimientoDocumentos,
+                docsExpired,
                 subdominio: raw.subdominio || '',
                 ai_policy: raw.ai_policy || null,
             };
@@ -276,8 +298,10 @@ function invalidateCache(webhookData = null) {
     _anunciosExpiry = 0;
 
     if (webhookData && typeof webhookData === 'object' && webhookData.estado_suscripcion) {
-        const vencimiento = webhookData.vencimiento_suscripcion || webhookData.vencimiento_documentos || null;
+        const vencimiento = webhookData.vencimiento_suscripcion || null;
+        const vencimientoDocumentos = webhookData.vencimiento_documentos || null;
         const isExpired = checkIsExpired(vencimiento);
+        const docsExpired = checkIsExpired(vencimientoDocumentos);
         const isSuspended = (
             webhookData.estado_suscripcion === 'Suspendido' ||
             webhookData.estado_suscripcion === 'Suspendida' ||
@@ -289,6 +313,9 @@ function invalidateCache(webhookData = null) {
             isExpired,
             saldo_documentos: typeof webhookData.saldo_documentos === 'number' ? webhookData.saldo_documentos : 0,
             vencimiento,
+            vencimiento_suscripcion: vencimiento,
+            vencimiento_documentos: vencimientoDocumentos,
+            docsExpired,
             subdominio: webhookData.subdominio || '',
             ai_policy: webhookData.ai_policy || null,
         };
@@ -353,6 +380,8 @@ module.exports = {
     exchangeWhatsAppEmbeddedCodeViaSaas,
     disconnectWhatsAppEmbeddedViaSaas,
     invalidateCache,
-    getSaasConfig
+    getSaasConfig,
+    extractDateYMD,
+    getDaysUntilBogota,
 };
 

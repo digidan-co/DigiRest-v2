@@ -280,14 +280,10 @@ router.post('/login', loginLimiter, validateLogin, async (req, res, next) => {
                         });
                     }
 
-                    // 2. Generar aviso si el admin tiene ≤3 días
+                    // 2. Generar aviso si el admin tiene ≤3 días para vencer la SUSCRIPCIÓN (independiente de documentos)
                     if (saasStatus.vencimiento && row.role === 'admin') {
-                        const expDateStr = saasStatus.vencimiento.includes('T')
-                            ? saasStatus.vencimiento
-                            : `${saasStatus.vencimiento}T12:00:00`;
-                        const msLeft = new Date(expDateStr) - new Date();
-                        const daysLeft = Math.ceil(msLeft / (1000 * 60 * 60 * 24));
-                        if (daysLeft <= 3 && daysLeft >= 0) {
+                        const daysLeft = saasService.getDaysUntilBogota(saasStatus.vencimiento);
+                        if (daysLeft !== null && daysLeft <= 3 && daysLeft >= 0) {
                             warningSaaS = {
                                 daysLeft,
                                 message: `Tu suscripción de DigiRest vencerá en ${daysLeft} ${daysLeft === 1 ? 'día' : 'días'}.`
