@@ -59,6 +59,7 @@ async function fetchArchiveOrders() {
 
 function openArchiveModal() {
     archiveOpen.value = true;
+    checkEmailStatus();
     fetchArchiveOrders();
 }
 
@@ -85,6 +86,78 @@ const archiveTotalSum = computed(() =>
 let unsubGeneral = null;
 let unsubWaiter = null;
 
+// Estado de configuración de correo (WhatsApp e IA → Correo)
+const emailConfigured = ref(false);
+
+async function checkEmailStatus() {
+    try {
+        const token = localStorage.getItem('pos_token') || localStorage.getItem('token');
+        const res = await fetch('/api/email/status', {
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+            cache: 'no-store',
+        });
+        if (res.ok) {
+            const data = await res.json();
+            emailConfigured.value = Boolean(data?.configured);
+        } else {
+            emailConfigured.value = false;
+        }
+    } catch {
+        emailConfigured.value = false;
+    }
+}
+
+// Mini-modal para enviar comprobante de pedido por correo
+const emailModalOpen = ref(false);
+const emailTargetOrder = ref(null);
+const emailRecipient = ref('');
+const sendingEmailOrder = ref(false);
+
+function openSendOrderEmail(order) {
+    if (!emailConfigured.value) {
+        toast('Configura y activa el servidor de correo en WhatsApp e IA para usar esta opción.', 'info');
+        return;
+    }
+    emailTargetOrder.value = order;
+    emailRecipient.value = String(order?.email || order?.customer_email || '').trim();
+    emailModalOpen.value = true;
+}
+
+async function submitSendOrderEmail() {
+    const order = emailTargetOrder.value;
+    const to = emailRecipient.value.trim();
+    if (!order?.id) return;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(to)) {
+        toast('Ingresa un correo electrónico válido.', 'error');
+        return;
+    }
+    sendingEmailOrder.value = true;
+    try {
+        const token = localStorage.getItem('pos_token') || localStorage.getItem('token');
+        const res = await fetch('/api/email/send-order', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ orderId: order.id, to }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            toast(data?.error || 'No se pudo enviar el correo.', 'error');
+            return;
+        }
+        toast(data?.message || `Pedido #${order.id} enviado a ${to}.`, 'success');
+        emailModalOpen.value = false;
+        emailTargetOrder.value = null;
+        emailRecipient.value = '';
+    } catch {
+        toast('Error de conexión enviando el correo.', 'error');
+    } finally {
+        sendingEmailOrder.value = false;
+    }
+}
+
 onMounted(() => {
     unsubGeneral = listenToOrders('admin', (orders) => {
         state.orders = orders;
@@ -92,6 +165,7 @@ onMounted(() => {
     unsubWaiter = listenToWaiterOrders('admin', (orders) => {
         state.waiterOrders = orders;
     });
+    checkEmailStatus();
 });
 
 onUnmounted(() => {
@@ -344,6 +418,17 @@ function cancelOffline(id) {
                                         <button v-if="o.status !== 'Cobrado' && o.status !== 'Anulado'" type="button" @click="cobrar(o)" class="w-full text-left px-3 py-2 flex items-center gap-2 text-teal-600 hover:bg-teal-50 transition-colors font-bold"><i class="fas fa-cash-register w-4 text-center"></i> <span>Cobrar Pedido</span></button>
                                         <button type="button" @click="showDetails(o.id)" class="w-full text-left px-3 py-2 flex items-center gap-2 text-blue-600 hover:bg-blue-50 transition-colors"><i class="fas fa-eye w-4 text-center"></i> <span>Ver Detalles</span></button>
                                         <button type="button" @click="print(o, false)" class="w-full text-left px-3 py-2 flex items-center gap-2 text-gray-700 hover:bg-gray-50 transition-colors"><i class="fas fa-file-invoice w-4 text-center"></i> <span>Imprimir Ticket</span></button>
+                                        <button
+                                            v-if="!o._offline"
+                                            type="button"
+                                            :disabled="!emailConfigured"
+                                            @click="openSendOrderEmail(o)"
+                                            class="w-full text-left px-3 py-2 flex items-center gap-2 transition-colors"
+                                            :class="emailConfigured ? 'text-indigo-600 hover:bg-indigo-50 cursor-pointer' : 'text-gray-300 cursor-not-allowed'"
+                                            :title="emailConfigured ? 'Enviar comprobante por correo' : 'Configura el correo en WhatsApp e IA para habilitar'"
+                                        >
+                                            <i class="fas fa-envelope w-4 text-center"></i> <span>Enviar por correo</span>
+                                        </button>
                                         <template v-if="o._offline">
                                             <button type="button" @click="editOffline(o.id)" class="w-full text-left px-3 py-2 flex items-center gap-2 text-blue-600 hover:bg-blue-50 transition-colors"><i class="fas fa-edit w-4 text-center"></i> <span>Editar Pedido</span></button>
                                             <button type="button" @click="cancelOffline(o.id)" class="w-full text-left px-3 py-2 flex items-center gap-2 text-red-600 hover:bg-red-50 transition-colors"><i class="fas fa-trash-alt w-4 text-center"></i> <span>Cancelar Pedido</span></button>
@@ -464,6 +549,16 @@ function cancelOffline(id) {
                                             <button v-if="o.status !== 'Cobrado' && o.status !== 'Anulado'" type="button" @click="cobrar(o)" class="w-full text-left px-3 py-2 flex items-center gap-2 text-teal-600 hover:bg-teal-50 transition-colors font-bold"><i class="fas fa-cash-register w-4 text-center"></i> <span>Cobrar Pedido</span></button>
                                             <button type="button" @click="showDetails(o.id)" class="w-full text-left px-3 py-2 flex items-center gap-2 text-blue-600 hover:bg-blue-50 transition-colors"><i class="fas fa-eye w-4 text-center"></i> <span>Ver Detalles</span></button>
                                             <button type="button" @click="print(o, true)" class="w-full text-left px-3 py-2 flex items-center gap-2 text-gray-700 hover:bg-gray-50 transition-colors"><i class="fas fa-file-invoice w-4 text-center"></i> <span>Imprimir Ticket</span></button>
+                                            <button
+                                                type="button"
+                                                :disabled="!emailConfigured"
+                                                @click="openSendOrderEmail(o)"
+                                                class="w-full text-left px-3 py-2 flex items-center gap-2 transition-colors"
+                                                :class="emailConfigured ? 'text-indigo-600 hover:bg-indigo-50 cursor-pointer' : 'text-gray-300 cursor-not-allowed'"
+                                                :title="emailConfigured ? 'Enviar comprobante por correo' : 'Configura el correo en WhatsApp e IA para habilitar'"
+                                            >
+                                                <i class="fas fa-envelope w-4 text-center"></i> <span>Enviar por correo</span>
+                                            </button>
                                             <button type="button" @click="editOrder(o.id, true)" class="w-full text-left px-3 py-2 flex items-center gap-2 text-blue-600 hover:bg-blue-50 transition-colors"><i class="fas fa-edit w-4 text-center"></i> <span>Editar Pedido</span></button>
                                             <button type="button" @click="deleteOrder(o.id)" class="w-full text-left px-3 py-2 flex items-center gap-2 text-red-600 hover:bg-red-50 transition-colors"><i class="fas fa-trash-alt w-4 text-center"></i> <span>Eliminar Pedido</span></button>
                                         </div>
@@ -505,7 +600,7 @@ function cancelOffline(id) {
                         <p class="text-[11px] text-gray-500 mt-0.5">
                             {{ archiveOrders.length }} pedido(s) encontrados
                             <span v-if="!archiveLoading && archiveOrders.length > 0">
-                                · Total válido: <strong class="text-gray-700">${{ formatMoney(archiveTotalSum) }}</strong>
+                                · Total válido: <strong class="text-gray-700">{{ formatMoney(archiveTotalSum) }}</strong>
                             </span>
                         </p>
                     </div>
@@ -547,6 +642,7 @@ function cancelOffline(id) {
                                 <th class="px-4 py-3">Fecha / ID Pedido</th>
                                 <th class="px-4 py-3">Cliente</th>
                                 <th class="px-4 py-3 text-right">Total</th>
+                                <th class="px-4 py-3 text-center">Acciones</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-100 text-xs">
@@ -559,12 +655,98 @@ function cancelOffline(id) {
                                     {{ o.client || 'Cliente General' }}
                                 </td>
                                 <td class="px-4 py-2.5 align-middle text-right font-bold text-gray-900 whitespace-nowrap">
-                                    ${{ formatMoney(o.total || 0) }}
+                                    {{ formatMoney(o.total || 0) }}
+                                </td>
+                                <td class="px-4 py-2.5 align-middle text-center">
+                                    <div class="inline-flex items-center justify-center gap-1.5">
+                                        <button
+                                            type="button"
+                                            @click="showDetails(o.id)"
+                                            class="w-7 h-7 rounded-lg border border-gray-200 bg-white hover:bg-blue-50 text-blue-600 flex items-center justify-center transition-colors cursor-pointer"
+                                            title="Ver detalles"
+                                        >
+                                            <i class="fas fa-eye text-[11px]"></i>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            @click="print(o, String(o.type || '').toLowerCase() === 'local')"
+                                            class="w-7 h-7 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 text-gray-700 flex items-center justify-center transition-colors cursor-pointer"
+                                            title="Imprimir ticket"
+                                        >
+                                            <i class="fas fa-print text-[11px]"></i>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            :disabled="!emailConfigured"
+                                            @click="openSendOrderEmail(o)"
+                                            class="w-7 h-7 rounded-lg border border-gray-200 bg-white flex items-center justify-center transition-colors"
+                                            :class="emailConfigured ? 'hover:bg-indigo-50 text-indigo-600 cursor-pointer' : 'text-gray-300 opacity-60 cursor-not-allowed'"
+                                            :title="emailConfigured ? 'Enviar por correo' : 'Configura el correo en WhatsApp e IA para habilitar'"
+                                        >
+                                            <i class="fas fa-envelope text-[11px]"></i>
+                                        </button>
+                                    </div>
                                 </td>
                             </tr>
                         </tbody>
                     </table>
                 </div>
+            </div>
+        </div>
+    </Teleport>
+
+    <!-- Mini-modal: Enviar pedido por correo -->
+    <Teleport to="body">
+        <div
+            v-if="emailModalOpen"
+            class="fixed inset-0 flex items-center justify-center p-4"
+            style="z-index: 10050; background: rgba(15, 23, 42, 0.5); backdrop-filter: blur(3px);"
+            @click.self="emailModalOpen = false"
+        >
+            <div class="bg-white rounded-2xl shadow-2xl border border-gray-200 w-full overflow-hidden" style="max-width: 400px;">
+                <div class="px-5 py-4 border-b border-gray-100 flex items-center justify-between gap-2">
+                    <h3 class="text-sm font-bold text-gray-800 flex items-center gap-2">
+                        <i class="fas fa-envelope text-indigo-600"></i>
+                        Enviar pedido #{{ emailTargetOrder?.id }}
+                    </h3>
+                    <button
+                        type="button"
+                        @click="emailModalOpen = false"
+                        class="w-7 h-7 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 text-gray-500 flex items-center justify-center cursor-pointer"
+                        title="Cerrar"
+                    >
+                        <i class="fas fa-times text-xs"></i>
+                    </button>
+                </div>
+                <form class="p-5 space-y-3" @submit.prevent="submitSendOrderEmail">
+                    <div>
+                        <label class="block text-xs font-bold text-gray-600 mb-1">Correo del cliente</label>
+                        <input
+                            v-model="emailRecipient"
+                            type="email"
+                            required
+                            placeholder="cliente@correo.com"
+                            class="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-sm outline-none focus:border-indigo-400"
+                        />
+                    </div>
+                    <div class="flex justify-end gap-2 pt-1">
+                        <button
+                            type="button"
+                            @click="emailModalOpen = false"
+                            class="px-3.5 py-2 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-xs font-bold text-gray-700 cursor-pointer"
+                        >
+                            Cancelar
+                        </button>
+                        <button
+                            type="submit"
+                            :disabled="sendingEmailOrder"
+                            class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                        >
+                            <i :class="['fas mr-1.5', sendingEmailOrder ? 'fa-spinner fa-spin' : 'fa-paper-plane']"></i>
+                            {{ sendingEmailOrder ? 'Enviando...' : 'Enviar correo' }}
+                        </button>
+                    </div>
+                </form>
             </div>
         </div>
     </Teleport>

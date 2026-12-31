@@ -6,6 +6,106 @@ module.exports = function createEmailRouter(db, verifyToken, requireRole) {
     const router = express.Router();
     const svc = createEmailService(db);
 
+    router.get('/status', verifyToken, requireRole(['admin', 'cajero']), async (_req, res) => {
+        try {
+            const data = await svc.getSanitized();
+            const isReady = Boolean(
+                data.enabled &&
+                    (data.provider === 'resend'
+                        ? data.hasResendApiKey && data.fromEmail
+                        : data.smtpHost && data.smtpUser && data.hasSmtpPass)
+            );
+            return res.json({
+                ok: true,
+                enabled: Boolean(data.enabled),
+                configured: isReady,
+                provider: data.provider,
+            });
+        } catch (err) {
+            return res.json({ ok: true, enabled: false, configured: false });
+        }
+    });
+
+    router.post('/send-order', verifyToken, requireRole(['admin', 'cajero']), async (req, res) => {
+        try {
+            const body = req.body || {};
+            const orderId = String(body.orderId || '').trim();
+            const to = String(body.to || '').trim();
+            if (!orderId) return res.status(400).json({ error: 'ID de pedido inválido.' });
+            if (!svc.isValidEmail(to)) return res.status(400).json({ error: 'Ingresa un correo electrónico válido.' });
+
+            const cfg = await svc.getSanitized();
+            const isReady = Boolean(
+                cfg.enabled &&
+                    (cfg.provider === 'resend'
+                        ? cfg.hasResendApiKey && cfg.fromEmail
+                        : cfg.smtpHost && cfg.smtpUser && cfg.hasSmtpPass)
+            );
+            if (!isReady) {
+                return res.status(400).json({ error: 'El servidor de correo no está configurado o activado en WhatsApp e IA.' });
+            }
+
+            const order = await new Promise((resolve, reject) => {
+                db.get('SELECT * FROM orders WHERE id = ?', [orderId], (err, row) => {
+                    if (err) reject(err);
+                    else resolve(row || null);
+                });
+            });
+            if (!order) return res.status(404).json({ error: 'Pedido no encontrado.' });
+
+            let items = [];
+            try { items = JSON.parse(order.items || '[]'); } catch (_) {}
+            const fmtCop = (v) => `$${Math.round(Number(v) || 0).toLocaleString('es-CO')}`;
+            const rawTs = order.timestamp && !String(order.timestamp).endsWith('Z') ? `${order.timestamp}Z` : order.timestamp;
+            const dateText = rawTs
+                ? new Date(rawTs).toLocaleString('es-CO', { timeZone: 'America/Bogota', dateStyle: 'medium', timeStyle: 'short' })
+                : (order.displayDate || '—');
+
+            const itemLines = (Array.isArray(items) ? items : []).map((it) => {
+                const qty = Number(it.qty ?? it.quantity ?? 1) || 1;
+                const name = String(it.name || 'Producto');
+                const variant = it.variant_name ? ` (${it.variant_name})` : '';
+                const tops = Array.isArray(it.toppings) && it.toppings.length > 0
+                    ? ` + ${it.toppings.map((t) => (typeof t === 'string' ? t : t?.name)).filter(Boolean).join(', ')}`
+                    : '';
+                const unitPrice = Number(it.price || 0);
+                return `${qty}x ${name}${variant}${tops} — ${fmtCop(unitPrice * qty)}`;
+            });
+
+            const details = [
+                { label: 'Pedido', value: `#${order.id}` },
+                { label: 'Fecha', value: dateText },
+                { label: 'Cliente', value: order.client || 'Cliente General' },
+                { label: 'Modalidad', value: `${order.type || 'General'}${order.tableNum ? ` · Mesa ${order.tableNum}` : ''}` },
+                { label: 'Estado', value: order.status || '—' },
+                { label: 'Pago', value: order.payment || '—' },
+            ];
+            if (itemLines.length > 0) details.push({ label: 'Detalle', value: itemLines.join(' | ') });
+            if (Number(order.delivery_fee || 0) > 0) details.push({ label: 'Domicilio', value: fmtCop(order.delivery_fee) });
+            if (Number(order.tip || 0) > 0) details.push({ label: 'Propina', value: fmtCop(order.tip) });
+            if (Number(order.discount || 0) > 0) details.push({ label: 'Descuento', value: `-${fmtCop(order.discount)}` });
+            details.push({ label: 'Total', value: fmtCop(order.total || 0) });
+
+            const html = svc.buildHtml({
+                title: `Comprobante de pedido #${order.id}`,
+                badge: order.status || 'Pedido',
+                intro: `Adjuntamos el resumen del pedido #${order.id} registrado en el restaurante.`,
+                details,
+            });
+            const text = details.map((d) => `${d.label}: ${d.value}`).join('\n');
+            const out = await svc.sendEmail({
+                to,
+                subject: `Comprobante Pedido #${order.id}`,
+                html,
+                text,
+            });
+            if (!out.ok) return res.status(400).json({ error: out.error || 'No se pudo enviar el correo.' });
+            return res.json({ ok: true, message: `Comprobante #${order.id} enviado a ${to}.` });
+        } catch (err) {
+            return res.status(500).json({ error: err.message || 'Error enviando pedido por correo.' });
+        }
+    });
+
     router.get('/', verifyToken, requireRole(['admin']), async (_req, res) => {
         try {
             const data = await svc.getSanitized();
