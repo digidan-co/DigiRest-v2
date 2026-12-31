@@ -332,45 +332,77 @@ function createEmailService(db) {
             secure: hostCheck.port === 993 ? true : Boolean(eff.imap_secure),
             auth: { user, pass },
             logger: false,
-            connectionTimeout: 10000,
-            greetingTimeout: 10000,
-            socketTimeout: 15000,
+            connectionTimeout: 6000,
+            greetingTimeout: 6000,
+            socketTimeout: 8000,
         });
 
         const since = new Date(Date.now() - lookbackHours * 3600 * 1000);
         const alerts = [];
         let totalChecked = 0;
 
-        try {
+        const runScan = async () => {
             await client.connect();
             const lock = await client.getMailboxLock('INBOX', { readOnly: true });
             try {
                 const uids = await client.search({ since }, { uid: true });
                 const recent = Array.isArray(uids) ? uids.slice(-60).reverse() : [];
-                for (const uid of recent) {
-                    const msg = await client.fetchOne(uid, { uid: true, envelope: true, internalDate: true, source: true }, { uid: true });
-                    if (!msg) continue;
+                if (recent.length === 0) {
+                    return { ok: true, alerts: [], totalChecked: 0, lookbackHours };
+                }
+
+                // Fase 1 (liviana): solo cabeceras para filtrar por dominio bancario sin descargar adjuntos ni cuerpos grandes
+                const matchedHeaders = [];
+                for await (const msg of client.fetch(recent, { uid: true, envelope: true, internalDate: true, size: true }, { uid: true })) {
                     totalChecked++;
                     const fromAddr = String(msg.envelope?.from?.[0]?.address || '').trim();
                     const domain = matchDomain(fromAddr);
                     if (!domain) continue;
-                    const subject = String(msg.envelope?.subject || '').trim();
-                    const messageId = String(msg.envelope?.messageId || '').trim();
-                    const dateIso = (msg.internalDate instanceof Date ? msg.internalDate : new Date()).toISOString();
-                    const rawSource = Buffer.isBuffer(msg.source) ? msg.source.toString('utf8') : '';
-                    const body = `${subject}\n${rawSource.split(/\r?\n\r?\n/).slice(1).join('\n').slice(0, 14000)}`;
+                    if (Number(msg.size || 0) > 512000) continue;
+                    matchedHeaders.push({
+                        uid: Number(msg.uid),
+                        fromAddr,
+                        domain,
+                        subject: String(msg.envelope?.subject || '').trim(),
+                        messageId: String(msg.envelope?.messageId || '').trim(),
+                        dateIso: (msg.internalDate instanceof Date ? msg.internalDate : new Date()).toISOString(),
+                    });
+                }
+
+                // Fase 2: descargar `source` únicamente para los máx. 15 correos bancarios coincidentes
+                const targetHeaders = matchedHeaders.sort((a, b) => b.uid - a.uid).slice(0, 15);
+                for (const h of targetHeaders) {
+                    const msg = await client.fetchOne(h.uid, { uid: true, source: true }, { uid: true });
+                    if (!msg) continue;
+                    const rawSource = Buffer.isBuffer(msg.source) ? msg.source.toString('utf8').slice(0, 120000) : '';
+                    const body = `${h.subject}\n${rawSource.split(/\r?\n\r?\n/).slice(1).join('\n').slice(0, 20000)}`;
                     const norm = body.replace(/<[^>]+>/g, ' ').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
-                    const fingerprint = crypto.createHash('sha256').update(messageId ? `mid:${messageId.toLowerCase()}` : `uid:${uid}|${dateIso}|${fromAddr}|${subject}`).digest('hex');
-                    alerts.push({ fingerprint, senderDomain: domain, dateIso, amountsCop: extractAmounts(body), norm, okDir: INCOMING_CREDIT_RE.test(norm) && !REJECT_OR_DEBIT_RE.test(norm) });
+                    const fingerprint = crypto.createHash('sha256').update(h.messageId ? `mid:${h.messageId.toLowerCase()}` : `uid:${h.uid}|${h.dateIso}|${h.fromAddr}|${h.subject}`).digest('hex');
+                    alerts.push({ fingerprint, senderDomain: h.domain, dateIso: h.dateIso, amountsCop: extractAmounts(body), norm, okDir: INCOMING_CREDIT_RE.test(norm) && !REJECT_OR_DEBIT_RE.test(norm) });
                 }
             } finally {
                 lock.release();
             }
             await client.logout().catch(() => {});
             return { ok: true, alerts, totalChecked, lookbackHours };
+        };
+
+        let timer;
+        try {
+            return await Promise.race([
+                runScan(),
+                new Promise((resolve) => {
+                    timer = setTimeout(() => {
+                        try { client.close(); } catch {}
+                        resolve({ ok: false, error: 'Tiempo de espera agotado consultando el buzón IMAP (12s).' });
+                    }, 12000);
+                }),
+            ]);
         } catch (err) {
             try { client.close(); } catch {}
             return { ok: false, error: err?.message || 'Error conectando por IMAP.' };
+        } finally {
+            if (timer) clearTimeout(timer);
         }
     }
 
