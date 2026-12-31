@@ -13,6 +13,75 @@ const generalPage = ref(1);
 const waiterPage = ref(1);
 const PER_PAGE = 15;
 
+// Historial de pedidos archivados (modal)
+const archiveOpen = ref(false);
+const archiveRangeDays = ref('7');
+const archiveLoading = ref(false);
+const archiveOrders = ref([]);
+const archiveError = ref('');
+const ARCHIVE_RANGES = [
+    { value: '7', label: 'Últimos 7 días' },
+    { value: '15', label: 'Últimos 15 días' },
+    { value: '30', label: 'Último mes' },
+    { value: '90', label: 'Últimos 3 meses' },
+];
+
+async function fetchArchiveOrders() {
+    archiveLoading.value = true;
+    archiveError.value = '';
+    try {
+        const days = Math.max(1, parseInt(archiveRangeDays.value, 10) || 7);
+        const toIso = new Date().toISOString();
+        const fromIso = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+        const token = localStorage.getItem('pos_token') || localStorage.getItem('token');
+        const params = new URLSearchParams({
+            from: fromIso,
+            to: toIso,
+            all: 'true',
+            limit: '2000',
+        });
+        const res = await fetch(`/api/orders?${params.toString()}`, {
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+            cache: 'no-store',
+        });
+        if (!res.ok) {
+            throw new Error(`Error al cargar el historial (${res.status})`);
+        }
+        const data = await res.json();
+        archiveOrders.value = Array.isArray(data?.orders) ? data.orders : [];
+    } catch (e) {
+        archiveOrders.value = [];
+        archiveError.value = e?.message || 'No se pudo cargar el historial de pedidos.';
+    } finally {
+        archiveLoading.value = false;
+    }
+}
+
+function openArchiveModal() {
+    archiveOpen.value = true;
+    fetchArchiveOrders();
+}
+
+function formatArchiveDate(ts) {
+    if (!ts) return '—';
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleString('es-CO', {
+        timeZone: 'America/Bogota',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+    });
+}
+
+const archiveTotalSum = computed(() =>
+    archiveOrders.value
+        .filter((o) => String(o.status || '').toLowerCase() !== 'anulado')
+        .reduce((sum, o) => sum + (Number(o.total) || 0), 0)
+);
+
 let unsubGeneral = null;
 let unsubWaiter = null;
 
@@ -162,10 +231,21 @@ function cancelOffline(id) {
         </button>
     </div>
 
-    <div class="relative">
-        <i class="fas fa-search absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"></i>
-        <input v-model="searchTerm" type="text" placeholder="Buscar por ID o nombre del cliente..."
-            class="w-full pl-10 pr-4 py-3 rounded-2xl border border-gray-200 bg-white shadow-sm focus:ring-2 focus:ring-orange-300 focus:border-orange-400 outline-none text-sm transition-all">
+    <div class="flex items-center gap-2">
+        <div class="relative flex-1 min-w-0">
+            <i class="fas fa-search absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"></i>
+            <input v-model="searchTerm" type="text" placeholder="Buscar por ID o nombre del cliente..."
+                class="w-full pl-10 pr-4 py-3 rounded-2xl border border-gray-200 bg-white shadow-sm focus:ring-2 focus:ring-orange-300 focus:border-orange-400 outline-none text-sm transition-all">
+        </div>
+        <button
+            type="button"
+            @click="openArchiveModal"
+            class="shrink-0 px-4 py-3 rounded-2xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 shadow-sm text-sm font-bold flex items-center gap-2 transition-all active:scale-95 cursor-pointer"
+            title="Ver historial de pedidos archivados"
+        >
+            <i class="fas fa-clock-rotate-left text-gray-500"></i>
+            <span class="hidden sm:inline">Historial</span>
+        </button>
     </div>
 
     <!-- General Orders -->
@@ -403,4 +483,89 @@ function cancelOffline(id) {
                 class="text-gray-500 hover:text-orange-500 disabled:opacity-50 text-xs">Siguiente <i class="fas fa-chevron-right"></i></button>
         </div>
     </div>
+
+    <!-- Modal: Historial de Pedidos Archivados -->
+    <Teleport to="body">
+        <div
+            v-if="archiveOpen"
+            class="fixed inset-0 flex items-center justify-center p-4"
+            style="z-index: 9999; background: rgba(15, 23, 42, 0.45); backdrop-filter: blur(3px);"
+            @click.self="archiveOpen = false"
+        >
+            <div
+                class="bg-white rounded-2xl shadow-2xl border border-gray-200 w-full flex flex-col overflow-hidden"
+                style="max-width: 720px; max-height: 85vh;"
+            >
+                <div class="px-5 py-4 border-b border-gray-100 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <h3 class="text-base font-bold text-gray-800 flex items-center gap-2">
+                            <i class="fas fa-clock-rotate-left text-gray-500"></i>
+                            Historial de Pedidos
+                        </h3>
+                        <p class="text-[11px] text-gray-500 mt-0.5">
+                            {{ archiveOrders.length }} pedido(s) encontrados
+                            <span v-if="!archiveLoading && archiveOrders.length > 0">
+                                · Total válido: <strong class="text-gray-700">${{ formatMoney(archiveTotalSum) }}</strong>
+                            </span>
+                        </p>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <select
+                            v-model="archiveRangeDays"
+                            @change="fetchArchiveOrders"
+                            class="px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-700 outline-none focus:border-gray-400 cursor-pointer"
+                            aria-label="Filtrar periodo de pedidos"
+                        >
+                            <option v-for="r in ARCHIVE_RANGES" :key="r.value" :value="r.value">
+                                {{ r.label }}
+                            </option>
+                        </select>
+                        <button
+                            type="button"
+                            @click="archiveOpen = false"
+                            class="w-8 h-8 rounded-xl border border-gray-200 bg-white hover:bg-gray-100 text-gray-500 flex items-center justify-center cursor-pointer"
+                            title="Cerrar"
+                        >
+                            <i class="fas fa-times text-xs"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="flex-1 overflow-y-auto" style="min-height: 220px;">
+                    <div v-if="archiveLoading" class="p-10 text-center text-xs text-gray-400">
+                        <i class="fas fa-spinner fa-spin mr-1.5"></i> Cargando historial de pedidos...
+                    </div>
+                    <div v-else-if="archiveError" class="p-8 text-center text-xs text-red-500 font-medium">
+                        {{ archiveError }}
+                    </div>
+                    <div v-else-if="archiveOrders.length === 0" class="p-10 text-center text-xs text-gray-400">
+                        No hay pedidos registrados en este periodo.
+                    </div>
+                    <table v-else class="w-full text-left border-collapse">
+                        <thead class="bg-gray-50 text-gray-500 uppercase text-[10px] font-bold tracking-wider border-b border-gray-100 sticky top-0">
+                            <tr>
+                                <th class="px-4 py-3">Fecha / ID Pedido</th>
+                                <th class="px-4 py-3">Cliente</th>
+                                <th class="px-4 py-3 text-right">Total</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-100 text-xs">
+                            <tr v-for="o in archiveOrders" :key="o.id" class="hover:bg-gray-50/70 transition-colors">
+                                <td class="px-4 py-2.5 align-middle">
+                                    <div class="text-[11px] text-gray-500">{{ formatArchiveDate(o.timestamp) }}</div>
+                                    <div class="font-bold text-gray-900 mt-0.5">#{{ o.id }}</div>
+                                </td>
+                                <td class="px-4 py-2.5 align-middle text-gray-800 font-medium">
+                                    {{ o.client || 'Cliente General' }}
+                                </td>
+                                <td class="px-4 py-2.5 align-middle text-right font-bold text-gray-900 whitespace-nowrap">
+                                    ${{ formatMoney(o.total || 0) }}
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </Teleport>
 </template>

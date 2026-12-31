@@ -2109,7 +2109,7 @@ onUnmounted(() => {
                         </div>
                     </div>
 
-                    <div v-show="showOrderNotifyAccordion" class="px-5 pb-5 pt-2 border-t border-gray-100 space-y-3.5">
+                    <div v-show="showOrderNotifyAccordion" class="px-5 pt-2 border-t border-gray-100 space-y-3.5" style="padding-bottom: 1.5rem;">
                         <div
                             v-if="form.operationMode === 'standard'"
                             class="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900 text-[11px] font-medium flex items-start gap-2"
@@ -2170,7 +2170,7 @@ onUnmounted(() => {
                             type="button"
                             @click="saveConfig"
                             :disabled="isSaving"
-                            class="w-full py-2 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-800 text-xs font-bold cursor-pointer disabled:opacity-50"
+                            class="w-full py-2.5 mb-1 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-800 text-xs font-bold cursor-pointer disabled:opacity-50"
                         >
                             <i :class="['fas mr-1.5', isSaving ? 'fa-spinner fa-spin' : 'fa-save']"></i>
                             Guardar reglas de notificación

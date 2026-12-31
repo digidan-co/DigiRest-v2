@@ -2333,23 +2333,33 @@ async function handleSavingModeTurn({
         publicMenuUrl: resolvePublicMenuUrl(configRow, context.restaurant),
     });
 
-    if (audioMediaParts.length > 0 && imageMediaParts.length === 0 && effectiveProvider === 'deepseek') {
-        const cleanTextOnly = String(incomingText || '')
-            .replace(/\[(?:audio|nota de voz)[^\]]*\]/gi, '')
-            .trim();
-        if (!cleanTextOnly) {
-            const noAudioReply = '🎙️ En este momento no puedo escuchar notas de voz. ¿Me podrías escribir tu pedido o consulta en texto? ¡Con gusto te ayudo! 😊';
-            if (!skipMetaSend) {
-                await sendAndRecordOutboundText({ configRow, conversation, content: noAudioReply, senderType: 'bot', io });
+    // Enrutamiento híbrido: texto/imágenes se mantienen en el modelo económico (ej. DeepSeek) y solo turnos con audio saltan a Gemini si hay GEMINI_API_KEY
+    let turnProvider = effectiveProvider;
+    let turnConfigRow = effectiveConfigRow;
+    if (audioMediaParts.length > 0 && turnProvider !== 'gemini') {
+        const geminiKeyMeta = resolveAiApiKeyMeta('gemini', configRow.ai_api_key_enc);
+        if (geminiKeyMeta.apiKey) {
+            turnProvider = 'gemini';
+            turnConfigRow = { ...effectiveConfigRow, ai_provider: 'gemini', ai_model: DEFAULT_GEMINI_MODEL };
+            console.log(`[AI Hybrid Audio] Turno con nota de voz enrutado temporalmente a ${DEFAULT_GEMINI_MODEL} (base: ${effectiveProvider}/${effectiveModel})`);
+        } else if (imageMediaParts.length === 0) {
+            const cleanTextOnly = String(incomingText || '')
+                .replace(/\[(?:audio|nota de voz)[^\]]*\]/gi, '')
+                .trim();
+            if (!cleanTextOnly) {
+                const noAudioReply = '🎙️ En este momento no puedo escuchar notas de voz. ¿Me podrías escribir tu pedido o consulta en texto? ¡Con gusto te ayudo! 😊';
+                if (!skipMetaSend) {
+                    await sendAndRecordOutboundText({ configRow, conversation, content: noAudioReply, senderType: 'bot', io });
+                }
+                return { action: 'audio_not_supported', reply: noAudioReply };
             }
-            return { action: 'audio_not_supported', reply: noAudioReply };
         }
     }
 
     // Gemini acepta audio + imágenes; DeepSeek/OpenAI aceptan imágenes vía image_url
-    const mediaForProvider = effectiveProvider === 'gemini' ? validMediaParts : imageMediaParts;
+    const mediaForProvider = turnProvider === 'gemini' ? validMediaParts : imageMediaParts;
     const aiRes = await runWithAiConcurrency(() =>
-        callAiModel(effectiveConfigRow, systemPrompt, historyForModel, incomingText, toolHandlers, {
+        callAiModel(turnConfigRow, systemPrompt, historyForModel, incomingText, toolHandlers, {
             mediaParts: mediaForProvider,
         })
     );
@@ -2831,16 +2841,34 @@ function normalizeStatusKey(rawStatus) {
     return null;
 }
 
-function defaultStatusMessage(order, canonicalStatus) {
+function resolveOrderStatusLabel(order, canonicalStatus, rawStatus = '') {
+    const rawLower = String(rawStatus || '').trim().toLowerCase();
+    const isPickup = order?.type === 'Para Llevar' || order?.type === 'Recoger';
+    if (canonicalStatus === 'En Ruta') {
+        if (rawLower === 'terminado') {
+            return isPickup ? 'Listo para recoger' : 'Terminado (esperando domiciliario)';
+        }
+        return isPickup ? 'Listo para recoger' : 'En Reparto';
+    }
+    return canonicalStatus;
+}
+
+function defaultStatusMessage(order, canonicalStatus, rawStatus = '') {
+    const rawLower = String(rawStatus || '').trim().toLowerCase();
+    const isPickup = order?.type === 'Para Llevar' || order?.type === 'Recoger';
     switch (canonicalStatus) {
         case 'Recibido':
             return `✅ ¡Tu pedido #${order.id} fue confirmado! Ya está recibido y muy pronto entra a cocina. 🙌`;
         case 'En Preparación':
             return `👨‍🍳🔥 ¡Manos a la obra! Tu pedido #${order.id} ya se está preparando en cocina.`;
         case 'En Ruta':
-            return (order.type === 'Para Llevar' || order.type === 'Recoger')
-                ? `🥡✨ ¡Tu pedido #${order.id} ya está listo! Puedes pasar a recogerlo cuando gustes.`
-                : `🛵💨 ¡Tu pedido #${order.id} salió en camino! Ve alistándote, pronto llega a tu puerta.`;
+            if (isPickup) {
+                return `🥡✨ ¡Tu pedido #${order.id} ya está listo! Puedes pasar a recogerlo cuando gustes.`;
+            }
+            if (rawLower === 'terminado') {
+                return `📦✅ ¡Tu pedido #${order.id} ya está listo y empacado! En breve sale con el domiciliario hacia tu dirección.`;
+            }
+            return `🛵💨 ¡Tu pedido #${order.id} salió en camino! Ve alistándote, pronto llega a tu puerta.`;
         case 'Entregado':
             return `🎉🍽️ ¡Tu pedido #${order.id} fue entregado! Que lo disfrutes muchísimo.`;
         case 'Anulado':
@@ -3076,8 +3104,10 @@ async function notifyOrderStatusViaWhatsApp(orderOrId, rawStatus, io = null) {
     const conv = await getOrCreateConversation(digits, order.client || '');
     if (conv.opted_out) return { skipped: 'opted_out' };
 
+    const statusDisplayLabel = resolveOrderStatusLabel(order, statusKey, rawStatus);
+
     if (conv.is_simulated) {
-        const simMsg = defaultStatusMessage(order, statusKey);
+        const simMsg = defaultStatusMessage(order, statusKey, rawStatus);
         await saveAndEmitMessage({
             conversationId: conv.id,
             waMessageId: `sim_status_${order.id}_${Date.now()}`,
@@ -3090,8 +3120,8 @@ async function notifyOrderStatusViaWhatsApp(orderOrId, rawStatus, io = null) {
             isCustomerMessage: false,
             io,
         });
-        console.log(`🔔 [AI-CRM Notify Simulated] #${order.id} -> ${statusKey} en chat ${conv.wa_phone}`);
-        return { sent: true, mode: 'simulated', orderId: order.id, statusKey };
+        console.log(`🔔 [AI-CRM Notify Simulated] #${order.id} -> ${statusDisplayLabel} en chat ${conv.wa_phone}`);
+        return { sent: true, mode: 'simulated', orderId: order.id, statusKey, statusLabel: statusDisplayLabel };
     }
 
     const token = decryptSecret(configRow.access_token_enc);
@@ -3102,7 +3132,7 @@ async function notifyOrderStatusViaWhatsApp(orderOrId, rawStatus, io = null) {
     if (rule.templateName) {
         const tpl = await getAsync('SELECT * FROM crm_templates WHERE name = ? LIMIT 1', [rule.templateName]);
         const lang = tpl?.language || 'es';
-        const bodyParams = [order.client || 'Cliente', String(order.id), statusKey];
+        const bodyParams = [order.client || 'Cliente', String(order.id), statusDisplayLabel];
         let waMessageId = null;
         let sendStatus = 'sent';
         let errMsg = null;
@@ -3121,21 +3151,21 @@ async function notifyOrderStatusViaWhatsApp(orderOrId, rawStatus, io = null) {
             direction: 'outbound',
             senderType: 'bot',
             messageType: 'template',
-            content: `[Notificación #${order.id}: ${statusKey}]`,
+            content: `[Notificación #${order.id}: ${statusDisplayLabel}]`,
             templateName: rule.templateName,
             status: sendStatus,
             errorMessage: errMsg,
             isCustomerMessage: false,
             io,
         });
-        return { sent: sendStatus === 'sent', mode: 'template', orderId: order.id, statusKey };
+        return { sent: sendStatus === 'sent', mode: 'template', orderId: order.id, statusKey, statusLabel: statusDisplayLabel };
     }
 
     if (!within24h) {
         return { skipped: 'outside_24h_no_template' };
     }
 
-    const textBody = defaultStatusMessage(order, statusKey);
+    const textBody = defaultStatusMessage(order, statusKey, rawStatus);
     await sendAndRecordOutboundText({
         configRow,
         conversation: conv,
