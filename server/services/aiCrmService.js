@@ -7,7 +7,7 @@ const path = require('path');
 const db = require('../db');
 const { decryptSecret } = require('../utils/cryptoHelper');
 const { processProof } = require('../utils/imageProcessor');
-const { createOrderFromCrm, normalizeDeliveryModel } = require('../utils/order-helper');
+const { createOrderFromCrm, normalizeDeliveryModel, parseProductToppingsConfig } = require('../utils/order-helper');
 const { getFeatures } = require('../config/features');
 const { getColombiaDayRangeUTC, getColombiaDateString } = require('../utils/date-helper');
 const saasService = require('../saasService');
@@ -517,17 +517,17 @@ async function buildRestaurantContext(waPhone = '', incomingText = '') {
     const [restaurant, products, toppings, zones, promos, coupons, customer, recentOrders, upcomingReservations] = await Promise.all([
         getRestaurantConfig(),
         allAsync(
-            `SELECT name, desc, price, category, is_recommended, is_promo, promo_price, has_variants, variants_config
+            `SELECT id, name, desc, price, category, is_recommended, is_promo, promo_price, has_variants, variants_config, has_toppings, toppings_config
              FROM products
              WHERE available = 1
              ORDER BY category ASC, name ASC
              LIMIT 90`
         ),
         allAsync(
-            `SELECT name, group_name, price FROM toppings
+            `SELECT id, name, group_name, price, available FROM toppings
              WHERE available = 1
              ORDER BY group_name ASC, name ASC
-             LIMIT 40`
+             LIMIT 200`
         ),
         allAsync(
             `SELECT name, fee, estimated_time, min_order FROM delivery_zones
@@ -609,7 +609,27 @@ async function buildRestaurantContext(waPhone = '', incomingText = '') {
             }
             const tag = flags.length ? ` [${flags.join(', ')}]` : '';
             const desc = p.desc ? ` (${String(p.desc).slice(0, 70)})` : '';
-            byCat.get(cat).push(`- ${p.name}${tag}: ${priceText}${desc}`);
+            let toppingsLine = '';
+            if (p.toppings_config) {
+                const parsedTop = parseProductToppingsConfig(p.toppings_config, toppings);
+                const tParts = [];
+                if (parsedTop.mandatoryGroups.length > 0) {
+                    const mandText = parsedTop.mandatoryGroups
+                        .map((g) => `${g.name}: ${g.items.map((i) => i.name).join(', ')}`)
+                        .join(' | ');
+                    tParts.push(`OBLIGATORIOS (elige 1 de cada grupo, incluidos $0): ${mandText}`);
+                }
+                if (parsedTop.optionalGroups.length > 0) {
+                    const optText = parsedTop.optionalGroups
+                        .map((g) => `${g.name}: ${g.items.map((i) => `${i.name}${i.extra_price > 0 ? ` (+${formatCop(i.extra_price)})` : ''}`).join(', ')}`)
+                        .join(' | ');
+                    tParts.push(`OPCIONALES/ADICIONES (extra por unidad): ${optText}`);
+                }
+                if (tParts.length > 0) {
+                    toppingsLine = `\n  ↳ ${tParts.join(' ; ')}`;
+                }
+            }
+            byCat.get(cat).push(`- ${p.name}${tag}: ${priceText}${desc}${toppingsLine}`);
         }
         if (recommendedNames.length > 0) {
             parts.push(`PLATOS RECOMENDADOS DE LA CASA:\n${recommendedNames.map((n) => `- ${n}`).join('\n')}`);
@@ -624,7 +644,7 @@ async function buildRestaurantContext(waPhone = '', incomingText = '') {
 
     if (toppings.length > 0) {
         const topLines = toppings.map((t) => `- ${t.name} (${t.group_name}): ${formatCop(t.price)}`);
-        parts.push(`ADICIONES / TOPPINGS:\n${topLines.join('\n')}`);
+        parts.push(`CATÁLOGO GENERAL DE ADICIONES / TOPPINGS (precio cuando se piden como extra adicional):\n${topLines.join('\n')}`);
     }
 
     if (promos.length > 0) {
@@ -806,7 +826,11 @@ const REGISTER_ORDER_TOOL_SCHEMA = {
                         name: { type: 'string', description: 'Nombre exacto del plato del menú.' },
                         variant_name: { type: 'string', description: 'Nombre de la variante/tamaño si aplica.' },
                         quantity: { type: 'integer', description: 'Cantidad entera >= 1.' },
-                        toppings: { type: 'array', items: { type: 'string' }, description: 'Nombres de adiciones/toppings.' },
+                        toppings: {
+                            type: 'array',
+                            items: { type: 'string' },
+                            description: 'OBLIGATORIO incluir 1 opción por cada grupo OBLIGATORIO del plato (incluidas $0), más las adiciones opcionales/extras pedidas por el cliente. Si pide 2 unidades del mismo plato con diferentes elecciones obligatorias, envíalos como ítems separados con quantity=1.',
+                        },
                     },
                     required: ['name', 'quantity'],
                 },
@@ -1183,12 +1207,13 @@ function buildSystemPrompt(configRow, restaurantContextText, includeDisclaimer =
         ? [
             '3. REGISTRO DE PEDIDOS HABILITADO: Tienes disponible la función `register_restaurant_order`.',
             deliveryCollectRule,
-            '   - Haz un resumen breve con el cliente y llama a `register_restaurant_order` SOLO cuando confirme (y NUNCA si el cliente solo reenvió un pedido ya creado desde nuestra carta web con ID: PG...).',
+            '   - TOPPINGS OBLIGATORIOS Y OPCIONALES: Revisa SIEMPRE las líneas `OBLIGATORIOS` y `OPCIONALES/ADICIONES` debajo de cada plato en el menú. Si el cliente pide un plato que tiene grupos `OBLIGATORIOS`, DEBES preguntarle y obtener SÍ O SÍ 1 opción de cada grupo obligatorio (están incluidos en el precio del plato, $0) y ofrecer brevemente las adiciones opcionales (con su costo extra). Jamás asumas ni omitas un topping obligatorio; si pide 2 unidades con distintas elecciones, sepáralas como ítems individuales (`quantity: 1`). Envía todas las elecciones obligatorias y extras dentro del arreglo `toppings` del plato.',
+            '   - Haz un resumen breve con el cliente (incluyendo las elecciones obligatorias y adiciones) y llama a `register_restaurant_order` SOLO cuando confirme (y NUNCA si el cliente solo reenvió un pedido ya creado desde nuestra carta web con ID: PG...).',
             '   - Si el cliente paga por Transferencia, Nequi, Daviplata o Pago Mixto, muéstrale siempre las CUENTAS BANCARIAS registradas y solicítale SÍ O SÍ enviar la foto/comprobante de pago para validar en Caja.',
             '   - PROHIBIDO decir "pedido registrado" o inventar un ticket si NO llamaste a `register_restaurant_order` con éxito.',
             '   - Todo pedido entra en estado "Pendiente" para validación en Caja.',
         ].join('\n')
-        : '3. MODO SOLO CONSULTA/COTIZACIÓN: NO tienes permiso para registrar pedidos en cocina. PROHIBIDO inventar números de ticket o decir "pedido tomado/confirmado". Cotiza precios con precisión (respetando si los domicilios están deshabilitados o sin costo adicional) y, cuando el cliente quiera pedir, indícale amablemente que un asesor humano tomará su pedido en un momento (o que escriba ASESOR). Si ya envió su resumen web (ID: PG...), confírmale amablemente, responde sus dudas y pídele el comprobante si eligió Transferencia o Mixto.';
+        : '3. MODO SOLO CONSULTA/COTIZACIÓN: NO tienes permiso para registrar pedidos en cocina. PROHIBIDO inventar números de ticket o decir "pedido tomado/confirmado". Cotiza precios con precisión (incluyendo si un plato lleva toppings obligatorios incluidos $0 y sus adiciones opcionales con costo extra, y respetando si los domicilios están deshabilitados o sin costo adicional) y, cuando el cliente quiera pedir, indícale amablemente que un asesor humano tomará su pedido en un momento (o que escriba ASESOR). Si ya envió su resumen web (ID: PG...), confírmale amablemente, responde sus dudas y pídele el comprobante si eligió Transferencia o Mixto.';
 
     const proofNote = extraState.attachedProofOrderId
         ? `\nNOTA DE SISTEMA: El cliente acaba de enviar una imagen/comprobante que se adjuntó automáticamente al pedido pendiente #${extraState.attachedProofOrderId}. Confírmale con calidez (ej: 📸✅) que recibimos el comprobante en su pedido #${extraState.attachedProofOrderId} y que Caja lo validará.`

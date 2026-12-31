@@ -96,14 +96,99 @@ async function generateOrderId(type) {
     return `${prefix}${counter}`;
 }
 
+function normalizeToppingLookup(str) {
+    return String(str || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+        .toLowerCase();
+}
+
+/**
+ * Parses a product's `toppings_config` JSON into structured mandatory & optional groups,
+ * resolving extra prices from the topping config (`price`, `base_price`) or the `toppings` catalog.
+ */
+function parseProductToppingsConfig(rawConfig, toppingsCatalog = []) {
+    let configs = [];
+    if (typeof rawConfig === 'string') {
+        try {
+            configs = JSON.parse(rawConfig) || [];
+        } catch (_) {
+            configs = [];
+        }
+    } else if (Array.isArray(rawConfig)) {
+        configs = rawConfig;
+    }
+    if (!Array.isArray(configs) || configs.length === 0) {
+        return { mandatoryGroups: [], optionalGroups: [], allConfigItems: [] };
+    }
+
+    const catalogById = new Map();
+    const catalogByName = new Map();
+    for (const t of toppingsCatalog) {
+        if (!t) continue;
+        if (t.id !== undefined && t.id !== null) catalogById.set(String(t.id), t);
+        if (t.name) catalogByName.set(normalizeToppingLookup(t.name), t);
+    }
+
+    const mandMap = new Map();
+    const optMap = new Map();
+    const allConfigItems = [];
+
+    configs.forEach((item, idx) => {
+        if (!item || typeof item !== 'object' || !item.name) return;
+        const id = item.id !== undefined && item.id !== null ? String(item.id) : `top_${idx}`;
+        const name = String(item.name).trim();
+        if (!name) return;
+        const groupName = String(item.group_name || 'Adiciones').trim() || 'Adiciones';
+        const isRequired = item.is_required === true || item.is_required === 1 || item.is_required === '1';
+
+        const dbTop = catalogById.get(id) || catalogByName.get(normalizeToppingLookup(name));
+        if (dbTop && (dbTop.available === 0 || dbTop.available === false)) {
+            return;
+        }
+
+        let extraPrice = Number(item.price) || 0;
+        if (extraPrice <= 0 && Number(item.base_price) > 0) {
+            extraPrice = Number(item.base_price) || 0;
+        }
+        if (extraPrice <= 0 && dbTop && Number(dbTop.price) > 0) {
+            extraPrice = Number(dbTop.price) || 0;
+        }
+        extraPrice = Math.max(0, extraPrice);
+
+        const parsedItem = {
+            id: dbTop?.id ? String(dbTop.id) : id,
+            name: dbTop?.name ? String(dbTop.name).trim() : name,
+            group_name: groupName,
+            is_required: isRequired,
+            extra_price: extraPrice,
+        };
+        allConfigItems.push(parsedItem);
+
+        const targetMap = isRequired ? mandMap : optMap;
+        if (!targetMap.has(groupName)) {
+            targetMap.set(groupName, { name: groupName, items: [] });
+        }
+        targetMap.get(groupName).items.push(parsedItem);
+    });
+
+    return {
+        mandatoryGroups: Array.from(mandMap.values()),
+        optionalGroups: Array.from(optMap.values()),
+        allConfigItems,
+    };
+}
+
 /**
  * Authoritatively recalculates prices for dishes, variants, promos, toppings,
  * combos, and delivery zone fees directly from SQLite.
  */
-async function recalculatePublicOrderPricing(rawItems, rawDeliveryZone, orderType, rawDeliveryFee) {
+async function recalculatePublicOrderPricing(rawItems, rawDeliveryZone, orderType, rawDeliveryFee, options = {}) {
+    const enforceMandatoryToppings = Boolean(options && options.enforceMandatoryToppings);
     const [products, toppings, combos, zones, deliveryModel] = await Promise.all([
-        dbAllAsync('SELECT id, name, price, category, available, is_promo, promo_price, has_variants, variants_config FROM products'),
-        dbAllAsync('SELECT id, name, price FROM toppings'),
+        dbAllAsync('SELECT id, name, price, category, available, is_promo, promo_price, has_variants, variants_config, has_toppings, toppings_config FROM products'),
+        dbAllAsync('SELECT id, name, group_name, price, available FROM toppings'),
         dbAllAsync('SELECT id, name, type, combo_price, discount_value FROM promotions_combos'),
         dbAllAsync('SELECT id, name, fee, min_order, available FROM delivery_zones'),
         getRestaurantDeliveryModel(),
@@ -113,14 +198,14 @@ async function recalculatePublicOrderPricing(rawItems, rawDeliveryZone, orderTyp
     const prodByName = new Map();
     for (const p of products) {
         prodById.set(String(p.id), p);
-        if (p.name) prodByName.set(String(p.name).trim().toLowerCase(), p);
+        if (p.name) prodByName.set(normalizeToppingLookup(p.name), p);
     }
 
     const topById = new Map();
     const topByName = new Map();
     for (const t of toppings) {
         topById.set(String(t.id), t);
-        if (t.name) topByName.set(String(t.name).trim().toLowerCase(), t);
+        if (t.name) topByName.set(normalizeToppingLookup(t.name), t);
     }
 
     const comboMap = new Map();
@@ -166,19 +251,6 @@ async function recalculatePublicOrderPricing(rawItems, rawDeliveryZone, orderTyp
         const qty = Math.max(1, Math.min(200, parseInt(item.qty ?? item.quantity, 10) || 1));
         item.qty = qty;
 
-        if (Array.isArray(item.toppings)) {
-            item.toppings = item.toppings.map((top) => {
-                const topName = typeof top === 'string' ? top : top?.name;
-                const dbTop = (top?.id && topById.get(String(top.id))) ||
-                    (topName && topByName.get(String(topName).trim().toLowerCase()));
-                return {
-                    id: dbTop?.id || top?.id || null,
-                    name: dbTop?.name || topName || 'Adición',
-                    price: dbTop ? Math.max(0, parseFloat(dbTop.price) || 0) : Math.max(0, parseFloat(top?.price) || 0),
-                };
-            });
-        }
-
         const rawProdId = String(item.productId || item.id || '').split('_')[0];
         const rawComboKey = item.combo_id || (String(item.id || '').startsWith('combo_') ? String(item.id) : null);
         const dbCombo = (rawComboKey && comboMap.get(String(rawComboKey))) ||
@@ -186,13 +258,25 @@ async function recalculatePublicOrderPricing(rawItems, rawDeliveryZone, orderTyp
             (item.is_combo && item.name && comboMap.get(String(item.name).trim().toLowerCase()));
 
         if (item.is_combo && dbCombo) {
+            if (Array.isArray(item.toppings)) {
+                item.toppings = item.toppings.map((top) => {
+                    const topName = typeof top === 'string' ? top : top?.name;
+                    const dbTop = (top?.id && topById.get(String(top.id))) ||
+                        (topName && topByName.get(normalizeToppingLookup(topName)));
+                    return {
+                        id: dbTop?.id || top?.id || null,
+                        name: dbTop?.name || topName || 'Adición',
+                        price: dbTop ? Math.max(0, parseFloat(dbTop.price) || 0) : Math.max(0, parseFloat(top?.price) || 0),
+                    };
+                });
+            }
             let realBase = 0;
             if (Array.isArray(item.combo_items) && item.combo_items.length > 0) {
                 for (const sub of item.combo_items) {
                     const subQty = Math.max(1, parseInt(sub.qty ?? sub.quantity, 10) || 1);
                     const subProd = (sub.product_id && prodById.get(String(sub.product_id))) ||
                         (sub.id && prodById.get(String(sub.id))) ||
-                        (sub.name && prodByName.get(String(sub.name).trim().toLowerCase()));
+                        (sub.name && prodByName.get(normalizeToppingLookup(sub.name)));
                     if (subProd) {
                         realBase += resolveProductUnitPrice(subProd, sub) * subQty;
                     } else {
@@ -238,7 +322,128 @@ async function recalculatePublicOrderPricing(rawItems, rawDeliveryZone, orderTyp
 
         const dbProd = prodById.get(String(item.productId || item.id || '')) ||
             prodById.get(rawProdId) ||
-            (item.name && prodByName.get(String(item.name).trim().toLowerCase()));
+            (item.name && prodByName.get(normalizeToppingLookup(item.name)));
+
+        if (Array.isArray(item.toppings) || (enforceMandatoryToppings && dbProd?.toppings_config)) {
+            const rawTops = Array.isArray(item.toppings) ? item.toppings : [];
+            const topCfg = dbProd?.toppings_config
+                ? parseProductToppingsConfig(dbProd.toppings_config, toppings)
+                : { mandatoryGroups: [], optionalGroups: [], allConfigItems: [] };
+
+            const mandGroups = topCfg.mandatoryGroups;
+            const satisfiedGroups = new Set();
+            const mandByNormName = new Map();
+            const mandById = new Map();
+            for (const grp of mandGroups) {
+                for (const opt of grp.items) {
+                    const nKey = normalizeToppingLookup(opt.name);
+                    if (!mandByNormName.has(nKey)) mandByNormName.set(nKey, []);
+                    mandByNormName.get(nKey).push(opt);
+                    mandById.set(String(opt.id), opt);
+                }
+            }
+            const optByNormName = new Map();
+            const optById = new Map();
+            for (const grp of topCfg.optionalGroups) {
+                for (const opt of grp.items) {
+                    optByNormName.set(normalizeToppingLookup(opt.name), opt);
+                    optById.set(String(opt.id), opt);
+                }
+            }
+
+            const resolvedTops = rawTops.map((top) => {
+                const topName = typeof top === 'string' ? top.trim() : String(top?.name || '').trim();
+                const topId = typeof top === 'object' && top?.id ? String(top.id) : null;
+                const reqGroup = typeof top === 'object' && top?.group_name ? normalizeToppingLookup(top.group_name) : '';
+                const normName = normalizeToppingLookup(topName);
+                const dbTop = (topId && topById.get(topId)) || (normName && topByName.get(normName));
+
+                // When enforcing mandatory toppings (AI CRM orders), treat the first selection
+                // matching each mandatory group as included ($0). Subsequent selections or
+                // optional toppings are charged at their extra price.
+                if (enforceMandatoryToppings && mandGroups.length > 0) {
+                    const mandCandidates = [
+                        ...(topId && mandById.has(topId) ? [mandById.get(topId)] : []),
+                        ...(mandByNormName.get(normName) || []),
+                    ];
+                    const unmatchedMand = mandCandidates.find((cand) => {
+                        if (satisfiedGroups.has(cand.group_name)) return false;
+                        if (reqGroup && normalizeToppingLookup(cand.group_name) !== reqGroup) return false;
+                        return true;
+                    });
+                    if (unmatchedMand) {
+                        satisfiedGroups.add(unmatchedMand.group_name);
+                        return {
+                            id: unmatchedMand.id,
+                            name: unmatchedMand.name,
+                            group_name: unmatchedMand.group_name,
+                            price: 0,
+                            is_required: true,
+                        };
+                    }
+
+                    const optMatch = (topId && optById.get(topId)) || optByNormName.get(normName);
+                    const mandExtraMatch = mandCandidates[0];
+                    if (optMatch) {
+                        return {
+                            id: optMatch.id,
+                            name: optMatch.name,
+                            group_name: optMatch.group_name,
+                            price: optMatch.extra_price,
+                            is_required: false,
+                        };
+                    }
+                    if (mandExtraMatch) {
+                        return {
+                            id: mandExtraMatch.id,
+                            name: mandExtraMatch.name,
+                            group_name: mandExtraMatch.group_name,
+                            price: mandExtraMatch.extra_price,
+                            is_required: false,
+                        };
+                    }
+                }
+
+                // Default / web storefront path: honor explicit `is_required: true` with $0 price
+                const explicitRequired = typeof top === 'object' && (top?.is_required === true || top?.is_required === 1 || top?.is_required === '1');
+                if (explicitRequired && dbProd?.toppings_config) {
+                    const mandCandidates = [
+                        ...(topId && mandById.has(topId) ? [mandById.get(topId)] : []),
+                        ...(mandByNormName.get(normName) || []),
+                    ];
+                    const validMand = mandCandidates.find((cand) => !satisfiedGroups.has(cand.group_name));
+                    if (validMand) {
+                        satisfiedGroups.add(validMand.group_name);
+                        return {
+                            id: validMand.id,
+                            name: validMand.name,
+                            group_name: validMand.group_name,
+                            price: 0,
+                            is_required: true,
+                        };
+                    }
+                }
+
+                return {
+                    id: dbTop?.id || topId || null,
+                    name: dbTop?.name || topName || 'Adición',
+                    group_name: dbTop?.group_name || (typeof top === 'object' ? top?.group_name : undefined),
+                    price: dbTop ? Math.max(0, parseFloat(dbTop.price) || 0) : Math.max(0, parseFloat(top?.price) || 0),
+                };
+            });
+
+            item.toppings = resolvedTops;
+            if (enforceMandatoryToppings) {
+                const missingGroups = mandGroups.filter((g) => !satisfiedGroups.has(g.name));
+                item._missingMandatoryGroups = missingGroups.map((g) => ({
+                    name: g.name,
+                    options: g.items.map((o) => o.name),
+                }));
+                item.toppings_text = resolvedTops
+                    .map((t) => (t.price > 0 ? `${t.name} (+$${Math.round(t.price).toLocaleString('es-CO')})` : t.name))
+                    .join(', ');
+            }
+        }
 
         if (dbProd) {
             item.id = dbProd.id;
@@ -370,7 +575,9 @@ async function createOrderFromCrm({
         throw new Error('Debes indicar al menos un plato válido del menú.');
     }
 
-    const pricing = await recalculatePublicOrderPricing(items, deliveryZone, cleanType, 0);
+    const pricing = await recalculatePublicOrderPricing(items, deliveryZone, cleanType, 0, {
+        enforceMandatoryToppings: true,
+    });
 
     const unmatched = pricing.sanitizedItems.filter((it) => !it._matchedDbProduct);
     if (unmatched.length > 0) {
@@ -381,12 +588,27 @@ async function createOrderFromCrm({
         throw new Error(`Los siguientes platos están agotados hoy: ${unavailable.map((u) => u.name).join(', ')}.`);
     }
 
+    const itemsMissingMandatory = pricing.sanitizedItems.filter(
+        (it) => Array.isArray(it._missingMandatoryGroups) && it._missingMandatoryGroups.length > 0
+    );
+    if (itemsMissingMandatory.length > 0) {
+        const details = itemsMissingMandatory
+            .map((it) => {
+                const grpText = it._missingMandatoryGroups
+                    .map((g) => `"${g.name}" (opciones: ${g.options.join(', ')})`)
+                    .join('; ');
+                return `${it.name}: falta elegir 1 opción obligatoria de ${grpText}`;
+            })
+            .join(' | ');
+        throw new Error(`Faltan toppings obligatorios antes de registrar el pedido. Pregunta al cliente y vuelve a confirmar: ${details}.`);
+    }
+
     if (cleanType === 'Domicilio' && deliveryModel !== 'included' && deliveryZone && !pricing.matchedZone) {
         throw new Error(`La zona de domicilio "${deliveryZone}" no coincide con las zonas activas.`);
     }
 
     // Strip internal matching flags before saving JSON
-    const persistedItems = pricing.sanitizedItems.map(({ _matchedDbProduct, _available, ...rest }) => rest);
+    const persistedItems = pricing.sanitizedItems.map(({ _matchedDbProduct, _available, _missingMandatoryGroups, ...rest }) => rest);
 
     let delivery_fee = (cleanType === 'Domicilio' && deliveryModel === 'included') ? 0 : pricing.verifiedDeliveryFee;
     const finalZoneName = (cleanType === 'Domicilio' && deliveryModel === 'included')
@@ -436,10 +658,28 @@ async function createOrderFromCrm({
     }
 
     // Deduplication guard: prevent duplicate AI orders within 3 minutes for the same customer, items, and total
-    const itemSignature = persistedItems
-        .map((i) => `${i.id}:${i.qty}:${i.variant_name || ''}`)
-        .sort()
-        .join('|');
+    const buildItemSig = (list) =>
+        (Array.isArray(list) ? list : [])
+            .map((i) => {
+                const topSig = (Array.isArray(i.toppings) ? i.toppings : [])
+                    .map((t) => `${t.is_required ? 'R' : 'O'}:${normalizeToppingLookup(t.name)}`)
+                    .sort()
+                    .join(',');
+                return `${i.id}:${i.qty}:${i.variant_name || ''}:${topSig}`;
+            })
+            .sort()
+            .join('|');
+    const formatReturnedItems = (list) =>
+        list.map((i) => ({
+            name: i.name,
+            qty: i.qty,
+            price: i.price,
+            toppings: Array.isArray(i.toppings)
+                ? i.toppings.map((t) => ({ name: t.name, group: t.group_name, included: Boolean(t.is_required), extraPrice: t.price }))
+                : [],
+        }));
+
+    const itemSignature = buildItemSig(persistedItems);
     const recentCandidates = await dbAllAsync(
         `SELECT id, status, total, delivery_fee, proof, items
          FROM orders
@@ -454,11 +694,7 @@ async function createOrderFromCrm({
     for (const prev of recentCandidates) {
         try {
             const prevItems = JSON.parse(prev.items || '[]');
-            const prevSig = (Array.isArray(prevItems) ? prevItems : [])
-                .map((i) => `${i.id}:${i.qty}:${i.variant_name || ''}`)
-                .sort()
-                .join('|');
-            if (prevSig === itemSignature) {
+            if (buildItemSig(prevItems) === itemSignature) {
                 return {
                     alreadyExists: true,
                     orderId: prev.id,
@@ -468,7 +704,7 @@ async function createOrderFromCrm({
                     deliveryFee: prev.delivery_fee || delivery_fee,
                     discount,
                     hasProof: Boolean(prev.proof),
-                    items: persistedItems.map((i) => ({ name: i.name, qty: i.qty, price: i.price })),
+                    items: formatReturnedItems(persistedItems),
                 };
             }
         } catch (_) {}
@@ -558,13 +794,15 @@ async function createOrderFromCrm({
         deliveryFee: delivery_fee,
         discount,
         hasProof: Boolean(proofPath),
-        items: persistedItems.map((i) => ({ name: i.name, qty: i.qty, price: i.price })),
+        items: formatReturnedItems(persistedItems),
     };
 }
 
 module.exports = {
     STAFF_ORDER_ROOMS,
     normalizeDeliveryModel,
+    normalizeToppingLookup,
+    parseProductToppingsConfig,
     getRestaurantDeliveryModel,
     sanitizeOrderForPublicTracker,
     generateOrderId,
