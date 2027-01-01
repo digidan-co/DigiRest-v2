@@ -395,6 +395,43 @@ app.get('/api/saas/status', async (req, res) => {
     }
 });
 
+// Respaldo atómico firmado (HMAC-SHA256) solicitado por Digidan Center -> Google Drive
+app.get('/api/saas/backup', async (req, res) => {
+    const key = String(process.env.SAAS_TENANT_KEY || '').trim();
+    const rawTs = String(req.headers['x-digidan-timestamp'] || '');
+    const sig = String(req.headers['x-digidan-signature'] || '').replace(/^sha256=/i, '').trim();
+    const ts = Number(rawTs);
+    if (!key || !Number.isFinite(ts) || Math.abs(Math.floor(Date.now() / 1000) - ts) > 300 || !/^[0-9a-f]{64}$/i.test(sig)) {
+        return res.status(401).json({ error: 'Firma de respaldo inválida o expirada' });
+    }
+    const crypto = require('crypto');
+    const expectedHex = crypto.createHmac('sha256', key).update(`${rawTs}.GET:/api/saas/backup`, 'utf8').digest('hex');
+    if (!crypto.timingSafeEqual(Buffer.from(sig, 'hex'), Buffer.from(expectedHex, 'hex'))) {
+        return res.status(401).json({ error: 'Firma de respaldo inválida' });
+    }
+    const fs = require('fs');
+    const os = require('os');
+    const zlib = require('zlib');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'digirest-bak-'));
+    const rawPath = path.join(tmpDir, 'db.sqlite');
+    try {
+        await db.backup(rawPath);
+        const gz = zlib.gzipSync(fs.readFileSync(rawPath), { level: 6 });
+        const sha = crypto.createHash('sha256').update(gz).digest('hex');
+        res.setHeader('Content-Type', 'application/gzip');
+        res.setHeader('Content-Disposition', 'attachment; filename="digirest_backup.sqlite.gz"');
+        res.setHeader('Content-Length', String(gz.length));
+        res.setHeader('X-Backup-Sha256', sha);
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(200).send(gz);
+    } catch (err) {
+        console.error('[DigiRest Backup]', err?.message || err);
+        return res.status(500).json({ error: 'No se pudo generar el respaldo.' });
+    } finally {
+        try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+    }
+});
+
 // Push Webhook firmado (HMAC-SHA256) desde panel.digidan.co para sincronización en tiempo real
 app.post('/api/saas/webhook', (req, res) => {
     const rawTs = req.headers['x-digidan-timestamp'];
