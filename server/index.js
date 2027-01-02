@@ -415,7 +415,10 @@ app.get('/api/saas/backup', async (req, res) => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'digirest-bak-'));
     const rawPath = path.join(tmpDir, 'db.sqlite');
     try {
-        await db.backup(rawPath);
+        const escaped = rawPath.replace(/'/g, "''");
+        await new Promise((resolve, reject) => {
+            db.run(`VACUUM INTO '${escaped}'`, (err) => (err ? reject(err) : resolve()));
+        });
         const gz = zlib.gzipSync(fs.readFileSync(rawPath), { level: 6 });
         const sha = crypto.createHash('sha256').update(gz).digest('hex');
         res.setHeader('Content-Type', 'application/gzip');
